@@ -1,8 +1,8 @@
 {
   "app": "AnY",
-  "version": "2.8.44",
-  "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-Setup-2.8.44.exe",
-  "sha256": "6a56344d4a3fce27491a2e376087b43b81df9f0b8f5a74a92cd6d3b91358ee50",
-  "size": 13720961,
-  "notes": "AnY 2.8.44 优化 CLI 启动等待。"
+  "version": "2.8.50",
+  "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-Setup-2.8.50.exe",
+  "sha256": "47094c2e266cdf2c2c3bdd1f8ffebb7e94bd951cc04a88a343b2391217fafb23",
+  "size": 154773463,
+  "notes": "AnY 2.8.50 更新 Windows 桌面客户端，改进本机核心启动和安装升级验证。"
 }
