@@ -138,23 +138,23 @@ if (topbar) {
         if (py < -d.step || py > height + d.step) continue;
         const ch = d.chars[(d.trail - t) % d.chars.length];
         const progress = 1 - t / (d.trail + 1);
-        const alpha = Math.pow(progress, 1.55) * (d.isHuman ? 0.46 : 0.78) * d.depth * dimFactor;
+        const alpha = Math.pow(progress, 1.55) * (d.isHuman ? 0.42 : 0.96) * d.depth * dimFactor;
         if (alpha < 0.02) continue;
 
         if (t === 0) {
-          ctx.shadowBlur = d.isHuman ? 7 : 11;
+          ctx.shadowBlur = d.isHuman ? 7 : 15;
           ctx.shadowColor = d.isHuman ? 'rgba(183, 208, 220, 0.65)' : 'rgba(244, 207, 108, 0.85)';
           ctx.fillStyle = d.isHuman
             ? `rgba(230, 240, 248, ${Math.min(0.88, alpha + 0.14)})`
-            : `rgba(255, 245, 204, ${Math.min(0.94, alpha + 0.12)})`;
+            : `rgba(255, 238, 176, ${Math.min(1, alpha + 0.16)})`;
         } else {
           ctx.shadowBlur = 0;
           if (d.isHuman) {
             ctx.fillStyle = `rgba(168, 198, 222, ${alpha.toFixed(3)})`;
           } else if (t <= 3) {
-            ctx.fillStyle = `rgba(244, 207, 108, ${alpha.toFixed(3)})`;
+            ctx.fillStyle = `rgba(250, 214, 116, ${alpha.toFixed(3)})`;
           } else {
-            ctx.fillStyle = `rgba(228, 168, 50, ${(alpha * 0.85).toFixed(3)})`;
+            ctx.fillStyle = `rgba(232, 175, 58, ${(alpha * 0.95).toFixed(3)})`;
           }
         }
         ctx.fillText(ch, d.x, py);
@@ -254,8 +254,55 @@ if (stage) {
   const poster = stage.closest('[data-poster]');
   const caption = stage.querySelector('[data-poster-caption]');
   const signalTargets = stage.querySelector('[data-signal-targets]');
-  const signalLines = [...stage.querySelectorAll('.signal-line')];
+  const signalSvg = stage.querySelector('[data-signal-svg]');
+  const signalTrunk = stage.querySelector('[data-signal-trunk]');
+  const signalBranchGroup = stage.querySelector('[data-signal-branches]');
+  const signalJunction = stage.querySelector('[data-signal-junction]');
+  const signalGradient = document.getElementById('signal-gradient');
+  const signalSource = stage.querySelector('.signal-map > .signal-node');
   const signalBeads = [...stage.querySelectorAll('[data-signal-bead]')];
+  let signalRoutes = [];
+
+  function buildSignalPaths() {
+    if (!signalSvg) return;
+    const svgRect = signalSvg.getBoundingClientRect();
+    if (svgRect.width < 8 || svgRect.height < 8) return;
+    const w = Math.round(svgRect.width);
+    const h = Math.round(svgRect.height);
+    signalSvg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+    signalGradient?.setAttribute('x2', String(w));
+
+    const srcRect = signalSource.getBoundingClientRect();
+    const sy = Math.round(srcRect.top + srcRect.height / 2 - svgRect.top);
+    const targets = [...signalTargets.querySelectorAll('.signal-node')].map((node) => {
+      const rect = node.getBoundingClientRect();
+      return {
+        x: Math.round(rect.left - svgRect.left),
+        y: Math.round(rect.top + rect.height / 2 - svgRect.top),
+      };
+    });
+    if (!targets.length) return;
+
+    const jx = Math.max(34, Math.min(w * 0.3, 116));
+    signalTrunk.setAttribute('d', `M 2 ${sy} H ${jx}`);
+    signalJunction.setAttribute('cx', jx);
+    signalJunction.setAttribute('cy', sy);
+
+    signalRoutes = targets.map((target) => {
+      const bend = jx + (target.x - jx) * 0.52;
+      const branch = `M ${jx} ${sy} C ${bend} ${sy} ${bend} ${target.y} ${target.x - 1} ${target.y}`;
+      return {
+        branch,
+        full: `M 2 ${sy} H ${jx} C ${bend} ${sy} ${bend} ${target.y} ${target.x - 1} ${target.y}`,
+      };
+    });
+    signalBranchGroup.replaceChildren(...signalRoutes.map((route) => {
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute('class', 'signal-line');
+      path.setAttribute('d', route.branch);
+      return path;
+    }));
+  }
   const replay = stage.querySelector('[data-stage-replay]');
   const light = stage.querySelector('.stage-light');
   let transitions = [];
@@ -306,6 +353,7 @@ if (stage) {
       node.textContent = target;
       return node;
     }));
+    buildSignalPaths();
   }
 
   function clearMotion() {
@@ -315,17 +363,29 @@ if (stage) {
 
   function playSignal() {
     if (motionPreference.matches || !stage.animate ||
-        document.documentElement.hasAttribute('data-motion-paused')) return;
-    const paths = signalLines.filter((line) => line.dataset.signal === poster.dataset.scene);
-    for (const [index, path] of paths.entries()) {
-      const bead = signalBeads[index];
+        document.documentElement.hasAttribute('data-motion-paused') || !signalRoutes.length) return;
+    const scene = poster.dataset.scene;
+    for (const [index, bead] of signalBeads.entries()) {
+      const route = signalRoutes[Math.min(index, signalRoutes.length - 1)];
       const travel = bead.querySelector('animateMotion');
-      if (!travel?.beginElement) continue;
-      travel.setAttribute('path', path.getAttribute('d'));
-      travel.beginElement();
+      if (!route || !travel?.beginElement) continue;
+      travel.setAttribute('path', route.full);
+      if (scene === 'debate' && index === 1) {
+        travel.setAttribute('keyPoints', '1;0');
+        travel.setAttribute('keyTimes', '0;1');
+        travel.setAttribute('calcMode', 'linear');
+      } else {
+        travel.removeAttribute('keyPoints');
+        travel.removeAttribute('keyTimes');
+        travel.removeAttribute('calcMode');
+      }
+      const delay = scene === 'work' ? index * 60 : scene === 'debate' ? index * 560 : index * 150;
+      window.setTimeout(() => {
+        try { travel.beginElement(); } catch {}
+      }, delay);
       transitions.push(bead.animate(
-        [{ opacity: 0 }, { opacity: 1, offset: .12 }, { opacity: 1, offset: .84 }, { opacity: 0 }],
-        { duration: 920 },
+        [{ opacity: 0 }, { opacity: 1, offset: .1 }, { opacity: 1, offset: .84 }, { opacity: 0 }],
+        { duration: 1050, delay },
       ));
     }
   }
@@ -384,6 +444,12 @@ if (stage) {
     });
   }
   renderScenario('work');
+  if ('ResizeObserver' in window && signalSvg) {
+    new ResizeObserver(() => buildSignalPaths()).observe(signalSvg);
+  } else {
+    window.addEventListener('resize', buildSignalPaths);
+  }
+  window.addEventListener('load', buildSignalPaths);
   playCut();
   const pulseLoop = window.setInterval(() => {
     if (document.hidden) return;

@@ -13,8 +13,8 @@
   <meta name="twitter:card" content="summary_large_image">
   <title>AnY — 多 Agent 与多人的本地协作空间</title>
   <link rel="icon" href="assets/logo.svg?v=t2">
-  <link rel="stylesheet" href="style.css?v=2.8.42-taste">
-  <script src="site.js?v=2.8.42-taste" defer></script>
+  <link rel="stylesheet" href="style.css?v=2.8.42-taste3">
+  <script src="site.js?v=2.8.42-taste3" defer></script>
 </head>
 <body class="page-home">
   <header class="topbar">
@@ -57,20 +57,20 @@
           </div>
           <div class="signal-map" aria-hidden="true">
             <span class="signal-node">你</span>
-            <svg viewBox="0 0 280 48" preserveAspectRatio="none" aria-hidden="true">
-              <defs><linearGradient id="signal-gradient"><stop stop-color="#B7D0DC"/><stop offset="1" stop-color="#E4A832"/></linearGradient></defs>
-              <path class="signal-line" data-signal="discuss" d="M0 24 C95 24 135 12 280 12"/>
-              <path class="signal-line" data-signal="discuss" d="M0 24 C95 24 135 36 280 36"/>
-              <path class="signal-line" data-signal="debate" d="M0 24 C42 24 58 12 92 12 S156 36 188 36 S238 24 280 24"/>
-              <circle class="signal-round" data-signal="debate" cx="92" cy="12" r="2"/>
-              <circle class="signal-round" data-signal="debate" cx="188" cy="36" r="2"/>
-              <path class="signal-line" data-signal="work" d="M0 24 H60 C104 24 110 12 165 12 H280"/>
-              <path class="signal-line" data-signal="work" d="M0 24 H60 C104 24 110 36 165 36 H280"/>
-              <circle class="signal-bead" data-signal-bead r="2.4">
-                <animateMotion dur=".92s" begin="indefinite"/>
+            <svg data-signal-svg aria-hidden="true">
+              <defs>
+                <linearGradient id="signal-gradient" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="100" y2="0">
+                  <stop stop-color="#B7D0DC" stop-opacity=".78"/><stop offset=".38" stop-color="#C9D6CB"/><stop offset="1" stop-color="#F4CF6C"/>
+                </linearGradient>
+              </defs>
+              <path class="signal-trunk" data-signal-trunk/>
+              <g data-signal-branches></g>
+              <circle class="signal-junction" data-signal-junction r="2.4"/>
+              <circle class="signal-bead" data-signal-bead r="2.6">
+                <animateMotion dur="1.05s" begin="indefinite"/>
               </circle>
-              <circle class="signal-bead" data-signal-bead r="2.4">
-                <animateMotion dur=".92s" begin="indefinite"/>
+              <circle class="signal-bead" data-signal-bead r="2.6">
+                <animateMotion dur="1.05s" begin="indefinite"/>
               </circle>
             </svg>
             <div class="signal-targets" data-signal-targets>

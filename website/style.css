@@ -169,11 +169,12 @@ pre code { padding: 0; background: none; color: inherit; }
   pointer-events: none;
 }
 .rig-ring-outer {
-  border: 1px solid rgba(183, 208, 220, 0.36);
+  border: 1.5px solid rgba(228, 168, 50, 0.82);
+  box-shadow: 0 0 12px rgba(228, 168, 50, 0.28), inset 0 0 8px rgba(228, 168, 50, 0.12);
 }
 .rig-ring-inner {
   inset: 8px;
-  border: 1px dashed rgba(228, 168, 50, 0.34);
+  border: 1px dashed rgba(192, 213, 228, 0.72);
 }
 .hero-emblem {
   position: relative;
@@ -245,21 +246,22 @@ pre code { padding: 0; background: none; color: inherit; }
 .signal-map svg { display: block; width: 100%; height: clamp(74px, 8vw, 115px); overflow: visible; }
 .signal-node { border: 1px solid var(--line); border-radius: 5px; background: var(--paper); padding: 4px 9px; font-size: 12px; font-weight: 700; }
 .signal-targets { display: grid; grid-auto-rows: 1fr; align-self: stretch; align-items: center; justify-items: start; color: var(--ai); }
-[data-signal] { display: none; }
 .signal-line {
   fill: none;
   stroke: url(#signal-gradient);
-  stroke-width: 1.5;
+  stroke-width: 1.6;
   stroke-linecap: round;
   stroke-linejoin: round;
-  filter: drop-shadow(0 0 4px #b7d0dc44);
-  vector-effect: non-scaling-stroke;
+  filter: drop-shadow(0 0 3px rgba(228, 168, 50, 0.24));
 }
-[data-scene="discuss"] [data-signal="discuss"],
-[data-scene="debate"] [data-signal="debate"],
-[data-scene="work"] [data-signal="work"] { display: block; }
-.signal-round { fill: var(--ai); stroke: var(--paper); stroke-width: 1; vector-effect: non-scaling-stroke; }
-.signal-bead { fill: var(--ai); stroke: currentColor; stroke-width: 1.2; opacity: 0; }
+.signal-trunk {
+  fill: none;
+  stroke: rgba(183, 208, 220, 0.72);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+}
+.signal-junction { fill: var(--ai); filter: drop-shadow(0 0 3px rgba(228, 168, 50, 0.8)); }
+.signal-bead { fill: #faf1c4; stroke: rgba(228, 168, 50, 0.9); stroke-width: 1; opacity: 0; filter: drop-shadow(0 0 4px rgba(244, 207, 108, 0.9)); }
 .stage-description { padding: 9px 16px 0; color: var(--muted); font-size: 12px; }
 .stage-tabs .stage-replay { border-color: var(--line); margin-inline-start: 5px; }
 .stage-replay span { margin-inline-start: 2px; }
