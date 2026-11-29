@@ -85,7 +85,8 @@ def status(pid):
     ready = valid and evidence.get("ok") is True
     return {"state": "ready" if ready else "failed" if valid else "unchecked", "has_key": bool(digest),
             "label": ("模型可回复" if spec.get("http_protocol") else "桥协议已验证" if spec["driver"] == "bridge" else "回调已验证" if spec["driver"] == "http" else "程序可启动") if ready else "验证失败" if valid else "未验证",
-            "checked_at": evidence.get("checked_at") if valid else None, "detail": evidence.get("detail", "") if valid else ""}
+            "checked_at": evidence.get("checked_at") if valid else None, "detail": evidence.get("detail", "") if valid else "",
+            "version": evidence.get("version") if valid else None}
 
 
 def catalog():
@@ -132,6 +133,16 @@ def _http_check(spec):
     return "已收到符合协议的回复。服务密钥可用；这次未授予任何工具或文件权限。"
 
 
+def _version_text(result):
+    """--version 输出的第一行短文本，作为安装实例的版本证据；取不到就是 None。"""
+    out = (result.stdout or b"").decode("utf-8", "replace") if isinstance(result.stdout, bytes) else str(result.stdout or "")
+    for line in out.splitlines():
+        line = line.strip()
+        if line:
+            return line[:80]
+    return None
+
+
 def _local_check(spec):
     cmd = registry.exe_of(spec)
     if not cmd:
@@ -144,7 +155,7 @@ def _local_check(spec):
         raise ValueError("程序无法启动，请检查安装路径") from e
     if result.returncode:
         raise ValueError("程序未通过 --version 验证，请在终端检查安装；自定义程序需支持 --version")
-    return "程序可以正常启动。不需要接入密钥；登录与模型额度会在首次会话回复时验证。"
+    return "程序可以正常启动。不需要接入密钥；登录与模型额度会在首次会话回复时验证。", _version_text(result)
 
 
 def check(pid):
@@ -155,6 +166,7 @@ def check(pid):
     if spec["driver"] == "external":
         return status(pid)  # cannot fabricate a remote connection from an owner request
     ok = False
+    version = None
     try:
         if spec["driver"] == "http":
             if spec.get("http_protocol"):
@@ -171,13 +183,14 @@ def check(pid):
             from . import harness_bridge
             detail = harness_bridge.verify_roundtrip(spec)
         else:
-            detail = _local_check(spec)
+            detail, version = _local_check(spec)
         ok = True
     except ValueError as e:
         detail = str(e)
     with LOCK:
         data = read_json(_path()) or {}
-        data[pid] = dict(data.get(pid) or {}, signature=_signature(spec), checked_at=time.time(), ok=ok, detail=detail)
+        data[pid] = dict(data.get(pid) or {}, signature=_signature(spec), checked_at=time.time(), ok=ok, detail=detail,
+                         **({"version": version} if version else {}))
         os.makedirs(LOG_DIR, exist_ok=True)
         write_json(_path(), data)
     return status(pid)

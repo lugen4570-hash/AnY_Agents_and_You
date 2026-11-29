@@ -992,7 +992,8 @@ function renderDiscoveryModal(disc) {
       + (bridge && !item.connected ? '<button data-disc-bridge="'+esc(item.id)+'" class="'+(binfo.trusted?'pri':'')+'">' + (binfo.trusted ? '配对接入' : '查看并信任') + '</button>' : '')
       + (item.level === 'unsupported' ? '<span class="hint">暂未适配自动接入</span>' : '');
     const detail = bridge ? esc(binfo.endpoint || '') : esc(item.exe || item.desktop_path || '');
-    return '<div class="disc-row agent-room-row"><div><b>'+esc(item.label)+'</b> <small>@'+esc(item.id)+'</small>'+(bridge?' <small>any-harness-bridge/1</small>':'')+'<p class="hint">'+esc(label)+'</p><small>'+detail+'</small></div><div class="btns">'+actions+'</div></div>';
+    const badge = item.automation_label ? ' <small class="disc-automation">'+esc(item.automation_label)+'</small>' : '';
+    return '<div class="disc-row agent-room-row"><div><b>'+esc(item.label)+'</b> <small>@'+esc(item.id)+'</small>'+(bridge?' <small>any-harness-bridge/1</small>':'')+badge+'<p class="hint">'+esc(label)+'</p><small>'+detail+'</small></div><div class="btns">'+actions+'</div></div>';
   }).join('');
   showModal('<div id="discoveryModal"><div class="connection-heading">'+(canBack?'<button type="button" class="modal-back" id="discBack">← 返回</button>':'')+'<span class="eyebrow">本机 Agent 自动发现</span><button id="discClose" aria-label="关闭">×</button></div><h3>在这台电脑上发现 '+detected.length+' 个 Agent</h3><p class="hint">CLI 走直连；桌面配置 MCP 后开启 /any_standby，以真实心跳保持接入。扫描只提供候选程序，所有修改均进入同一个 Agent 设置页。</p>'+rows+'<p id="discError" role="alert"></p><div class="btns"><button id="discRescan">重新扫描</button><button id="discManual">手动添加</button><button id="discDone" class="pri">完成</button></div></div>');
   const current = document.getElementById('discoveryModal');

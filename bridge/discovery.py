@@ -20,7 +20,7 @@ import threading
 import time
 from typing import Any
 
-from . import common, connections, install, registry
+from . import adapters, common, connections, install, registry
 from .common import LOG_DIR, read_json, write_json
 
 logger = common.get_logger(__name__)
@@ -148,6 +148,18 @@ def _host_for(entry, has_cli, has_desktop):
     return None
 
 
+def _cli_candidate_state(via, spec, conn):
+    """cli/acp 族候选的状态：只看真实验证证据，程序存在本身不算就绪。"""
+    if spec and spec.get("enabled") and spec.get("driver") == via:
+        state = (conn or {}).get("state")
+        if state == "ready":
+            return adapters.READY
+        if state == "failed":
+            return adapters.FAILED
+        return adapters.CONFIGURED
+    return adapters.INSTALLABLE
+
+
 def _inspect_entry(entry, installed_names, specs, conn_cat, host_map, dismissed):
     pid = entry["id"]
     spec = specs.get(pid)
@@ -183,43 +195,50 @@ def _inspect_entry(entry, installed_names, specs, conn_cat, host_map, dismissed)
     has_desktop = bool(desktop_loc)
     present = has_direct or has_desktop
 
-    options = []
-    if cli_cfg and cli_cfg.get("driver") in ("claude", "codex") and cli_exe:
-        options.append(cli_cfg["driver"])
+    conn = conn_cat.get(pid) or {}
+
+    # ---- 候选适配器（主模型）；level/via/options 只是它的兼容视图 ----
+    standby_live = False
+    if host_id and (has_desktop or has_direct or mcp_installed):
+        from . import members
+        standby_live = bool(spec and spec.get("enabled") and members.broker.status(pid)["automatic"])
+
+    cands = []
+    cli_drv = (cli_cfg or {}).get("driver")
+    if cli_drv in ("claude", "codex") and cli_exe:
+        aid = adapters.CLAUDE_CLI if cli_drv == "claude" else adapters.CODEX_CLI
+        cands.append(adapters.candidate(aid, _cli_candidate_state(cli_drv, spec, conn)))
     else:
         if acp_exe:
-            options.append("acp")
+            cands.append(adapters.candidate(adapters.GENERIC_ACP, _cli_candidate_state("acp", spec, conn)))
         if cli_exe:
-            options.append("cli")
+            preset = _preset_spec((cli_cfg or {}).get("preset")) if (cli_cfg or {}).get("preset") else None
+            args = (preset or {}).get("args") or (cli_cfg or {}).get("args") or {}
+            parse = (preset or {}).get("parse") or (cli_cfg or {}).get("parse") or {}
+            cands.append(adapters.candidate(adapters.GENERIC_CLI, _cli_candidate_state("cli", spec, conn),
+                                            capabilities=adapters.cli_capabilities(args, parse)))
     if host_id and (has_desktop or has_direct or mcp_installed):
-        options.append("mcp")
+        if spec and spec.get("enabled") and spec.get("driver") == "external":
+            mcp_state = adapters.READY if standby_live else adapters.CONFIGURED
+        elif mcp_installed:
+            mcp_state = adapters.CONFIGURED
+        else:
+            mcp_state = adapters.INSTALLABLE
+        cands.append(adapters.candidate(adapters.MCP_STANDBY, mcp_state))
 
     if present and entry.get("discovery_only") and not (spec or {}).get("user"):
-        level = "unsupported"
-        via = "none"
-        options = []
-    elif has_direct:
-        level = "direct"
-        via = options[0]
-    elif has_desktop and host_id:
-        level = "mcp"
-        via = "mcp"
-    elif has_desktop:
-        level = "unsupported"
-        via = "none"
-    else:
-        level = "direct" if (cli_cfg or acp_cfg) else "mcp"
-        via = options[0] if options else "none"
+        cands = []
+    cands = adapters.finalize(cands)
+    level, via, options = adapters.compat_view(
+        cands, present=present, default_level="direct" if (cli_cfg or acp_cfg) else "mcp")
 
     kind = "both" if (has_direct and has_desktop) else ("desktop" if has_desktop else "cli")
-    conn = conn_cat.get(pid) or {}
 
     if level == "direct":
         connected = bool(spec and spec.get("enabled") and spec.get("driver") in ("claude", "codex", "acp", "cli")
                          and conn.get("state") == "ready")
     elif level == "mcp":
-        from . import members
-        connected = bool(spec and spec.get("enabled") and members.broker.status(pid)["automatic"])
+        connected = standby_live
     else:
         connected = False
 
@@ -236,6 +255,15 @@ def _inspect_entry(entry, installed_names, specs, conn_cat, host_map, dismissed)
         "id": pid,
         "label": entry.get("label") or pid,
         "color": entry.get("color") or "#4285f4",
+        "product": pid,
+        "installation": {
+            "path": acp_exe or cli_exe or (desktop_loc if os.path.isabs(str(desktop_loc or "")) else "") or "",
+            "version": conn.get("version") or None,
+            "desktop_path": desktop_loc or "",
+        },
+        "candidates": cands,
+        "automation": cands[0]["automation"] if cands else adapters.UNSUPPORTED,
+        "automation_label": adapters.automation_badge(cands),
         "present": present,
         "kind": kind,
         "level": level,
@@ -283,6 +311,11 @@ def _scan_bridge_items(specs, conn_cat, dismissed):
                 "level": "unsupported",
                 "via": "none",
                 "options": [],
+                "product": "any-harness-bridge",
+                "installation": {"path": str(row.get("path") or ""), "version": None, "desktop_path": ""},
+                "candidates": [],
+                "automation": adapters.UNSUPPORTED,
+                "automation_label": "暂不支持自动回复",
                 "exe": "", "desktop_path": "", "mcp_host": "", "mcp_installed": False,
                 "connected": False, "verified": False, "dismissed": False,
                 "reason": "Harness 清单无效：" + str(row.get("error") or ""),
@@ -300,6 +333,30 @@ def _scan_bridge_items(specs, conn_cat, dismissed):
         connected = bool(matched and conn.get("state") == "ready")
         caps = manifest["capabilities"]
         missing = [key for key in ("submit_prompt", "observe_turn") if not caps.get(key)]
+        if connected:
+            bstate = adapters.READY
+        elif matched:
+            bstate = adapters.CONFIGURED
+        else:
+            bstate = adapters.INSTALLABLE
+        if missing:
+            bstate = adapters.STATE_UNSUPPORTED
+        bcaps = {
+            "submit_prompt": bool(caps.get("submit_prompt")),
+            "observe_turn": bool(caps.get("observe_turn")),
+            "stream_progress": bool(caps.get("stream_progress")),
+            "cancel_turn": bool(caps.get("cancel_turn")),
+            "resume_session": bool(caps.get("resume_session")),
+            "native_session_verify": bool(caps.get("native_session")),
+        }
+        breason = ""
+        if missing:
+            breason = "Harness 未声明必要能力：" + "、".join(missing)
+        elif not trusted:
+            breason = "清单尚未信任"
+        bcand = adapters.candidate(adapters.ANY_BRIDGE_V1, bstate, capabilities=bcaps, reason=breason)
+        bcand["automation"] = adapters.FULL if not missing else adapters.UNSUPPORTED
+        bcand = adapters.finalize([bcand])
         if connected:
             reason = "已通过桥协议验证，可在会话中自动回复"
         elif not trusted:
@@ -319,6 +376,11 @@ def _scan_bridge_items(specs, conn_cat, dismissed):
             "level": "bridge",
             "via": "bridge",
             "options": ["bridge"],
+            "product": str(manifest.get("id") or pid),
+            "installation": {"path": row["path"], "version": str(manifest.get("version") or "") or None, "desktop_path": ""},
+            "candidates": bcand,
+            "automation": bcand[0]["automation"],
+            "automation_label": adapters.automation_badge(bcand),
             "exe": "", "desktop_path": "", "mcp_host": "", "mcp_installed": False,
             "connected": connected,
             "verified": False,
@@ -363,10 +425,24 @@ def scan():
             if pid in catalog_ids or pid in listed or s.get("kind") == "user" or not s.get("user"):
                 continue
             conn = conn_cat.get(pid) or {}
+            uconn = bool(s.get("enabled") and (members.broker.status(pid)["automatic"] if s.get("driver") == "external" else conn.get("state") == "ready"))
+            ucands = []
+            umap = {"claude": adapters.CLAUDE_CLI, "codex": adapters.CODEX_CLI,
+                    "cli": adapters.GENERIC_CLI, "acp": adapters.GENERIC_ACP}
+            if s.get("driver") in umap:
+                ustate = adapters.READY if uconn else (
+                    adapters.FAILED if conn.get("state") == "failed" else adapters.CONFIGURED)
+                ucaps = adapters.cli_capabilities(s.get("args"), s.get("parse")) if s.get("driver") == "cli" else None
+                ucands = adapters.finalize([adapters.candidate(umap[s["driver"]], ustate, capabilities=ucaps)])
             items.append({
                 "id": pid,
                 "label": s.get("label") or pid,
                 "color": s.get("color") or "#4285f4",
+                "product": pid,
+                "installation": {"path": (registry.exe_of(s) or [""])[0], "version": conn.get("version") or None, "desktop_path": ""},
+                "candidates": ucands,
+                "automation": ucands[0]["automation"] if ucands else adapters.UNSUPPORTED,
+                "automation_label": adapters.automation_badge(ucands) if ucands else "暂不支持自动回复",
                 "present": bool(s.get("enabled")),
                 "kind": "cli" if s.get("driver") in ("cli", "acp", "claude", "codex") else "desktop",
                 "level": "direct" if s.get("driver") in ("cli", "acp", "claude", "codex", "http") else "mcp",
@@ -376,7 +452,7 @@ def scan():
                 "desktop_path": "",
                 "mcp_host": "",
                 "mcp_installed": False,
-                "connected": bool(s.get("enabled") and (members.broker.status(pid)["automatic"] if s.get("driver") == "external" else conn.get("state") == "ready")),
+                "connected": uconn,
                 "verified": bool(s.get("verified")),
                 "dismissed": pid in dismissed,
                 "reason": "自定义配置的 Agent",

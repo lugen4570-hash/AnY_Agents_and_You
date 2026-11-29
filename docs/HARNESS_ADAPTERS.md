@@ -399,7 +399,7 @@ events:
 
 `turn/start` 至少携带 task id、lease、room、member、prompt、mode、workdir、session binding、timeout 和 allow_work。`turn/completed` 至少携带 task id、lease、ok、text、session 信息和耗时。
 
-### 实现状态（2026-12 第三阶段）
+### 实现状态（2026-12 第四阶段）
 
 已落地的部分：
 
@@ -413,8 +413,10 @@ events:
 - `bridge/channels.py`：执行通道身份层——channel id（cli/acp/desktop/member/bridge/http）是执行端选择的主身份，通道目录由 driver 推导（claude/codex 拥有 cli+desktop 双通道，其余 driver 静态单通道），旧 endpoint 字段由 `compat_endpoint` 派生只做兼容；bridge 不再被笼统算作 http、acp 不再被笼统算作 cli；
 - SessionBinding 组合视图：`execution.binding()` 把房间×联系人×channel×原生会话×绑定版本×worker×生命周期状态组合为一条绑定，存储行沿用旧格式（不写派生键），既有会议零迁移；
 - 派发统一入口：`drivers.call` 按 channel id 解析传输路径（channel 决定路径族，driver 只在 cli 通道内区分内置与配置驱动），成员待命 scope 推导同步通道化；`test_execution` 接管回归不变。
+- `bridge/adapters.py`：适配器定义目录与候选构建——扫描输出从 direct/mcp/unsupported 升级为候选适配器 + 能力报告。每个候选携带 adapter id、自动化等级（full/assisted/…）、分数（按优先级梯子：ACP 95 > 桥协议 92 > 内置 CLI 90 > 通用 CLI 80 > MCP 待命 35）、状态（ready/configured/failed/installable/fallback/unsupported）与细粒度能力表；cli 能力按实例 args/parse 模板修正，桥接能力以 manifest 自报为准；fallback 规则只在同一产品已有全自动候选时把未就绪的辅助候选标为兜底，已在使用中的待命不降格；
+- 发现输出兼容反转：`level`/`via`/`options` 由候选列表派生只做兼容，行为与重写前一致（`test_discovery` 11 项原样通过）；候选项新增 `product`/`installation`（路径 + 版本——版本来自 `--version` 验证证据，扫描本身仍不执行任何程序）与 `automation_label`（简单体验层状态词：可自动回复 / 需要保持窗口打开 / 需要一次手动确认 / 暂不支持），发现界面行内展示该状态词；`tests/test_adapters.py` 15 项钉死语义矩阵。
 
-尚未落地（仍按本文档长期方向推进）：多通道优先级与发现输出重写（候选适配器能力报告）、MCP 待命普通适配器化、桌面原生会话接管（Claude mod 打样）、Channel 密钥与 SessionBinding 密钥授权细化、stream 推送式事件通道、远程 harness transport、SDK 包。当前 `turn/status` 轮询即真相来源；`bridge/heartbeat` 等通知事件保留在协议中但客户端暂不强依赖。
+尚未落地（仍按本文档长期方向推进）：多通道优先级、MCP 待命普通适配器化、桌面原生会话接管（Claude mod 打样）、Channel 密钥与 SessionBinding 密钥授权细化、stream 推送式事件通道、远程 harness transport、SDK 包。当前 `turn/status` 轮询即真相来源；`bridge/heartbeat` 等通知事件保留在协议中但客户端暂不强依赖。
 
 ## 适配器优先级
 
