@@ -195,7 +195,7 @@ python tests/run_all.py
 
 - **快速上手**：[新手使用说明](docs/QUICKSTART.md) · [macOS 桌面版说明](docs/MACOS.md)
 - **接入与成员**：[联系人、项目与外部接入](docs/CONTACTS.md) · [统一成员与跨设备协作](docs/MEMBERS.md) · [本机 Agent 发现](docs/DISCOVERY.md) · [接入新 AI 指南](docs/PROVIDERS.md)
-- **配置与执行**：[应用内 Agent 设置](docs/AGENT_SETTINGS.md) · [执行端切换与模型管理](docs/AGENT_EXECUTION.md)
+- **配置与执行**：[应用内 Agent 设置](docs/AGENT_SETTINGS.md) · [执行端切换与模型管理](docs/AGENT_EXECUTION.md) · [桌面 Harness 长期兼容架构](docs/HARNESS_ADAPTERS.md)
 - **界面与架构**：[界面与消息交互](docs/UI_INTERACTIONS.md) · [多设备同步边界](docs/MULTI_DEVICE.md)
 - **打包与发布**：[Windows 安装程序](docs/INSTALLER.md) · [应用内更新机制](docs/UPDATES.md) · [Windows 代码签名](docs/SIGNING.md)
 

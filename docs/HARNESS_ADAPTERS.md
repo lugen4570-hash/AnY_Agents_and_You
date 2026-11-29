@@ -1,0 +1,501 @@
+# 桌面 Harness 长期兼容架构（设计方向，2026-11-29）
+
+本文记录桌面 Harness 接入的长期设计。当前实现仍以 CLI / ACP / HTTP、成员连接端、MCP 待命和会话执行端接管为主；本文是后续演进方向，不代表所有能力已经实现。
+
+## 目标
+
+面向不会折腾命令行的用户，AnY 要能做到：
+
+1. 自动检测本机桌面 Harness；
+2. 用户点击一次「连接」后完成安装、配对、验证；
+3. 会议里 @ 这个 Harness 时，它能自动开始回复；
+4. 主流 Harness 使用官方或厂商能力接入；
+5. 用户个人定制 Harness 能按开放协议低成本接入；
+6. 不支持自动化的软件诚实降级，不用脆弱 hack 冒充支持。
+
+「桌面端」是产品形态，不是统一接口。长期设计不能只区分 CLI 和桌面，而要按**通道、能力、验证证据**判断一个 Harness 能怎样接入。
+
+## 三层使用体验
+
+产品复杂度按用户分层，遵循「默认不展示，简单可调整，高级可审计」。
+
+### 1. 傻瓜式使用
+
+目标是普通用户不打开终端、不复制配置、不理解协议，两分钟内完成第一次自动回复。
+
+用户只看到 Harness 卡片、连接按钮、连接进度和结果状态，例如：
+
+```text
+发现 Claude Desktop
+
+可以自动接入。AnY 会安装连接组件，并测试一次自动回复。
+[一键连接]
+```
+
+连接后只显示：
+
+- 已连接，可自动回复；
+- 已连接，但需要保持窗口打开；
+- 需要一次手动确认；
+- 暂不支持自动回复；
+- 一键修复 / 重新连接 / 停止。
+
+第一层不展示 MCP、adapter、worker、lease、binding token、session id、transport、driver 等内部名词。错误必须说人话，例如「桌面端会话已经更换，请重新连接」，而不是直接暴露内部异常。
+
+### 2. 简单设置窗口
+
+面向愿意调整少量关键行为、但不想理解底层协议的用户。设置页不要变成所有配置项的堆叠，建议只分四组：
+
+1. **常规**：显示名、默认加入新会话、启动后自动连接、桌面端关闭时的行为；
+2. **执行方式**：自动选择、桌面窗口中回复、后台命令行执行、手动参与；
+3. **文件和权限**：工作文件夹、是否允许干活模式下修改文件、分享文件、编辑看板、唤起其他 AI；
+4. **模型与速度**：模型和 effort；当前通道不支持修改时禁用控件并说明，不用提示词假装切换成功。
+
+不支持的设置必须禁用并说明原因。修改后要明确是立即生效、下一轮生效、需要重新连接，还是只影响新会话。允许修改文件、切换执行方式、重置连接、释放原生会话等危险操作必须显式确认。
+
+### 3. 开发者与高级设置
+
+开发者可以进入「高级设置 / 开发者诊断」，查看完整但需要审计的信息：
+
+- 通道列表、适配器版本、宿主版本、自动化等级和细粒度能力；
+- 当前 room/contact/channel/native session 绑定与 binding version；
+- 协议握手、worker 注册、测试任务、turn completed 等验证证据；
+- 适配器日志、最近心跳、取消记录、迟到回复记录；
+- 配置文件目录、schema 校验、备份和恢复入口。
+
+`lease`、一次性 challenge、binding token、worker 密钥和当前任务内部状态属于运行时凭证或状态，不作为普通可编辑配置。诊断导出必须默认脱敏，不包含联系人密钥、binding token、完整 prompt 或用户文件内容。
+
+## 核心对象模型
+
+长期需要把「联系人」和「如何执行」解耦。一个联系人可以拥有多个执行通道；会议选择执行端时选择的是具体通道，而不是笼统的 CLI / 桌面。
+
+### Contact：会议室联系人
+
+表示会议里的身份和权限，例如「我的 Claude」「朋友的 Codex」「团队私有 Harness」。它负责显示名、权限、默认模型和会议成员身份，不直接等于某个程序。
+
+### HarnessProduct：Harness 产品
+
+表示 Claude Code、Claude Desktop、Codex、Cursor、Windsurf、团队自研 Harness 等产品类型，描述品牌、图标、官网、可用适配器和安装检测规则。
+
+### HostInstallation：本机安装实例
+
+表示这台设备上实际安装的一份 Harness，包括程序路径、版本、配置目录、运行状态和上次检测结果。同一产品的多个安装实例不能仅凭品牌合并。
+
+### AdapterDefinition：适配器定义
+
+表示一种可安装的接入方式，例如：
+
+- `claude-mod`；
+- `codex-app-server`；
+- `generic-acp`；
+- `generic-cli`；
+- `any-bridge-v1`；
+- `vscode-extension`；
+- `mcp-standby`；
+- `ui-automation-experimental`。
+
+适配器声明宿主范围、最低和已验证版本、传输方式、自动化等级、细粒度能力、安装方式、优先级和回滚方式。示例：
+
+```yaml
+id: claude-mod
+host:
+  product: claude-code
+  min_version: "2.1.286"
+transport: native-plugin
+automation_level: session_required
+capabilities:
+  submit_prompt: true
+  observe_turn: true
+  cancel_turn: true
+  native_session: true
+  background_when_session_open: true
+  launch_app: false
+priority: 100
+```
+
+### AdapterInstance：已安装适配器实例
+
+表示某个 HostInstallation 上安装的一份适配器。状态机建议为：
+
+```text
+detected → installable → installing → installed → pairing → verifying → ready
+                     ↘ failed / rollback_available / disabled / updating / degraded
+```
+
+实例保存适配器版本、安装时间、最近验证时间、当前错误、可回滚版本、配对信息摘要和能力探测结果。
+
+### Channel：真实执行通道
+
+Channel 是联系人调用 Harness 的实际路径。同一个 Contact 可以同时拥有 CLI 直连、桌面插件、MCP 待命和手动参与等多个通道。会议中的执行端选择应该落到 channel id，并保留旧 `cli/desktop/member/http` 视图作为兼容。
+
+### SessionBinding：会话绑定
+
+表示 AnY 会议、联系人、Channel 和 Harness 原生会话之间的关系。包含 room id、contact id、channel id、native session id、binding version、worker、验证状态和释放状态。只有经过验证的适配器才能声称共享同一原生会话；不能新开一条对话冒充。
+
+### VerificationRun：验证记录
+
+连接成功必须以真实证据为准。验证记录至少包含：
+
+```yaml
+type: e2e_roundtrip
+adapter: claude-mod
+host_version: "2.1.300"
+result: success
+latency_ms: 8300
+evidence:
+  handshake: passed
+  worker_registered: passed
+  prompt_submitted: passed
+  turn_completed: passed
+  reply_received: passed
+```
+
+没有 heartbeat、worker 注册或真实 roundtrip 证据时，不能显示「可自动回复」。
+
+## 总体架构
+
+```text
+┌────────────────────────────────────┐
+│ 产品体验层                         │
+│ 一键检测 / 一键连接 / 一键修复     │
+└────────────────────────────────────┘
+                 ↓
+┌────────────────────────────────────┐
+│ 接入控制平面                       │
+│ 扫描、安装、配对、升级、验证、回滚 │
+└────────────────────────────────────┘
+                 ↓
+┌────────────────────────────────────┐
+│ 通道与适配器运行时                 │
+│ 心跳、任务租约、串行队列、取消     │
+└────────────────────────────────────┘
+                 ↓
+┌────────────────────────────────────┐
+│ 宿主侧桥接层                       │
+│ Claude mod / Codex app-server      │
+│ ACP / CLI / Bridge SDK / MCP       │
+└────────────────────────────────────┘
+                 ↓
+┌────────────────────────────────────┐
+│ 真实 Harness                       │
+│ 桌面应用、CLI、IDE、私有 Harness   │
+└────────────────────────────────────┘
+```
+
+### 控制平面
+
+负责检测 Harness、安装插件、写配置、生成配对密钥、升级适配器、验证能力和失败回滚。
+
+### 数据平面
+
+负责接收任务、注入 prompt、观察执行、取消任务、回传进度和最终答案。
+
+MCP 不应再兼任整个接入控制平面。它可以是数据平面或兼容适配器的一部分，但「写入 MCP 配置」不等于「已经能够自动回复」。
+
+## AdapterRuntime 与 HostAdapter
+
+现有成员连接端已经具备较成熟的 connect / receive / heartbeat / lease / reply / cancel / receipt 语义，应抽出为共享的 AdapterRuntime。AdapterRuntime 统一负责：
+
+- 每个 Channel 的 worker 生命周期；
+- 任务串行或按声明并发；
+- lease 校验；
+- 心跳、取消、超时和断线重连；
+- 幂等回复与结果回执；
+- 防止失联后重复执行。
+
+HostAdapter 只处理宿主差异，接口方向如下：
+
+```python
+class HostAdapter:
+    def detect(self): ...
+    def install(self): ...
+    def uninstall(self): ...
+    def pair(self, contact): ...
+    def capabilities(self): ...
+    def health(self): ...
+    def open_session(self, binding): ...
+    def submit_turn(self, task): ...
+    def cancel_turn(self, turn): ...
+    def close(self): ...
+```
+
+适配器分两边：
+
+- **AnY 侧 AdapterDriver**：运行在 AnY 核心或成员连接端，负责安装、配对、任务派发；
+- **Harness 侧 BridgeEndpoint**：运行在 Harness 内部或旁边，负责真正控制宿主。
+
+例如 Claude mod 的路径是：
+
+```text
+AnY AdapterDriver
+  ↔ local member/bridge protocol
+Claude mod BridgeEndpoint
+  ↔ Claude mod API
+Claude Code/Desktop
+```
+
+## 能力模型
+
+不要用「桌面 / CLI」直接推断能力。每个通道按实际探测结果报告。
+
+### 自动化等级
+
+| 等级 | 含义 |
+|---|---|
+| `full` | AnY 可在后台直接发起、观察和取消任务 |
+| `session_required` | Harness 或目标会话必须保持打开；打开后可自动回复 |
+| `assisted` | 需要用户点击、复制或确认一次 |
+| `manual` | 只能人工复制参与 |
+| `unsupported` | 无法接入 |
+
+### 通道类型
+
+```text
+cli / acp / app_server / native_plugin / bridge_protocol / mcp_standby / ui_automation / manual
+```
+
+### 细粒度能力示例
+
+```yaml
+submit_prompt: true
+observe_turn: true
+stream_progress: true
+cancel_turn: true
+resume_session: true
+native_session_verify: true
+launch_app: false
+open_session: true
+set_model: false
+set_effort: false
+file_tools: true
+background_when_closed: false
+requires_user_open_session: true
+```
+
+普通界面只展示「可自动回复 / 需要保持窗口打开 / 需要手动确认 / 不支持」；高级界面展示完整能力矩阵。
+
+## 扫描与一键连接
+
+### 扫描
+
+扫描流程：
+
+```text
+扫描程序路径 / 快捷方式 / 配置目录 / 版本信息
+        ↓
+识别 HarnessProduct 与 HostInstallation
+        ↓
+枚举可用 AdapterDefinition
+        ↓
+静态能力判断与协议握手 / 版本探测
+        ↓
+生成候选适配器列表
+```
+
+扫描结果应从现在的 direct / mcp / unsupported 演进为候选适配器模型，例如：
+
+```yaml
+product: claude-code
+installation:
+  path: "C:/Users/.../claude.exe"
+  version: "2.1.300"
+candidates:
+  - adapter: claude-mod
+    automation: session_required
+    score: 95
+    state: installable
+  - adapter: claude-cli
+    automation: full
+    score: 90
+    state: ready
+  - adapter: mcp-standby
+    automation: assisted
+    score: 35
+    state: fallback
+```
+
+### 一键连接
+
+```text
+用户点击「连接」
+  ↓
+选择最高优先级适配器
+  ↓
+安装适配器，失败自动回滚
+  ↓
+生成 scoped 联系人密钥并完成配对
+  ↓
+协议握手
+  ↓
+发送真实 ping 任务
+  ↓
+收到回复后才标记 ready
+```
+
+配置写入成功、MCP 文件存在或程序能启动都不能单独作为连接成功证据。
+
+## 自定义 Harness 开放协议
+
+为了支持个人定制 Harness 长期接入，定义 `any-harness-bridge/1`。它不是 MCP 的替代品，也不是强制所有 Harness 实现的大协议，而是一个小而稳定的控制接口：让 AnY 能提交任务、取消任务、观察结果。
+
+### 发现清单
+
+自定义 Harness 可在固定位置放置 manifest：
+
+```json
+{
+  "protocol": "any-harness-bridge/1",
+  "name": "My Harness",
+  "version": "0.3.0",
+  "transport": {
+    "type": "local-http",
+    "url": "http://127.0.0.1:39211"
+  },
+  "auth": {
+    "type": "pairing-token"
+  },
+  "capabilities": {
+    "submit_prompt": true,
+    "cancel_turn": true,
+    "resume_session": true,
+    "stream_progress": true,
+    "native_session": false
+  }
+}
+```
+
+推荐位置：
+
+- Windows：`%APPDATA%/AnY/harnesses/<name>.json`
+- macOS：`~/Library/Application Support/AnY/harnesses/<name>.json`
+- Linux：`~/.config/any/harnesses/<name>.json`
+
+第一次发现未知 manifest 时必须让用户确认信任，不能静默执行其中声明的命令。
+
+### 协议方法
+
+```text
+bridge/hello
+bridge/capabilities
+bridge/pair
+
+session/open
+session/close
+session/status
+
+turn/start
+turn/cancel
+turn/status
+
+events:
+  bridge/heartbeat
+  session/changed
+  turn/started
+  turn/progress
+  turn/completed
+  turn/failed
+  turn/cancelled
+```
+
+`turn/start` 至少携带 task id、lease、room、member、prompt、mode、workdir、session binding、timeout 和 allow_work。`turn/completed` 至少携带 task id、lease、ok、text、session 信息和耗时。
+
+## 适配器优先级
+
+按可靠性排序，而不是按表面覆盖面排序：
+
+1. **官方可编程接口**：Claude mod、Codex app-server / SDK、ACP、官方本地 API；
+2. **AnY Bridge 协议**：个人定制和愿意适配的第三方 Harness；
+3. **CLI / headless 调用**：不是桌面原生体验，但通常可靠，可作为后台通道；
+4. **MCP 待命**：保留为兼容模式，状态必须依赖真实心跳，不再作为全自动证明；
+5. **UI 自动化**：仅实验性，必须明确提示可能受焦点、输入法和宿主 UI 更新影响。
+
+## 版本兼容和长期维护
+
+1. 不按品牌写死能力；按产品版本、协议握手、适配器声明和验证任务判断；
+2. 适配器声明 `min_version`、`max_tested`、`adapter_api` 和支持的 bridge protocol；
+3. 超过 `max_tested` 不等于不支持，而是标记「尚未验证的新版本，启用兼容模式」；
+4. 运行中定期检查进程、worker 心跳、session binding、适配器版本和宿主升级；
+5. 每个适配器必须有合同测试、协议录制测试和真机 smoke test；
+6. 官方适配器需要签名、备份、失败回滚；第三方适配器需要显式信任；
+7. 新 Harness 接入不应修改会议室核心调度逻辑。
+
+## 安全和权限
+
+三类凭证分开：
+
+- **联系人密钥**：只允许联系人读取、发言、领取任务；
+- **Channel 密钥**：只允许某个适配器通道使用，不能冒充其他通道；
+- **SessionBinding 密钥**：只允许操作某个会议绑定的那条原生会话。
+
+默认只读。实际权限永远取以下交集：
+
+```text
+会话模式 ∩ 联系人权限 ∩ Channel 声明 ∩ 用户本机授权
+```
+
+UI 自动化默认禁用。适配器和 manifest 中的可执行命令不能静默运行；首次接入必须显示来源和权限影响。
+
+## 配置分层
+
+配置优先级固定为：
+
+```text
+任务临时参数
+  > 单个会议覆盖
+  > 单个联系人设置
+  > 用户全局默认
+  > 适配器默认
+  > 产品内置默认
+```
+
+配置字段在 schema 中声明层级、类型、默认值、作用域、是否需要重启、是否敏感、是否只读：
+
+```yaml
+key: allow_work
+type: boolean
+ui_level: simple
+scope: contact
+default: false
+requires_restart: false
+sensitive: false
+```
+
+建议分四级：
+
+- `simple`：进阶用户能理解的少量设置，如工作目录、允许改文件、执行方式、模型；
+- `advanced`：CLI 参数、超时、心跳、重连、MCP 位置、通道优先级；
+- `developer`：transport、协议版本、manifest、capability probe、验证证据、debug logging；
+- `never`：lease、binding token、一次性 challenge、当前任务状态等运行时数据。
+
+## 渐进改造路径
+
+1. **抽 AdapterRuntime**：从成员连接端提取任务租约、心跳、幂等回复和回执逻辑；
+2. **引入 Channel**：执行端绑定逐步扩展到 channel id，旧 endpoint 字段保留兼容视图；
+3. **重写 discovery 输出**：从 direct / mcp / unsupported 升级为候选适配器和能力报告；
+4. **MCP 待命普通适配器化**：不再特殊，不再以配置文件存在判断连接成功；
+5. **Claude mod 打样**：验证桌面会话内主动提交 prompt、turn complete 回收、取消和串行任务；
+6. **Codex / ACP / CLI 纳入统一 Channel**；
+7. **发布 `any-harness-bridge/1`**：提供 Python / TypeScript SDK、最小示例、fake Harness 和 manifest 校验器；
+8. **生态化**：官方适配器签名更新，企业版支持私有适配器仓库和认证标识。
+
+## 验收指标
+
+长期兼容能力不能只看支持多少品牌，应跟踪：
+
+- 首次连接成功率；
+- 两分钟内第一次自动回复跑通率；
+- 无手动步骤率；
+- 任务闭环率；
+- 取消正确率（不迟到回复、不重复执行）；
+- Harness 升级后的适配器存活率；
+- 安装失败回滚成功率；
+- 半自动升级全自动通道的转化率。
+
+## 明确不做的事
+
+- 不承诺一个插件可靠控制任意封闭桌面软件；
+- 不用 UI 自动化作为正式默认通道；
+- 不用 MCP 配置存在冒充自动回复就绪；
+- 不在桌面离线时静默切换到另一条会话；
+- 不用提示词假装完成模型切换或宿主不支持的设置。
+
