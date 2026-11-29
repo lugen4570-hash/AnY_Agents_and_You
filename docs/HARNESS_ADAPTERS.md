@@ -399,7 +399,7 @@ events:
 
 `turn/start` 至少携带 task id、lease、room、member、prompt、mode、workdir、session binding、timeout 和 allow_work。`turn/completed` 至少携带 task id、lease、ok、text、session 信息和耗时。
 
-### 实现状态（2026-12 第五阶段）
+### 实现状态（2026-12 第六阶段）
 
 已落地的部分：
 
@@ -418,7 +418,9 @@ events:
 - MCP 待命普通适配器化：待命在发现输出里只是分数 35 的候选适配器之一，无特殊地位；候选就绪只看 standby 传输自己的心跳——connector（成员连接端）的心跳证明的是另一条路，不能借给待命候选；`discovery.connect(via=mcp)` 结果显式区分 `staged`（配置写入成功）与 `ready`（能自动回复），配置文件存在从来不是连接证据；
 - 任务闭环证据：broker 持久化 `member_roundtrips.json`——心跳只证明通道活着，完成过真实任务（无论成功与否）才证明这条通道的执行链路真能跑通；证据按联系人 × 传输（connector/standby）分开记录、跨重启保留，`broker.status()` 暴露 `roundtrip`/`roundtrip_at` 直通前端，连接详情对未闭环的待命通道明确提示「心跳只证明通道在线」。
 
-尚未落地（仍按本文档长期方向推进）：多通道优先级、桌面原生会话接管（Claude mod 打样）、Channel 密钥与 SessionBinding 密钥授权细化、stream 推送式事件通道、远程 harness transport、SDK 包。当前 `turn/status` 轮询即真相来源；`bridge/heartbeat` 等通知事件保留在协议中但客户端暂不强依赖。
+- Claude mod 打样（`harness-mods/any-bridge/`）：真实 Claude Code 插件形态的原型——mod 在会话内跑 AnY 成员协议 worker，`$.prompt.submit` 注入任务、`turn.complete` 回收回复、租约死亡即 `$.turn.abort()` 取消、结构性串行。打样验证结论：四个核心语义全部成立，并钉死两条诚实性——用户 Esc 后宿主拒绝机器输入直到用户亲自输入（有界重试后诚实失败）、回复的 session 与绑定原生会话不一致时服务器正确拒绝。`tests/claude_mod_contract.js` 13 项合同测试 + `tests/test_claude_mod.py` 完整接管仪式端到端（真实服务器 + node 子进程）全过。原型边界：配对与 challenge 传递仍手工、回复捕获是最后一条助手正文、未接发现界面——见 `harness-mods/any-bridge/README.md`。
+
+尚未落地（仍按本文档长期方向推进）：mod 的会话内 challenge 传递链路（用户贴说明进会话、mod 自取）、多通道优先级、Channel 密钥与 SessionBinding 密钥授权细化、stream 推送式事件通道、远程 harness transport、SDK 包整理成形。当前 `turn/status` 轮询即真相来源；`bridge/heartbeat` 等通知事件保留在协议中但客户端暂不强依赖。
 
 ## 适配器优先级
 
