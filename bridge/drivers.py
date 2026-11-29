@@ -15,7 +15,7 @@ args 里出现了 {prompt} 或 {prompt_file} 就走对应位置；没出现时�
 """
 import json, os, re, subprocess, tempfile, urllib.error, urllib.request
 
-from . import agents, registry
+from . import agents, channels, registry
 from .agents import bridge_url
 from .common import run_stream, timeout_for
 
@@ -588,7 +588,11 @@ def standby_worker(pid):
 
 
 def call(pid, prompt, session_id=None, images=(), mode=None, room=None):
-    """叫一个 AI。跟 agents.call_ai 同签名，room.ai_caller 指的就是这里。"""
+    """叫一个 AI。跟 agents.call_ai 同签名，room.ai_caller 指的就是这里。
+
+    派发按 channel id 解析（见 bridge/channels.py）：通道决定传输路径，
+    driver 只在 cli 通道内区分内置（claude/codex）与配置驱动。
+    """
     spec = registry.get(pid)
     if not spec:                       # 没在注册表里（理论上不会）：退回内置处理
         return agents.call_ai(pid, prompt, session_id, images, mode, room)
@@ -600,26 +604,27 @@ def call(pid, prompt, session_id=None, images=(), mode=None, room=None):
         owner = execution.binding(room, pid)
         if owner["phase"] != "ready":
             return False, "会话正在交接执行端，请先完成或取消接管", session_id, []
-        if owner["endpoint"] == "desktop":
-            from .members import broker
-            return broker.call(pid, prompt, session_id, mode, room)
-    if driver in ("claude", "codex"):
+        channel = owner["channel"]
+    else:
+        channel = channels.static(pid) or channels.CLI
+    if channel == channels.DESKTOP:
+        from .members import broker
+        return broker.call(pid, prompt, session_id, mode, room)
+    if channel == channels.CLI and driver in ("claude", "codex"):
         return agents.call_ai(pid, prompt, session_id, images, mode, room)
     try:
-        if driver == "acp":
-            from . import acp
-            return acp.call(pid, spec, prompt, session_id, images, mode, room)
-        if driver == "external":
+        if channel == channels.MEMBER:
             from .members import broker
             if room is None:
                 return False, "请先加入会话并连接成员执行端", session_id, []
             return broker.call(pid, prompt, session_id, mode, room)
-        if driver == "cli":
-            return call_cli(pid, spec, prompt, session_id, images, mode, room)
-        if driver == "bridge":
+        if channel == channels.ACP:
+            from . import acp
+            return acp.call(pid, spec, prompt, session_id, images, mode, room)
+        if channel == channels.BRIDGE:
             from . import harness_bridge
             return harness_bridge.call_turn(pid, spec, prompt, session_id, mode, room)
-        if driver == "http":
+        if channel == channels.HTTP:
             if spec.get("http_protocol"):
                 from . import direct_model
                 model = room.effective_models(pid)[0] if room is not None else spec["default"][0]
@@ -628,6 +633,8 @@ def call(pid, prompt, session_id=None, images=(), mode=None, room=None):
                 except ValueError as error:
                     return False, str(error), None, []
             return call_http(pid, spec, prompt, session_id, images, mode, room)
+        if channel == channels.CLI:
+            return call_cli(pid, spec, prompt, session_id, images, mode, room)
     except Exception as e:
         return False, "%s 调用失败：%s" % (pid, e), session_id, []
     return False, "%s 的 driver %r 不认识" % (pid, driver), session_id, []

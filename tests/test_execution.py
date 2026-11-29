@@ -175,6 +175,30 @@ class Execution(unittest.TestCase):
         self.assertEqual(execution.binding(self.r,'claude')['phase'],'ready')
         self.assertEqual(self.r.meta['claude_session'],self.sid)
 
+    def test_stored_rows_never_carry_computed_channel_keys(self):
+        # 存储行沿用旧 endpoint 格式；channel/native_session 是组合视图，绝不落盘。
+        self.prepare()
+        row = self.r.meta['execution']['claude']
+        for key in ('channel', 'native_session'):
+            self.assertNotIn(key, row)
+            self.assertNotIn(key, row['previous'])
+        execution.cancel(self.r, 'claude', execution.version(self.r, 'claude'))
+        data = self.claim()
+        row = self.r.meta['execution']['claude']
+        for key in ('channel', 'native_session'):
+            self.assertNotIn(key, row)
+        self.assertEqual(row['endpoint'], 'desktop')
+        bound = execution.binding(self.r, 'claude')
+        self.assertEqual(bound['channel'], 'desktop')
+        self.assertEqual(bound['native_session'], self.sid)
+        execution.prepare(self.r, 'claude', 'cli', execution.version(self.r, 'claude'))
+        members.handle('claude', self.key, 'standby', data)
+        members.handle('claude', self.key, 'release', data)
+        row = self.r.meta['execution']['claude']
+        for key in ('channel', 'native_session'):
+            self.assertNotIn(key, row)
+        self.assertEqual(row['endpoint'], 'cli')
+
     def test_cannot_duplicate_native_session_or_drop_model_overrides(self):
         self.r.meta['models']['claude']={'model':'sonnet','effort':'high'}
         with self.assertRaisesRegex(ValueError,'默认值'):

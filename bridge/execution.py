@@ -1,4 +1,9 @@
-"""Per-conversation endpoint ownership and authenticated native-session handoff."""
+"""Per-conversation channel binding ownership and authenticated native-session handoff.
+
+会议里的执行端选择落到 channel id（见 bridge/channels.py）。存储行沿用旧 endpoint
+字段（取值只会是 cli/desktop，与 channel id 重合）；对外的绑定视图由 _compose 组合：
+channel 是主身份，endpoint 是派生兼容视图，native_session 并入同一条绑定。
+"""
 from __future__ import annotations
 
 import copy
@@ -10,18 +15,33 @@ import threading
 import time
 from typing import Any
 
-from . import pal, registry
+from . import channels, pal, registry
 
 LOCK = threading.RLock()
 HANDOFF_SECONDS = 300
 
+# 组合进绑定视图但不进存储的计算键；写回 meta 前必须剥掉，免得存储行混入派生值。
+COMPUTED = ("channel", "native_session")
+
+
+def _compose(room: Any, pid: str, row: dict[str, Any]) -> dict[str, Any]:
+    out = dict(row)
+    channel = channels.resolve(pid, out.get("endpoint"))
+    out["channel"] = channel
+    out["endpoint"] = channels.compat_endpoint(channel)
+    meta = getattr(room, "meta", None) or {}
+    out["native_session"] = str(meta.get(pid + "_session") or "")
+    return out
+
+
+def _stored(row: dict[str, Any]) -> dict[str, Any]:
+    return {key: copy.deepcopy(value) for key, value in row.items() if key not in COMPUTED}
+
 
 def binding(room: Any, pid: str) -> dict[str, Any]:
-    spec = registry.get(pid) or {}
-    default = "member" if spec.get("driver") == "external" else "http" if spec.get("driver") in ("http", "bridge") else "cli"
     row = getattr(room, "meta", {}).get("execution", {}).get(pid)
     if not row:
-        return {"endpoint": default, "phase": "ready", "version": 0, "worker": ""}
+        return _compose(room, pid, {"phase": "ready", "version": 0, "worker": ""})
     # Expiry restores the previous owner, never changes endpoints by availability.
     if row.get("phase") != "ready" and row.get("expires", 0) <= time.time():
         with room.lock:
@@ -29,8 +49,8 @@ def binding(room: Any, pid: str) -> dict[str, Any]:
             previous["version"] = row["version"] + 1
             room.meta["execution"][pid] = previous
             room.save_meta()
-            return dict(previous)
-    return dict(row)
+            return _compose(room, pid, previous)
+    return _compose(room, pid, row)
 
 
 def version(room: Any, pid: str) -> int:
@@ -49,15 +69,15 @@ def remote(room: Any, pid: str) -> bool:
 def describe(room: Any, pid: str) -> dict[str, Any]:
     from . import members, native_session
     row = binding(room, pid)
-    result: dict[str, Any] = {key: row.get(key) for key in ("endpoint", "phase", "version", "worker", "target", "expires")}
-    result["native_session"] = room.meta.get(pid + "_session") or ""
+    result: dict[str, Any] = {key: row.get(key) for key in ("endpoint", "channel", "phase", "version", "worker", "target", "expires")}
+    result["native_session"] = row["native_session"]
     result["handoff_supported"] = bool(native_session.provider(pid))
-    if row["endpoint"] == "desktop":
+    if row["channel"] == channels.DESKTOP:
         status = members.broker.status(pid, room.id)
         result.update(online=status["automatic"], label="桌面 · 待命在线" if status["automatic"] else "桌面 · 离线")
         result["observed"] = native_session.observed(pid, result["native_session"])
     else:
-        result["label"] = {"cli": "CLI 直连", "member": "外部成员", "http": "HTTP 服务"}.get(row["endpoint"], row["endpoint"])
+        result["label"] = channels.label(row["channel"])
     if row["phase"] != "ready":
         result["label"] = "等待桌面接管" if row.get("target") == "desktop" else "等待桌面释放"
     return result
@@ -135,9 +155,9 @@ def prepare(room: Any, pid: str, endpoint: str, expected: int) -> dict[str, Any]
         selected_model, selected_effort = room.own_models(pid)
         if endpoint == "desktop" and (selected_model or selected_effort):
             raise ValueError("此桌面接入没有模型写入接口，请先明确恢复会议模型默认值，再接管；不会静默丢弃当前选择")
-        previous = copy.deepcopy(row)
-        pending: dict[str, Any] = dict(row, phase="preparing" if endpoint == "desktop" else "releasing", target=endpoint,
-                                       version=row["version"] + 1, previous=previous, expires=time.time() + HANDOFF_SECONDS)
+        previous = _stored(row)
+        pending: dict[str, Any] = dict(previous, phase="preparing" if endpoint == "desktop" else "releasing", target=endpoint,
+                                       version=row["version"] + 1, previous=copy.deepcopy(previous), expires=time.time() + HANDOFF_SECONDS)
         challenge = secrets.token_urlsafe(24) if endpoint == "desktop" else ""
         if challenge:
             pending["challenge_digest"] = hashlib.sha256(challenge.encode()).hexdigest()
@@ -176,7 +196,7 @@ def cancel(room: Any, pid: str, expected: int) -> dict[str, Any]:
         try:
             room.save_meta()
         except OSError:
-            room.meta["execution"][pid] = row
+            room.meta["execution"][pid] = _stored(row)
             raise
         return {"execution": describe(room, pid)}
 
@@ -209,7 +229,7 @@ def claim(room: Any, pid: str, worker: str, sid: str, challenge: str = "", token
         try:
             room.save_meta()
         except OSError:
-            room.meta["execution"][pid] = row
+            room.meta["execution"][pid] = _stored(row)
             if original is None:
                 room.meta.pop(pid + "_session", None)
             else:
@@ -233,7 +253,7 @@ def activate(room: Any, pid: str, worker: str, token: str) -> int:
             try:
                 room.save_meta()
             except OSError:
-                room.meta["execution"][pid] = row
+                room.meta["execution"][pid] = _stored(row)
                 raise
             row = updated
         return int(row["version"])
@@ -247,7 +267,7 @@ def _finish_cli(room: Any, pid: str, row: dict[str, Any]) -> dict[str, Any]:
     try:
         room.save_meta()
     except OSError:
-        room.meta["execution"][pid] = row
+        room.meta["execution"][pid] = _stored(row)
         raise
     return {"execution": describe(room, pid)}
 

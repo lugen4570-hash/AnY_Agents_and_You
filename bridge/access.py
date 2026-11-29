@@ -108,7 +108,7 @@ def workspace_target(room: Any, target: str) -> dict[str, str]:
     from . import execution, members
     bound = execution.binding(room, target)
     if execution.remote(room, target):
-        scope = room.id if bound["endpoint"] == "desktop" else None
+        scope = room.id if bound["channel"] == "desktop" else None
         status = members.broker.status(target, scope)
         return {"path": status["workdir"], "worker": status["worker"]}
     return {"path": os.path.normcase(os.path.realpath(room.workdir())), "worker": ""}

@@ -399,7 +399,7 @@ events:
 
 `turn/start` 至少携带 task id、lease、room、member、prompt、mode、workdir、session binding、timeout 和 allow_work。`turn/completed` 至少携带 task id、lease、ok、text、session 信息和耗时。
 
-### 实现状态（2026-12 第二阶段）
+### 实现状态（2026-12 第三阶段）
 
 已落地的部分：
 
@@ -410,8 +410,11 @@ events:
 - `bridge/adapter_runtime.py`：执行侧共享运行时，四条硬规矩的原语——`Receipts`（持久化回执，task id 幂等，中断任务绝不重跑）、`SerialWorker`（单任务 worker，协作式取消，僵死即永久拒开新任务）、`SerialQueue`（单派发线程队列，串行与僵死保护是结构性的）、租约/工作区绑定校验；成员连接端 `bridge/member.py` 已迁到此运行时（`test_members` 回归不变）；
 - `examples/harness_bridge_stub.py`：正式参考实现而非玩具——`turn/start` 幂等去重（同 task id + lease 返回既有 turn，换 lease 拒绝，已完成任务重启后从回执直接应答）、回执先于排队落盘、串行队列执行；`tests/test_harness_bridge.py` 合同测试覆盖去重不重跑、中断拒跑、串行不重叠；
 - `tests/test_adapter_runtime.py`：运行时原语单元测试（回执跨重启、去重、串行、取消、僵死、租约校验）。
+- `bridge/channels.py`：执行通道身份层——channel id（cli/acp/desktop/member/bridge/http）是执行端选择的主身份，通道目录由 driver 推导（claude/codex 拥有 cli+desktop 双通道，其余 driver 静态单通道），旧 endpoint 字段由 `compat_endpoint` 派生只做兼容；bridge 不再被笼统算作 http、acp 不再被笼统算作 cli；
+- SessionBinding 组合视图：`execution.binding()` 把房间×联系人×channel×原生会话×绑定版本×worker×生命周期状态组合为一条绑定，存储行沿用旧格式（不写派生键），既有会议零迁移；
+- 派发统一入口：`drivers.call` 按 channel id 解析传输路径（channel 决定路径族，driver 只在 cli 通道内区分内置与配置驱动），成员待命 scope 推导同步通道化；`test_execution` 接管回归不变。
 
-尚未落地（仍按本文档长期方向推进）：AnY 侧 Channel/SessionBinding 派活统一抽象、桌面原生会话接管（Claude mod 打样）、stream 推送式事件通道、远程 harness transport、SDK 包。当前 `turn/status` 轮询即真相来源；`bridge/heartbeat` 等通知事件保留在协议中但客户端暂不强依赖。
+尚未落地（仍按本文档长期方向推进）：多通道优先级与发现输出重写（候选适配器能力报告）、MCP 待命普通适配器化、桌面原生会话接管（Claude mod 打样）、Channel 密钥与 SessionBinding 密钥授权细化、stream 推送式事件通道、远程 harness transport、SDK 包。当前 `turn/status` 轮询即真相来源；`bridge/heartbeat` 等通知事件保留在协议中但客户端暂不强依赖。
 
 ## 适配器优先级
 

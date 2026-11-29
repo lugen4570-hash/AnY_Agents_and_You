@@ -181,7 +181,7 @@ class Broker:
             return False, "此成员未加入会话或没有读取、发言权限", session, []
         from . import execution
         bound = execution.binding(room, pid)
-        scope = room.id if bound["endpoint"] == "desktop" else ""
+        scope = room.id if bound["channel"] == "desktop" else ""
         status = self.status(pid, scope or None)
         if not status["automatic"]:
             return False, "%s 尚未开启自动响应；请在该软件里输入 /any_standby（或调用 ai-bridge 的 any_standby 工具）开启待命，或运行成员连接端。" % pid, session, []
