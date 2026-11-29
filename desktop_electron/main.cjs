@@ -37,6 +37,16 @@ function setStatus(phase, message) {
   if (window && !window.isDestroyed()) window.webContents.send('desktop:status', status);
 }
 
+async function logStartupError(error) {
+  const directory = app.getPath('userData');
+  try {
+    await fs.mkdir(directory, { recursive: true });
+    await fs.appendFile(path.join(directory, 'startup.log'), `${new Date().toISOString()} ${error.stack || error}\n`);
+  } catch (logError) {
+    console.error(error, logError);
+  }
+}
+
 function rememberWorkspace() {
   const url = new URL(window.webContents.getURL() || startup);
   if (url.pathname === '/') workspaceQuery = url.search;
@@ -56,6 +66,7 @@ function connect(message = '正在连接本机核心…') {
       heartbeatTimer = setInterval(tick, 5000);
     } catch (error) {
       setStatus('error', error.message);
+      await logStartupError(error);
     }
   })().finally(() => { connection = null; });
 }
@@ -266,7 +277,8 @@ else {
     registerIpc();
     await window.loadURL(startup);
     connect();
-  }).catch(error => {
+  }).catch(async error => {
+    await logStartupError(error);
     dialog.showErrorBox('无法打开 AnY', error.message);
     app.exit(1);
   });

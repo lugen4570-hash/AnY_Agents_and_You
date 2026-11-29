@@ -16,6 +16,7 @@ const sentinel = path.join(data, 'keep.txt');
 const shell = path.join(install, 'AnY.exe');
 const core = path.join(install, 'resources', 'core', 'AnYCore.exe');
 const uninstall = path.join(install, 'unins000.exe');
+const profile = path.join(scratch, 'profile');
 const silent = ['/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'];
 const setupArgs = [...silent, '/NOCLOSEAPPLICATIONS', '/TASKS=', '/DIR=' + install];
 
@@ -47,7 +48,7 @@ async function test() {
   const env = { ...process.env, ROUNDTABLE_PORT: String(port), ROUNDTABLE_LAN_PORT: '0',
     ROUNDTABLE_TAILSCALE_PORT: '0' };
   delete env.ROUNDTABLE_LOG_DIR;
-  const app = spawn(shell, ['--user-data-dir=' + path.join(scratch, 'profile')], {
+  const app = spawn(shell, ['--user-data-dir=' + profile], {
     cwd: install, env, stdio: 'ignore', windowsHide: true,
   });
   const exited = once(app, 'exit');
@@ -95,6 +96,9 @@ async function test() {
 
 test().catch(error => {
   console.error(error);
+  for (const file of [path.join(profile, 'startup.log'), path.join(data, 'any.log'), path.join(data, 'bridge.log')]) {
+    if (fs.existsSync(file)) console.error(file + '\n' + fs.readFileSync(file, 'utf8').slice(-6000));
+  }
   console.error('Test files:', scratch);
   process.exitCode = 1;
 });

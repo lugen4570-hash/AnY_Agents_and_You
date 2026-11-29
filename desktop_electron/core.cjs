@@ -88,7 +88,10 @@ function createCore(app) {
             ROUNDTABLE_OWNER_LIFECYCLE: '1', ROUNDTABLE_LOG_DIR: location.data },
         });
         child.once('error', error => { childError = error; child = null; });
-        child.once('exit', () => { child = null; });
+        child.once('exit', (code, signal) => {
+          childError = Error(`后台退出（${signal || code}）。`);
+          child = null;
+        });
       }
       const deadline = Date.now() + 60000;
       while (!info && Date.now() < deadline) {
