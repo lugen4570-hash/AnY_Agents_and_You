@@ -210,19 +210,24 @@ const stage = document.querySelector('[data-stage]');
 if (stage) {
   const scenarios = {
     discuss: {
-      targets: ['Antigravity', 'Codex'],
-      caption: '两位 Agent 在同一场会话里接上彼此的思路。',
-      active: ['antigravity', 'codex'],
+      mode: 'tree',
+      sources: ['你', '小林', '阿哲'],
+      targets: [{ name: 'Antigravity' }, { name: 'Codex' }, { name: 'Claude' }, { name: 'Kimi Code' }],
+      caption: '几个人一起提问，几位 Agent 在同一场会话里接上彼此的思路。',
+      active: ['antigravity', 'codex', 'claude', 'kimi'],
       prompt: '@Claude 帮忙补充跨设备测试。',
       messages: [
         ['你', '发起讨论', '@Antigravity 梳理登录流程，@Codex 看看哪里可以简化。先讨论。'],
+        ['小林', '补充背景', '移动端登录走的还是旧入口，也得一起算进去。'],
         ['Antigravity', '流程梳理', '登录和设备连接各有一套检查，我把入口整理到了看板。'],
         ['Codex', '方案建议', '可以先把共用校验抽出来，让登录和设备连接各自调用。'],
       ],
     },
     debate: {
-      targets: ['Claude', 'Kimi Code'],
-      caption: '围绕一个问题分轮发言，再收拢成共识。',
+      mode: 'debate',
+      sources: ['你'],
+      targets: [{ name: 'Claude' }, { name: 'Kimi Code' }],
+      caption: '议题抛给几位 Agent，来回交锋几轮，再把共识收拢给你。',
       active: ['claude', 'kimi'],
       prompt: '/debate 选择议题与参与者',
       messages: [
@@ -233,14 +238,17 @@ if (stage) {
       ],
     },
     work: {
-      targets: ['Codex', 'Claude'],
-      caption: '两位 Agent 并行核查，最后一步由你确认。',
-      active: ['codex', 'claude'],
+      mode: 'fanout',
+      sources: ['你'],
+      targets: [{ name: 'Codex', role: '后端' }, { name: 'Claude', role: '前端' }, { name: 'Kimi Code', role: '对接' }],
+      caption: '按各自擅长分头干活，对接用户的把需求带回来，最后一步由你确认。',
+      active: ['codex', 'claude', 'kimi'],
       prompt: '确认后继续…',
       messages: [
-        ['你', '发任务', '@Codex 查安装包能不能启动，@Claude 核对官网下载。'],
-        ['Codex', '检查安装包', '已装好并启动，可以创建会话，也能正常退出。'],
-        ['Claude', '核对下载', '安装版和便携版都能下载，校验值一致。'],
+        ['你', '发任务', '@Codex 查安装包能否启动，@Claude 核对官网下载，@Kimi Code 整理内测反馈。'],
+        ['Codex', '后端核查', '已装好并启动，可以创建会话，也能正常退出。'],
+        ['Claude', '前端核对', '安装版和便携版都能下载，校验值一致。'],
+        ['Kimi Code', '对接用户', '内测反馈整理成 3 条需求，已排进下周迭代。'],
         ['系统', '等待确认', 'Codex 请求替换官网首页的工作台截图。'],
       ],
     },
@@ -254,14 +262,57 @@ if (stage) {
   const poster = stage.closest('[data-poster]');
   const caption = stage.querySelector('[data-poster-caption]');
   const signalTargets = stage.querySelector('[data-signal-targets]');
+  const signalSources = stage.querySelector('[data-signal-sources]');
   const signalSvg = stage.querySelector('[data-signal-svg]');
-  const signalTrunk = stage.querySelector('[data-signal-trunk]');
-  const signalBranchGroup = stage.querySelector('[data-signal-branches]');
-  const signalJunction = stage.querySelector('[data-signal-junction]');
+  const signalWireGroup = stage.querySelector('[data-signal-wires]');
+  const signalJunctionGroup = stage.querySelector('[data-signal-junctions]');
   const signalGradient = document.getElementById('signal-gradient');
-  const signalSource = stage.querySelector('.signal-map > .signal-node');
   const signalBeads = [...stage.querySelectorAll('[data-signal-bead]')];
-  let signalRoutes = [];
+  let signalAssignments = [];
+  const SVGNS = 'http://www.w3.org/2000/svg';
+
+  function secLine(x0, y0, x1, y1) {
+    return { type: 'L', pts: [x0, y0, x1, y1] };
+  }
+  function secCurve(x0, y0, c1x, c1y, c2x, c2y, x1, y1) {
+    return { type: 'C', pts: [x0, y0, c1x, c1y, c2x, c2y, x1, y1] };
+  }
+  // horizontal-in, horizontal-out cubic between two endpoints
+  function bend(x0, y0, x1, y1, bias = 0.52) {
+    const cx = x0 + (x1 - x0) * bias;
+    return secCurve(x0, y0, cx, y0, cx, y1, x1, y1);
+  }
+  function composePath(pieces) {
+    const parts = [];
+    for (const piece of pieces) {
+      let p = piece.sec.pts;
+      if (piece.rev) {
+        p = piece.sec.type === 'C'
+          ? [p[6], p[7], p[4], p[5], p[2], p[3], p[0], p[1]]
+          : [p[2], p[3], p[0], p[1]];
+      }
+      if (!parts.length) parts.push(`M ${p[0]} ${p[1]}`);
+      parts.push(`${piece.sec.type} ${p.slice(2).join(' ')}`);
+    }
+    return parts.join(' ');
+  }
+  function fwd(...secs) {
+    return secs.map((sec) => ({ sec, rev: false }));
+  }
+  function wireEl(d, cls) {
+    const el = document.createElementNS(SVGNS, 'path');
+    el.setAttribute('class', cls);
+    el.setAttribute('d', d);
+    return el;
+  }
+  function junctionEl(x, y) {
+    const el = document.createElementNS(SVGNS, 'circle');
+    el.setAttribute('class', 'signal-junction');
+    el.setAttribute('cx', x);
+    el.setAttribute('cy', y);
+    el.setAttribute('r', 2.2);
+    return el;
+  }
 
   function buildSignalPaths() {
     if (!signalSvg) return;
@@ -272,36 +323,120 @@ if (stage) {
     signalSvg.setAttribute('viewBox', `0 0 ${w} ${h}`);
     signalGradient?.setAttribute('x2', String(w));
 
-    const srcRect = signalSource.getBoundingClientRect();
-    const sy = Math.round(srcRect.top + srcRect.height / 2 - svgRect.top);
+    const scene = scenarios[stage.dataset.scenarioMode] || scenarios.work;
+    const sources = [...signalSources.querySelectorAll('.signal-node')].map((node) => {
+      const rect = node.getBoundingClientRect();
+      return { x: rect.right - svgRect.left + 1, y: rect.top + rect.height / 2 - svgRect.top };
+    });
     const targets = [...signalTargets.querySelectorAll('.signal-node')].map((node) => {
       const rect = node.getBoundingClientRect();
-      return {
-        x: Math.round(rect.left - svgRect.left),
-        y: Math.round(rect.top + rect.height / 2 - svgRect.top),
-      };
+      return { x: rect.left - svgRect.left - 1, y: rect.top + rect.height / 2 - svgRect.top };
     });
-    if (!targets.length) return;
+    if (!sources.length || !targets.length) return;
 
-    const jx = Math.max(34, Math.min(w * 0.3, 116));
-    signalTrunk.setAttribute('d', `M 2 ${sy} H ${jx}`);
-    signalJunction.setAttribute('cx', jx);
-    signalJunction.setAttribute('cy', sy);
+    const wires = [];
+    const junctions = [];
+    const assignments = [];
 
-    signalRoutes = targets.map((target) => {
-      const bend = jx + (target.x - jx) * 0.52;
-      const branch = `M ${jx} ${sy} C ${bend} ${sy} ${bend} ${target.y} ${target.x - 1} ${target.y}`;
-      return {
-        branch,
-        full: `M 2 ${sy} H ${jx} C ${bend} ${sy} ${bend} ${target.y} ${target.x - 1} ${target.y}`,
-      };
-    });
-    signalBranchGroup.replaceChildren(...signalRoutes.map((route) => {
-      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-      path.setAttribute('class', 'signal-line');
-      path.setAttribute('d', route.branch);
-      return path;
-    }));
+    if (scene.mode === 'tree') {
+      // many voices merge into one trunk, then branch out like a tree to every agent
+      const hubX = Math.max(26, w * 0.08);
+      const hubY = sources.reduce((sum, src) => sum + src.y, 0) / sources.length;
+      const forkX = w * 0.3;
+      const limbX = w * 0.6;
+      const roots = sources.map((src) => bend(src.x, src.y, hubX, hubY, 0.5));
+      const trunk = secLine(hubX, hubY, forkX, hubY);
+      const half = Math.ceil(targets.length / 2);
+      const groups = [targets.slice(0, half), targets.slice(half)].filter((g) => g.length);
+      const limbs = [];
+      const leaves = [];
+      for (const group of groups) {
+        const limbY = group.reduce((sum, t) => sum + t.y, 0) / group.length;
+        const limb = bend(forkX, hubY, limbX, limbY, 0.5);
+        limbs.push({ sec: limb, group, limbY });
+        junctions.push([limbX, limbY]);
+        for (const target of group) {
+          leaves.push({ sec: bend(limbX, limbY, target.x, target.y), target, limb });
+        }
+      }
+      junctions.push([hubX, hubY], [forkX, hubY]);
+
+      for (const root of roots) wires.push(wireEl(composePath(fwd(root)), 'signal-line signal-root'));
+      wires.push(wireEl(composePath(fwd(trunk)), 'signal-trunk'));
+      for (const limb of limbs) wires.push(wireEl(composePath(fwd(limb.sec)), 'signal-line'));
+      for (const leaf of leaves) wires.push(wireEl(composePath(fwd(leaf.sec)), 'signal-line'));
+
+      // one bead per agent, each starting from a different human voice
+      const combos = leaves.map((leaf, index) => ({
+        root: roots[index % roots.length],
+        leaf,
+      }));
+      for (const [index, combo] of combos.entries()) {
+        assignments.push({
+          bead: index % signalBeads.length,
+          path: composePath(fwd(combo.root, trunk, combo.leaf.limb, combo.leaf.sec)),
+          delay: index * 240,
+          dur: 1500,
+        });
+      }
+    } else {
+      // shared trunk from the (single) user, then a fork per target
+      const src = sources[0];
+      const jx = Math.max(34, Math.min(w * 0.26, 110));
+      const trunk = secLine(src.x, src.y, jx, src.y);
+      const branches = targets.map((target) => ({
+        sec: bend(jx, src.y, target.x, target.y),
+        target,
+      }));
+      junctions.push([jx, src.y]);
+      wires.push(wireEl(composePath(fwd(trunk)), 'signal-trunk'));
+      for (const branch of branches) wires.push(wireEl(composePath(fwd(branch.sec)), 'signal-line'));
+
+      if (scene.mode === 'debate') {
+        // agents pass the idea back and forth on a vertical rail, then it comes home
+        const rail = secLine(targets[0].x, targets[0].y, targets[targets.length - 1].x, targets[targets.length - 1].y);
+        wires.push(wireEl(composePath(fwd(rail)), 'signal-connector'));
+        const pieces = [...fwd(trunk, branches[0].sec)];
+        const rounds = (targets.length - 1) * 2 + 1;
+        for (let step = 0; step < rounds; step++) {
+          pieces.push({ sec: rail, rev: step % 2 === 1 });
+        }
+        pieces.push({ sec: branches[branches.length - 1].sec, rev: true }, { sec: trunk, rev: true });
+        assignments.push({
+          bead: 0,
+          path: composePath(pieces),
+          delay: 0,
+          dur: 3400,
+        });
+      } else {
+        // fanout: division of labor - one bead per specialist, the liaison reports back
+        for (const [index, branch] of branches.entries()) {
+          const role = scene.targets[index]?.role;
+          if (role === '对接') {
+            assignments.push({
+              bead: index % signalBeads.length,
+              path: composePath([
+                ...fwd(trunk, branch.sec),
+                { sec: branch.sec, rev: true }, { sec: trunk, rev: true },
+              ]),
+              delay: index * 170,
+              dur: 2100,
+            });
+          } else {
+            assignments.push({
+              bead: index % signalBeads.length,
+              path: composePath(fwd(trunk, branch.sec)),
+              delay: index * 170,
+              dur: 1050,
+            });
+          }
+        }
+      }
+    }
+
+    signalAssignments = assignments;
+    signalWireGroup.replaceChildren(...wires);
+    signalJunctionGroup.replaceChildren(...junctions.map(([x, y]) => junctionEl(Math.round(x * 10) / 10, Math.round(y * 10) / 10)));
   }
   const replay = stage.querySelector('[data-stage-replay]');
   const light = stage.querySelector('.stage-light');
@@ -312,7 +447,7 @@ if (stage) {
 
   function renderMessage([name, status, text]) {
     const row = document.createElement('div');
-    row.className = name === '你' ? 'msg-row human' : name === '系统' ? 'msg-row approval' : 'msg-row ai';
+    row.className = name === '系统' ? 'msg-row approval' : colors.has(name) ? 'msg-row ai' : 'msg-row human';
     if (colors.has(name)) row.style.setProperty('--agent-color', colors.get(name));
 
     const header = document.createElement('header');
@@ -335,7 +470,7 @@ if (stage) {
   }
 
   function renderScenario(key) {
-    const { active, messages, prompt: nextPrompt, caption: nextCaption, targets } = scenarios[key];
+    const { active, messages, prompt: nextPrompt, caption: nextCaption, targets, sources } = scenarios[key];
     stage.dataset.scenarioMode = key;
     poster.dataset.scene = key;
     for (const button of scenariosButtons) {
@@ -347,11 +482,24 @@ if (stage) {
     feed.replaceChildren(...messages.map(renderMessage));
     prompt.textContent = nextPrompt;
     caption.textContent = nextCaption;
+    signalSources.replaceChildren(...sources.map((name) => {
+      const node = document.createElement('span');
+      node.className = 'signal-node';
+      node.textContent = name;
+      return node;
+    }));
     signalTargets.replaceChildren(...targets.map((target) => {
       const node = document.createElement('span');
       node.className = 'signal-node';
-      if (colors.has(target)) node.style.setProperty('--dot', colors.get(target));
-      node.textContent = target;
+      if (colors.has(target.name)) node.style.setProperty('--dot', colors.get(target.name));
+      const label = document.createElement('span');
+      label.textContent = target.name;
+      node.append(label);
+      if (target.role) {
+        const role = document.createElement('small');
+        role.textContent = target.role;
+        node.append(role);
+      }
       return node;
     }));
     buildSignalPaths();
@@ -364,29 +512,19 @@ if (stage) {
 
   function playSignal() {
     if (motionPreference.matches || !stage.animate ||
-        document.documentElement.hasAttribute('data-motion-paused') || !signalRoutes.length) return;
-    const scene = poster.dataset.scene;
-    for (const [index, bead] of signalBeads.entries()) {
-      const route = signalRoutes[Math.min(index, signalRoutes.length - 1)];
-      const travel = bead.querySelector('animateMotion');
-      if (!route || !travel?.beginElement) continue;
-      travel.setAttribute('path', route.full);
-      if (scene === 'debate' && index === 1) {
-        travel.setAttribute('keyPoints', '1;0');
-        travel.setAttribute('keyTimes', '0;1');
-        travel.setAttribute('calcMode', 'linear');
-      } else {
-        travel.removeAttribute('keyPoints');
-        travel.removeAttribute('keyTimes');
-        travel.removeAttribute('calcMode');
-      }
-      const delay = scene === 'work' ? index * 60 : scene === 'debate' ? index * 560 : index * 150;
+        document.documentElement.hasAttribute('data-motion-paused') || !signalAssignments.length) return;
+    for (const assignment of signalAssignments) {
+      const bead = signalBeads[assignment.bead];
+      const travel = bead?.querySelector('animateMotion');
+      if (!bead || !travel?.beginElement) continue;
+      travel.setAttribute('path', assignment.path);
+      travel.setAttribute('dur', `${assignment.dur}ms`);
       window.setTimeout(() => {
         try { travel.beginElement(); } catch {}
-      }, delay);
+      }, assignment.delay);
       transitions.push(bead.animate(
-        [{ opacity: 0 }, { opacity: 1, offset: .1 }, { opacity: 1, offset: .84 }, { opacity: 0 }],
-        { duration: 1050, delay },
+        [{ opacity: 0 }, { opacity: 1, offset: .08 }, { opacity: 1, offset: .86 }, { opacity: 0 }],
+        { duration: assignment.dur, delay: assignment.delay },
       ));
     }
   }

@@ -56,16 +56,23 @@
             <div class="stage-light"></div>
           </div>
           <div class="signal-map" aria-hidden="true">
-            <span class="signal-node">你</span>
+            <div class="signal-sources" data-signal-sources>
+              <span class="signal-node">你</span>
+            </div>
             <svg data-signal-svg aria-hidden="true">
               <defs>
                 <linearGradient id="signal-gradient" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="100" y2="0">
                   <stop stop-color="#B7D0DC" stop-opacity=".78"/><stop offset=".38" stop-color="#C9D6CB"/><stop offset="1" stop-color="#F4CF6C"/>
                 </linearGradient>
               </defs>
-              <path class="signal-trunk" data-signal-trunk/>
-              <g data-signal-branches></g>
-              <circle class="signal-junction" data-signal-junction r="2.4"/>
+              <g data-signal-wires></g>
+              <g data-signal-junctions></g>
+              <circle class="signal-bead" data-signal-bead r="3">
+                <animateMotion dur="1.05s" begin="indefinite"/>
+              </circle>
+              <circle class="signal-bead" data-signal-bead r="3">
+                <animateMotion dur="1.05s" begin="indefinite"/>
+              </circle>
               <circle class="signal-bead" data-signal-bead r="3">
                 <animateMotion dur="1.05s" begin="indefinite"/>
               </circle>
@@ -74,8 +81,8 @@
               </circle>
             </svg>
             <div class="signal-targets" data-signal-targets>
-              <span class="signal-node">安装包</span>
-              <span class="signal-node">官网下载</span>
+              <span class="signal-node">Codex</span>
+              <span class="signal-node">Claude</span>
             </div>
           </div>
           <article class="stage-window">

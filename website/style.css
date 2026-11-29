@@ -245,10 +245,22 @@ pre code { padding: 0; background: none; color: inherit; }
   color: var(--focus);
 }
 .signal-map svg { display: block; width: 100%; height: clamp(74px, 8vw, 115px); overflow: visible; }
+[data-scenario-mode="discuss"] .signal-map svg { height: clamp(120px, 13vw, 168px); }
+[data-scenario-mode="work"] .signal-map svg { height: clamp(92px, 10vw, 136px); }
 .signal-node { border: 1px solid var(--line); border-radius: 5px; background: var(--paper); padding: 4px 9px; font-size: 12px; font-weight: 700; }
 .signal-targets { display: grid; grid-auto-rows: 1fr; align-self: stretch; align-items: center; justify-items: start; color: var(--ai); }
 .signal-targets .signal-node { display: inline-flex; align-items: center; gap: 6px; }
 .signal-targets .signal-node::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--dot, currentColor); box-shadow: 0 0 5px var(--dot, currentColor); }
+.signal-targets .signal-node small { color: var(--muted); font-size: 10px; font-weight: 500; }
+.signal-sources { display: grid; grid-auto-rows: 1fr; align-self: stretch; align-items: center; justify-items: end; color: var(--focus); }
+.signal-root { stroke-width: 1.3; opacity: .85; }
+.signal-connector {
+  fill: none;
+  stroke: rgba(228, 168, 50, 0.5);
+  stroke-width: 1.2;
+  stroke-dasharray: 3 4;
+  stroke-linecap: round;
+}
 .signal-line {
   fill: none;
   stroke: url(#signal-gradient);
