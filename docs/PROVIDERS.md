@@ -358,7 +358,7 @@ Authorization: Bearer <配对密钥>
 
 ### 参考实现
 
-`examples/harness_bridge_stub.py` 是一个能跑的假 Harness（内存会话、回声回复、进度事件、取消和恢复都实现了），`examples/myharness.bridge.json` 是对应的 manifest 示例。合同测试 `tests/test_harness_bridge.py` 把整条线（hello → pair → open → start → status → cancel/close）钉死了——你的 Harness 能过这些语义，就能进会议室。
+`examples/harness_bridge_stub.py` 是正式参考实现而非玩具：模型是假的（回声回复），但围绕模型的一切都是真的——`turn/start` 幂等去重（同 task id 重发返回既有 turn，绝不重跑）、持久化回执（Harness 重启后已完成任务直接凭回执应答，中断任务拒绝重跑）、串行队列执行（两个 turn 绝不并发）、租约三要素校验。它直接嵌入 AnY 的执行侧共享运行时 `bridge/adapter_runtime.py`（`Receipts` / `SerialWorker` / `SerialQueue` / 租约校验）——**你的 Harness 建议直接复用这个运行时**，四层语义就不用自己重新发明。`examples/myharness.bridge.json` 是对应的 manifest 示例。合同测试 `tests/test_harness_bridge.py` 把整条线（hello → pair → open → start → status → cancel/close，含去重不重跑、中断拒跑、串行不重叠）钉死了——你的 Harness 能过这些语义，就能进会议室。
 
 ---
 

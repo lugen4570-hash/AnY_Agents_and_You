@@ -399,7 +399,7 @@ events:
 
 `turn/start` 至少携带 task id、lease、room、member、prompt、mode、workdir、session binding、timeout 和 allow_work。`turn/completed` 至少携带 task id、lease、ok、text、session 信息和耗时。
 
-### 实现状态（2026-12 第一阶段）
+### 实现状态（2026-12 第二阶段）
 
 已落地的部分：
 
@@ -407,9 +407,11 @@ events:
 - `bridge/harness_bridge.py`：manifest 校验器（schema、能力表、回环限制）、信任存储（按内容指纹，改动即失效）、协议校验器与客户端、连接验证（真实 roundtrip，不以 manifest 存在冒充就绪）、房间任务执行（open → start → status 轮询 → cancel，遵守 lease 与取消语义）；
 - manifest 扫描接入发现界面：未信任 / 已信任 / 已配对 / 已验证四态，信任必须在界面上显式确认，信任操作限定宿主机；
 - `driver = bridge` 联系人：配对成功后保存，`turn/start` 异步 + `turn/status` 增量事件（`turn/progress` 进会议室 live 状态）；
-- `examples/harness_bridge_stub.py` + `tests/test_harness_bridge.py`：参考实现与合同测试。
+- `bridge/adapter_runtime.py`：执行侧共享运行时，四条硬规矩的原语——`Receipts`（持久化回执，task id 幂等，中断任务绝不重跑）、`SerialWorker`（单任务 worker，协作式取消，僵死即永久拒开新任务）、`SerialQueue`（单派发线程队列，串行与僵死保护是结构性的）、租约/工作区绑定校验；成员连接端 `bridge/member.py` 已迁到此运行时（`test_members` 回归不变）；
+- `examples/harness_bridge_stub.py`：正式参考实现而非玩具——`turn/start` 幂等去重（同 task id + lease 返回既有 turn，换 lease 拒绝，已完成任务重启后从回执直接应答）、回执先于排队落盘、串行队列执行；`tests/test_harness_bridge.py` 合同测试覆盖去重不重跑、中断拒跑、串行不重叠；
+- `tests/test_adapter_runtime.py`：运行时原语单元测试（回执跨重启、去重、串行、取消、僵死、租约校验）。
 
-尚未落地（仍按本文档长期方向推进）：AdapterRuntime/Channel/SessionBinding 对象模型重写、桌面原生会话接管（Claude mod 打样）、stream 推送式事件通道、远程 harness transport、SDK 包。当前 `turn/status` 轮询即真相来源；`bridge/heartbeat` 等通知事件保留在协议中但客户端暂不强依赖。
+尚未落地（仍按本文档长期方向推进）：AnY 侧 Channel/SessionBinding 派活统一抽象、桌面原生会话接管（Claude mod 打样）、stream 推送式事件通道、远程 harness transport、SDK 包。当前 `turn/status` 轮询即真相来源；`bridge/heartbeat` 等通知事件保留在协议中但客户端暂不强依赖。
 
 ## 适配器优先级
 

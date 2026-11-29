@@ -128,7 +128,8 @@ class HarnessServerFixture:
         with stub.STATE.lock:
             stub.STATE.tokens.clear()
             stub.STATE.sessions.clear()
-            stub.STATE.turns.clear()
+        self.state_dir = tempfile.mkdtemp(prefix="rt_hb_engine_")
+        stub.reset_engine(self.state_dir)
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), stub.Handler)
         self.url = "http://127.0.0.1:%d" % self.server.server_address[1]
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
@@ -214,6 +215,96 @@ class TestProtocolContract(unittest.TestCase):
             self.assertTrue(result["cancelled"])
             status = hb.turn_status(client, task_id="t-2", lease="l-2", turn_id=accepted["turn_id"])
             self.assertEqual(status["state"], "cancelled")
+
+    def test_turn_start_dedupe_never_reexecutes(self):
+        """Idempotent dispatch: same task id + lease returns the existing turn;
+        same task id with a different lease is rejected; a finished task is
+        answered from the durable receipt even after an engine restart."""
+        with HarnessServerFixture() as fixture:
+            token = "tok-" + "d" * 40
+            hb.pair(hb.BridgeClient(fixture.url), token=token, contact_id="c", label="c")
+            client = hb.BridgeClient(fixture.url, token)
+            opened = hb.open_session(client, {"session": "", "room": {}, "member": {}, "mode": "discuss"})
+            params = {
+                "task_id": "task-dedupe", "lease": "lease-1", "prompt": "计费侧效应", "mode": "work",
+                "room": {}, "member": {}, "session": {"id": opened["session"]},
+                "permissions": {}, "timeout_sec": 30, "allow_work": False,
+            }
+            first = hb.start_turn(client, params)
+            second = hb.start_turn(client, params)
+            self.assertEqual(first["turn_id"], second["turn_id"])
+            self.assertTrue(second.get("deduplicated"))
+
+            with self.assertRaises(hb.BridgeError):
+                hb.start_turn(client, dict(params, lease="different-lease"))
+
+            deadline = time.time() + 10
+            final = None
+            while time.time() < deadline:
+                status = hb.turn_status(client, task_id="task-dedupe", lease="lease-1", turn_id=first["turn_id"])
+                if status["state"] in hb.TERMINAL_TURN_STATES:
+                    final = status
+                    break
+                time.sleep(0.05)
+            self.assertIsNotNone(final)
+            self.assertEqual(final["state"], "completed")
+
+            # Simulate a Harness restart: a fresh engine over the same state
+            # dir must answer from the receipt without re-executing anything.
+            stub.reset_engine(fixture.state_dir)
+            retry = hb.start_turn(client, params)
+            self.assertTrue(retry.get("deduplicated"))
+            self.assertNotEqual(retry["turn_id"], first["turn_id"], "receipt turns are synthesized, not re-run")
+            status = hb.turn_status(client, task_id="task-dedupe", lease="lease-1", turn_id=retry["turn_id"])
+            self.assertEqual(status["state"], "completed")
+            self.assertIn("回声", status["text"])
+
+    def test_interrupted_task_refuses_rerun(self):
+        """A stale running receipt (crash mid-task) must refuse re-execution."""
+        with HarnessServerFixture() as fixture:
+            token = "tok-" + "e" * 40
+            hb.pair(hb.BridgeClient(fixture.url), token=token, contact_id="c", label="c")
+            client = hb.BridgeClient(fixture.url, token)
+            opened = hb.open_session(client, {"session": "", "room": {}, "member": {}, "mode": "discuss"})
+            engine = stub.engine()
+            engine.receipts.begin("task-crashed")  # crash left a running receipt
+            accepted = hb.start_turn(client, {
+                "task_id": "task-crashed", "lease": "lease-x", "prompt": "重跑我", "mode": "work",
+                "room": {}, "member": {}, "session": {"id": opened["session"]},
+                "permissions": {}, "timeout_sec": 30, "allow_work": False,
+            })
+            status = hb.turn_status(client, task_id="task-crashed", lease="lease-x", turn_id=accepted["turn_id"])
+            self.assertEqual(status["state"], "failed")
+            self.assertIn("不自动重复执行", status["text"])
+
+    def test_turns_queue_serially(self):
+        """Two overlapping turns never run concurrently: the second is queued."""
+        with HarnessServerFixture() as fixture:
+            token = "tok-" + "q" * 40
+            hb.pair(hb.BridgeClient(fixture.url), token=token, contact_id="c", label="c")
+            client = hb.BridgeClient(fixture.url, token)
+            opened = hb.open_session(client, {"session": "", "room": {}, "member": {}, "mode": "discuss"})
+            def start(n):
+                return hb.start_turn(client, {
+                    "task_id": "queue-%d" % n, "lease": "l-%d" % n, "prompt": "第%d个" % n, "mode": "discuss",
+                    "room": {}, "member": {}, "session": {"id": opened["session"]},
+                    "permissions": {}, "timeout_sec": 30, "allow_work": False,
+                })
+            one, two = start(1), start(2)
+            early = hb.turn_status(client, task_id="queue-2", lease="l-2", turn_id=two["turn_id"])
+            self.assertIn(early["state"], ("queued", "running"))
+            deadline = time.time() + 10
+            states = set()
+            while time.time() < deadline:
+                s1 = hb.turn_status(client, task_id="queue-1", lease="l-1", turn_id=one["turn_id"])
+                s2 = hb.turn_status(client, task_id="queue-2", lease="l-2", turn_id=two["turn_id"])
+                states = {s1["state"], s2["state"]}
+                if states == {"completed"}:
+                    break
+                self.assertFalse(s1["state"] == "running" and s2["state"] == "running",
+                                 "two turns must never run concurrently")
+                time.sleep(0.05)
+            self.assertEqual(states, {"completed"})
 
     def test_verify_roundtrip_against_stub(self):
         with HarnessServerFixture() as fixture:

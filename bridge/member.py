@@ -20,6 +20,8 @@ import urllib.parse
 import urllib.request
 import uuid
 
+from .adapter_runtime import INTERRUPTED_RESULT, Receipts, SerialWorker
+
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +63,7 @@ class Client:
         self.workdir, self.allow_work, self.emit = workdir, allow_work, emit
         self.stop_event = threading.Event()
         self.active = None
+        self.exec_worker = SerialWorker()
         self.settings = {"rev": 0, "heartbeat_interval": 10, "offline_after": 60, "long_poll": 20,
                          "reconnect": True, "reconnect_max": 60}
 
@@ -169,8 +172,11 @@ class Client:
             finally:
                 done.set()
 
-        thread = threading.Thread(target=work, daemon=True)
-        thread.start()
+        if not self.exec_worker.start(task["id"], work):
+            # A zombie or overlapping task means execution safety is no longer
+            # guaranteed; stopping the connector is the only honest outcome.
+            self.stop_event.set()
+            raise ConnectionError("执行端已有未停止的任务，为保证不重复执行已停止连接")
         last_ok = time.monotonic()
         cancelled = False
         while not done.wait(max(1, min(10, int(self.settings.get("heartbeat_interval", 10)) // 2 or 2))):
@@ -189,9 +195,8 @@ class Client:
                     cancelled = True
                     break
         if cancelled or self.stop_event.is_set():
-            executor.cancel()
-            thread.join(5)
-            if thread.is_alive():
+            outcome = self.exec_worker.cancel(cancel_fn=executor.cancel, join_timeout=5)
+            if outcome == "zombie":
                 self.stop_event.set()  # Never start another task alongside an uninterruptible old one.
             else:
                 self._acknowledge_stop(task)
@@ -248,8 +253,7 @@ class LocalExecutor:
             raise ValueError("本机工作文件夹不存在")
         self.client, self.agent, self.rooms, self.current = client, agent, {}, None
         self.RoomClass = _member_room_class()
-        self.receipts = self.root / "receipts"
-        self.receipts.mkdir(exist_ok=True)
+        self.receipt_store = Receipts(str(self.root / "receipts"))
         # Persistent worker ID allows recovery of a lost response after a process restart.
         identity = hashlib.sha256((client.server + client.key + agent + self.workdir).encode()).hexdigest()
         from .common import read_json, write_json
@@ -297,12 +301,11 @@ class LocalExecutor:
 
     def __call__(self, task):
         from . import drivers
-        from .common import read_json, write_json
-        receipt = str(self.receipts / (hashlib.sha256(task["id"].encode()).hexdigest() + ".json"))
-        saved = read_json(receipt)
-        if saved:
-            return saved.get("result") or {"ok":False, "text":"执行端上次在此任务中断，可能已经产生修改，因此不自动重复执行", "session":""}
-        write_json(receipt, {"state":"running"})
+        cached = self.receipt_store.cached_result(task["id"])
+        if cached is not None:
+            return cached
+        if not self.receipt_store.begin(task["id"]):
+            return self.receipt_store.cached_result(task["id"]) or dict(INTERRUPTED_RESULT)
         r = self._room(task)
         self.current = r
         r.state["running"] = [self.agent]
@@ -318,7 +321,7 @@ class LocalExecutor:
             if result[0]:
                 r.meta[self.agent + "_session"] = result[2]
                 r.save_meta()
-            write_json(receipt, {"state":"finished", "result":answer})
+            self.receipt_store.finish(task["id"], answer)
             return answer
         finally:
             from .guard import guard
