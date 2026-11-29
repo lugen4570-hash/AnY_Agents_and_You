@@ -315,6 +315,52 @@ if (stage) {
     return el;
   }
 
+  const round1 = (v) => Math.round(v * 10) / 10;
+  const randBetween = (a, b) => a + Math.random() * (b - a);
+  const pickRandom = (arr) => arr[Math.floor(Math.random() * arr.length)];
+  function shuffled(arr) {
+    const copy = [...arr];
+    for (let i = copy.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [copy[i], copy[j]] = [copy[j], copy[i]];
+    }
+    return copy;
+  }
+  // a fresh arc for every trip: endpoints stay pinned to the real nodes,
+  // interior control points drift so no two flights share the same curve
+  function composeRandomPath(pieces, amount = 4.5) {
+    const parts = [];
+    const jitter = () => Math.random() * 2 - 1;
+    for (const piece of pieces) {
+      let p = piece.sec.pts;
+      if (piece.rev) {
+        p = piece.sec.type === 'C'
+          ? [p[6], p[7], p[4], p[5], p[2], p[3], p[0], p[1]]
+          : [p[2], p[3], p[0], p[1]];
+      }
+      const x0 = p[0], y0 = p[1];
+      const x1 = p[p.length - 2], y1 = p[p.length - 1];
+      if (!parts.length) parts.push(`M ${round1(x0)} ${round1(y0)}`);
+      const len = Math.hypot(x1 - x0, y1 - y0) || 1;
+      const amp = Math.min(amount, len * 0.08);
+      let c1x, c1y, c2x, c2y;
+      if (piece.sec.type === 'C') {
+        c1x = p[2] + jitter() * amp; c1y = p[3] + jitter() * amp;
+        c2x = p[4] + jitter() * amp; c2y = p[5] + jitter() * amp;
+      } else {
+        const dx = x1 - x0, dy = y1 - y0;
+        const nx = -dy / len, ny = dx / len;
+        const bow1 = jitter() * amp, bow2 = jitter() * amp;
+        c1x = x0 + dx / 3 + nx * bow1; c1y = y0 + dy / 3 + ny * bow1;
+        c2x = x0 + dx * 2 / 3 + nx * bow2; c2y = y0 + dy * 2 / 3 + ny * bow2;
+      }
+      parts.push(`C ${round1(c1x)} ${round1(c1y)} ${round1(c2x)} ${round1(c2y)} ${round1(x1)} ${round1(y1)}`);
+    }
+    return parts.join(' ');
+  }
+
+  let signalGeometry = null;
+
   function buildSignalPaths() {
     if (!signalSvg) return;
     const svgRect = signalSvg.getBoundingClientRect();
@@ -337,7 +383,6 @@ if (stage) {
 
     const wires = [];
     const junctions = [];
-    const assignments = [];
 
     if (scene.mode === 'tree') {
       // many voices merge into one trunk, then branch out like a tree to every agent
@@ -371,19 +416,12 @@ if (stage) {
       for (const limb of limbs) wires.push(wireEl(composePath(fwd(limb.sec)), 'signal-line'));
       for (const leaf of leaves) wires.push(wireEl(composePath(fwd(leaf.sec)), 'signal-line'));
 
-      // one bead per agent, each starting from a different human voice
-      const combos = leaves.map((leaf, index) => ({
-        root: roots[index % roots.length],
-        leaf,
-      }));
-      for (const [index, combo] of combos.entries()) {
-        assignments.push({
-          bead: index % signalBeads.length,
-          path: composePath(fwd(combo.root, trunk, combo.leaf.limb, combo.leaf.sec)),
-          delay: index * 240,
-          dur: 1500,
-        });
-      }
+      signalGeometry = {
+        mode: 'tree',
+        roots,
+        trunk,
+        leaves: leaves.map((leaf) => ({ leafSec: leaf.sec, limbSec: leaf.limb, target: leaf.target })),
+      };
     } else {
       // shared trunk from the (single) user, then a fork per target
       const src = sources[0];
@@ -398,10 +436,6 @@ if (stage) {
       for (const branch of branches) wires.push(wireEl(composePath(fwd(branch.sec)), 'signal-line'));
 
       if (scene.mode === 'debate') {
-        // one idea serpentines through every agent on the rail; once the volley settles,
-        // each agent's voice converges on the middle seat and the consensus rides home
-        const midIndex = Math.floor((targets.length - 1) / 2);
-        const mid = targets[midIndex];
         // endpoints are staggered, so the rail zigzags seat to seat instead of
         // running as one straight vertical line
         const railSecs = [];
@@ -411,71 +445,121 @@ if (stage) {
         wires.push(wireEl(composePath(fwd(...railSecs)), 'signal-connector'));
         for (const target of targets) junctions.push([target.x, target.y]);
 
-        const sweepDown = fwd(...railSecs);
-        const sweepUp = [...railSecs].reverse().map((sec) => ({ sec, rev: true }));
-        const pieces = [
-          ...fwd(trunk, branches[0].sec),
-          ...sweepDown, ...sweepUp, ...sweepDown,
-        ];
-        assignments.push({
-          bead: 0,
-          path: composePath(pieces),
-          delay: 0,
-          dur: 2700,
-        });
-
-        const volleyEnd = 2700;
-        const gatherTop = railSecs[0];
-        const gatherBottom = railSecs[railSecs.length - 1];
-        assignments.push({
-          bead: 1,
-          path: composePath(fwd(gatherTop)),
-          delay: volleyEnd,
-          dur: 580,
-        });
-        assignments.push({
-          bead: 2,
-          path: composePath([{ sec: gatherBottom, rev: true }]),
-          delay: volleyEnd + 90,
-          dur: 580,
-        });
-        const midBranch = branches[midIndex];
-        assignments.push({
-          bead: 3,
-          path: composePath([{ sec: midBranch.sec, rev: true }, { sec: trunk, rev: true }]),
-          delay: volleyEnd + 620,
-          dur: 1150,
-        });
+        signalGeometry = {
+          mode: 'debate',
+          trunk,
+          branches,
+          railSecs,
+          targets,
+          midIndex: Math.floor((targets.length - 1) / 2),
+        };
       } else {
-        // fanout: division of labor - one bead per specialist, the liaison reports back
-        for (const [index, branch] of branches.entries()) {
-          const role = scene.targets[index]?.role;
-          if (role === '对接') {
-            assignments.push({
-              bead: index % signalBeads.length,
-              path: composePath([
-                ...fwd(trunk, branch.sec),
-                { sec: branch.sec, rev: true }, { sec: trunk, rev: true },
-              ]),
-              delay: index * 170,
-              dur: 2100,
-            });
-          } else {
-            assignments.push({
-              bead: index % signalBeads.length,
-              path: composePath(fwd(trunk, branch.sec)),
-              delay: index * 170,
-              dur: 1050,
-            });
-          }
-        }
+        signalGeometry = {
+          mode: 'fanout',
+          trunk,
+          branches,
+          roles: targets.map((target, index) => scene.targets[index]?.role),
+        };
       }
     }
 
-    signalAssignments = assignments;
     signalWireGroup.replaceChildren(...wires);
     signalJunctionGroup.replaceChildren(...junctions.map(([x, y]) => junctionEl(Math.round(x * 10) / 10, Math.round(y * 10) / 10)));
+    signalAssignments = composeSignalAssignments();
   }
+
+  // every pulse re-casts the traffic: which voices speak, which agents answer,
+  // how many beads fly, when they leave and how fast - never the same twice
+  function composeSignalAssignments() {
+    const geo = signalGeometry;
+    if (!geo) return [];
+    const assignments = [];
+    const beadCount = signalBeads.length;
+
+    if (geo.mode === 'tree') {
+      const leaves = shuffled(geo.leaves);
+      const maxCount = Math.min(beadCount, leaves.length);
+      const lo = Math.ceil(maxCount / 2);
+      const count = lo + Math.floor(Math.random() * (maxCount - lo + 1));
+      for (let i = 0; i < count; i++) {
+        const leaf = leaves[i];
+        const root = pickRandom(geo.roots);
+        const out = [
+          { sec: root, rev: false }, { sec: geo.trunk, rev: false },
+          { sec: leaf.limbSec, rev: false }, { sec: leaf.leafSec, rev: false },
+        ];
+        // sometimes an agent answers back instead
+        const returning = Math.random() < 0.22;
+        const pieces = returning ? out.map((p) => ({ sec: p.sec, rev: true })).reverse() : out;
+        assignments.push({
+          bead: i,
+          path: composeRandomPath(pieces),
+          delay: randBetween(0, 650),
+          dur: randBetween(1250, 1950) * (returning ? 1.15 : 1),
+        });
+      }
+    } else if (geo.mode === 'debate') {
+      // the idea enters at a random end of the rail, serpentines a random
+      // number of passes, then voices converge and the consensus rides home
+      const lastIdx = geo.targets.length - 1;
+      const enterIdx = Math.random() < 0.5 ? 0 : lastIdx;
+      const passes = 2 + Math.floor(Math.random() * 3);
+      const pieces = [...fwd(geo.trunk, geo.branches[enterIdx].sec)];
+      let sweepDown = enterIdx === 0;
+      for (let k = 0; k < passes; k++) {
+        pieces.push(...(sweepDown
+          ? fwd(...geo.railSecs)
+          : [...geo.railSecs].reverse().map((sec) => ({ sec, rev: true }))));
+        sweepDown = !sweepDown;
+      }
+      const dur = Math.round(randBetween(850, 1100) + passes * randBetween(550, 750));
+      assignments.push({ bead: 0, path: composeRandomPath(pieces), delay: 0, dur });
+
+      const volleyEnd = dur;
+      const gatherTop = geo.railSecs[0];
+      const gatherBottom = geo.railSecs[geo.railSecs.length - 1];
+      assignments.push({
+        bead: 1,
+        path: composeRandomPath(fwd(gatherTop)),
+        delay: volleyEnd + randBetween(0, 120),
+        dur: randBetween(470, 640),
+      });
+      assignments.push({
+        bead: 2,
+        path: composeRandomPath([{ sec: gatherBottom, rev: true }]),
+        delay: volleyEnd + randBetween(60, 220),
+        dur: randBetween(470, 640),
+      });
+      const midBranch = geo.branches[geo.midIndex];
+      assignments.push({
+        bead: 3,
+        path: composeRandomPath([{ sec: midBranch.sec, rev: true }, { sec: geo.trunk, rev: true }]),
+        delay: volleyEnd + randBetween(520, 760),
+        dur: randBetween(950, 1400),
+      });
+    } else {
+      // fanout: division of labor - specialists in random order, the liaison reports back
+      const items = shuffled(geo.branches.map((branch, index) => ({ branch, role: geo.roles[index] })));
+      let beadIndex = 0;
+      for (const item of items) {
+        if (beadIndex >= beadCount) break;
+        // occasionally a specialist sits out a round
+        if (item.role !== '对接' && Math.random() < 0.15) continue;
+        const returning = item.role === '对接';
+        const pieces = returning
+          ? [...fwd(geo.trunk, item.branch.sec), { sec: item.branch.sec, rev: true }, { sec: geo.trunk, rev: true }]
+          : fwd(geo.trunk, item.branch.sec);
+        assignments.push({
+          bead: beadIndex++,
+          path: composeRandomPath(pieces),
+          delay: randBetween(0, 520),
+          dur: returning ? randBetween(1800, 2400) : randBetween(900, 1250),
+        });
+      }
+    }
+    return assignments;
+  }
+
   const replay = stage.querySelector('[data-stage-replay]');
   const light = stage.querySelector('.stage-light');
   let transitions = [];
@@ -551,7 +635,9 @@ if (stage) {
   let signalBusyUntil = 0;
   function playSignal() {
     if (motionPreference.matches || !stage.animate ||
-        document.documentElement.hasAttribute('data-motion-paused') || !signalAssignments.length) return;
+        document.documentElement.hasAttribute('data-motion-paused') || !signalGeometry) return;
+    signalAssignments = composeSignalAssignments();
+    if (!signalAssignments.length) return;
     signalBusyUntil = performance.now() + Math.max(...signalAssignments.map((a) => a.delay + a.dur));
     for (const assignment of signalAssignments) {
       const bead = signalBeads[assignment.bead];
@@ -559,6 +645,7 @@ if (stage) {
       if (!bead || !travel?.beginElement) continue;
       travel.setAttribute('path', assignment.path);
       travel.setAttribute('dur', `${assignment.dur}ms`);
+      bead.setAttribute('r', round1(randBetween(2.4, 3.5)));
       window.setTimeout(() => {
         try { travel.beginElement(); } catch {}
       }, assignment.delay);
@@ -579,11 +666,18 @@ if (stage) {
         [{ opacity: .12 }, { opacity: .84, offset: .5 }, { opacity: .48 }],
         { duration: 900, easing },
       ),
-      signalTargets.animate(
-        [{ boxShadow: '0 0 0 0 currentColor' }, { boxShadow: '0 0 0 10px transparent' }],
-        { duration: 400, delay: 710, easing },
-      ),
     );
+    // a soft bloom on each pill as the beads arrive, rather than one hard flash
+    for (const [index, node] of [...signalTargets.children].entries()) {
+      transitions.push(node.animate(
+        [
+          { boxShadow: '0 0 0 0 transparent' },
+          { boxShadow: '0 0 14px 2px currentColor', offset: .4 },
+          { boxShadow: '0 0 0 0 transparent' },
+        ],
+        { duration: 760, delay: 640 + index * 110, easing },
+      ));
+    }
     for (const [index, row] of [...feed.children].entries()) {
       transitions.push(row.animate(
         [{ opacity: .18, transform: 'translateY(9px)' }, { opacity: 1, transform: 'translateY(0)' }],
@@ -634,7 +728,7 @@ if (stage) {
   let pulseTimer = 0;
   function schedulePulse() {
     window.clearTimeout(pulseTimer);
-    const pace = scenePace[poster.dataset.scene] || 3600;
+    const pace = (scenePace[poster.dataset.scene] || 3600) * randBetween(0.8, 1.25);
     pulseTimer = window.setTimeout(() => {
       if (!document.hidden && performance.now() >= signalBusyUntil) {
         transitions = transitions.filter((animation) => animation.playState === 'running');
