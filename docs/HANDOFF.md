@@ -1,27 +1,49 @@
 # AnY 交接摘要
 
-## CLI 启动优化与 AnY 2.8.44 发布
+最近更新：2026-11-29。
 
-- CLI 交互入口先显示启动状态，并行加载终端界面和准备本机后台。后台启动失败时仍报告错误，缺少终端依赖时提示安装。隔离冷启动测试中，原串行准备约 11.97 秒，并行准备约 10.52 秒，数值随机器和环境变化。CLI 测试 10 项、mypy 和 Ruff 通过，本机终端已验证启动提示及进入界面。
-- 源码 `90b5d89c9bdd8837ab3793725a33c84b919328a3` 已发布为桌面端 `v2.8.44` 与 CLI `cli-v2.8.43`。Windows 全量回归、安装和数据保留验证、双架构 macOS 构建及 Windows/Linux CLI 验证通过。[发布流水线](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/45994684292) · [CLI 验证](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/45994684975)
-- 官网部署成功，CLI 更新清单指向上述源码，桌面安装包实际下载后核对为 13720961 字节、SHA-256 `6a56344d4a3fce27491a2e376087b43b81df9f0b8f5a74a92cd6d3b91358ee50`。Release 13 个附件的大小及 12 项校验清单与上传元数据一致。本机 CLI 已更新至 2.8.43，桌面程序已安装 2.8.44。[官网部署](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/45996674535)
-- 构建报告标记 `source_dirty: true`，构建时工作区变化尚未定位。Windows 包未签名，原生桌面交互及 Apple Silicon 真机启动尚未验证。
+## any-harness-bridge/1 第四五六阶段：发现重写、待命适配器化、Claude mod 打样（待发布）
 
-## AnY 2.8.43 与 CLI 2.8.42 发布
+- 第四阶段（0fab5b8）`bridge/adapters.py`（新）：适配器定义目录与候选构建，发现输出从 direct/mcp/unsupported 升级为候选适配器+能力报告。候携带 adapter id/自动化等级/分数（优先级梯子：ACP 95>桥协议 92>内置 CLI 90>通用 CLI 80>MCP 待命 35）/状态/细粒度能力表，服务器端产出简单体验层状态词（可自动回复/需要保持窗口打开等），发现界面行内展示。`level`/`via`/`options` 由候选派生只做兼容（test_discovery 11 项原样过）。`tests/test_adapters.py` 16 项语义矩阵钉死候选状态机。
+- 第五阶段（b5cc251）MCP 待命普通适配器化：待命只是分数 35 的普通候选，配置文件存在从来不是连接证据；`discovery.connect(via=mcp)` 显式区分 staged（配置写入）与 ready（能自动回复）。任务闭环证据落地：broker 持久化 member_roundtrips.json——心跳只证明通道活着，完成过真实任务才证明执行链路；按联系人×传输分开记录（standby 候选的就绪只看 standby 传输自己的心跳，不能借 connector 的），连接详情对未闭环通道明确提示。坑：证据跨测试泄漏是正确行为（证据就该持久），测试要用独立联系人。
+- 第六阶段（42a2429）Claude mod 打样：`harness-mods/any-bridge/` 真实 Claude Code 插件形态原型——mod 在会话内跑成员协议 worker，$.prompt.submit 注入任务、turn.complete 回收、租约死亡即 $.turn.abort、结构性串行。`hooks/worker.js` 宿主无关可测，`hooks/register.js` 接真实 mods API。验证：`tests/claude_mod_contract.js` 13 项合同测试（node 直跑）+ `tests/test_claude_mod.py` 完整接管仪式端到端（真实服务器+node 子进程+伪造 transcript，prepare→challenge→transcript 证明→作用域注册→派发→回复落房→闭环证据）。打样发现的两个诚实性事实：用户 Esc 后宿主拒绝一切机器输入直到用户亲自输入（mod 有界重试后诚实失败）；回复 session 与绑定原生会话不一致时服务器正确拒绝（假宿主一开始回报假 session 被抓到）。调试坑：@提及解析按注册表 id 构建正则，测试联系人 pid 不能以预置名（claude 等）开头否则被前缀抢先匹配；test_members 的 @member-a 其实解析为空、靠「无 @ 派全房间」隐性通过。
+- mod 产品化剩余（下一轮）：会话内 challenge 自取链路（用户把接管说明贴进会话、mod 从会话内容读取，目前经 config/env 手工传入）、发现界面 claude-mod 候选接入（需先解决 mod 安装状态的诚实检测）、真机 Claude Code 加载验证（mods API v2.1.290+，部分语义 304/326+）、回复捕获结构化（目前取最后一条助手正文）。
+- 路线图整体状态：步骤 1-5 已完成，步骤 6（Codex/ACP/CLI 统一 Channel）与 7（any-harness-bridge/1 SDK 化）部分完成——派发统一已落地，剩余是 codex 桌面 mod 等价物、多通道优先级编排、SDK 打包成形（素材都在仓库内）；步骤 8 生态化是商务/基建范畴。详见 docs/HARNESS_ADAPTERS.md 渐进改造路径节。
 
-- 联系人向导重构、单成员点名与模式切换调整已发布。桌面端源码为 `7ecf01bd543aa6901c54d3b80836bcdc2944f314`，CLI 标签 `cli-v2.8.42` 指向同一提交。首次 `v2.8.42` 的 Windows 回归发现重构后旧测试未更新，未生成 Release。修正测试后使用新版本发布。
-- [桌面发布流水线](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/45986035848)及 CLI Windows、Linux 验证通过。Windows 完整回归、安装及数据保留验证通过，两种 macOS 构建通过。Release 有 13 个附件，发布流水线核对了上传文件的大小和哈希。构建报告记录 `source_dirty: true`，具体构建时工作区变化尚未定位。Windows 程序未签名，原生桌面交互与 Apple Silicon 真机启动尚未验证。
-- [官网部署](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/45987628730)完成。线上桌面更新清单为 2.8.43，CLI 清单为 2.8.42，首页和下载页指向新安装包。实际下载官网 Windows 安装包并核对大小 13719461 字节及 SHA-256 `a92881ada8141567552f755e63aa1f8193b5a9b6b92e5bf47b1d8d040b88cc54`。CLI 更新包由更新器校验大小及哈希后安装。
-- 本机 `D:\AnY` 桌面外壳及核心已更新到 2.8.43，核心使用隔离端口和数据目录启动，前端版本一致并退出。CLI `any --version` 显示 2.8.42，`any update --check` 确认为最新。原数据目录保留。朋友设备上的终端重复绘制和错位仍待在相同环境复现。
+## any-harness-bridge/1 第三阶段：Channel/SessionBinding 派活统一（待发布）
 
-最近更新：2026-11-27。
+- `bridge/channels.py`（新）：执行通道身份层。channel id（cli/acp/desktop/member/bridge/http）是执行端选择的主身份；通道目录由 driver 推导——claude/codex 拥有 cli+desktop 双通道（desktop 是潜在通道，激活仍走验证接管流程），其余 driver 静态单通道且绑定行无选择权。旧 endpoint 视图由 `compat_endpoint` 派生只做兼容：acp 以前被笼统算作 cli、bridge 以前被笼统算作 http，现在身份诚实（界面标签随之更正为「ACP 应用服务」「Harness 桥接」）。注意 endpoint 一词有两个意思：联系人 spec 的 endpoint 是服务地址，执行绑定的 endpoint 是执行端兼容视图，互不相关。
+- `bridge/execution.py` 绑定组合反转：`binding()` 返回的 SessionBinding 视图把房间×联系人×channel×原生会话×绑定版本×worker×生命周期状态组合成一条——channel 是主身份、endpoint 是派生兼容视图、native_session 并入同一绑定。存储行沿用旧格式零迁移（取值本就只会是 cli/desktop，与 channel id 重合），写路径一律经 `_stored` 剥掉计算键（channel/native_session 绝不落盘，有测试钉死）。`_compose` 对无 meta 的驱动测试替身房间保持防御（test_acp 的 FakeAcpRoom 抓住过这个回归）。
+- `bridge/drivers.py` 派发统一：`drivers.call` 按 channel id 解析传输路径——desktop/member 走成员 broker、bridge 走 harness_bridge、acp/http/cli 各归其位，driver 只在 cli 通道内区分内置（claude/codex）与配置驱动；成员 broker 与工作区 scope 推导同步通道化。行为与原 driver 枚举完全等价（异常覆盖范围也逐条对齐）。
+- 测试：`tests/test_channels.py` 12 项（通道矩阵 9 项 + 绑定组合 3 项）；`tests/test_execution.py` 新增存储纯度测试（接管全程存储行不混入派生键），15 项全过；回归 multiroom/contacts_access/model_catalog/debate/acp/direct_model/detached_jobs/compact/guard_mcp/agents_registry/board/connections/agent_settings/harness_ui 全过，members 20/21（唯一失败仍为既有 subprocess 用例），harness_bridge 16 项全过；mypy/ruff 干净。
+- 未做（下一轮候选）：多通道优先级与发现输出重写、MCP 待命普通适配器化、桌面原生会话接管（Claude mod 打样）、Channel 密钥与 SessionBinding 密钥授权细化、stream 推送式事件通道、远程 transport、SDK。
+## any-harness-bridge/1 第二阶段：AdapterRuntime 抽取（待发布）
 
-## AnY 2.8.41 正式发布（2026-11-27）
+- `bridge/adapter_runtime.py`（新）：执行侧共享运行时，把四条安全规矩落成可复用原语——`Receipts`（每任务持久化回执，running/finished 两态；任何已存在的回执包括崩溃残留都禁止重跑，因为有副作用的修改无法回滚）、`SerialWorker`（单任务 worker，协作式取消；取消后线程不死的僵死状态永久拒开新任务）、`SerialQueue`（单派发线程队列，串行与僵死保护是结构性的：任务卡死则后排永不启动，`skip_if` 支持排队中取消）、租约形状与工作区绑定校验。
+- `bridge/member.py` 迁移：`Client._execute` 的线程生命周期改用 `SerialWorker`，`LocalExecutor` 的回执逻辑改用 `Receipts`；`test_members` 20/21 回归不变（唯一失败仍为干净 HEAD 上就有的 subprocess 用例），证明语义抽取无损。
+- `examples/harness_bridge_stub.py` 升级为正式参考实现：`turn/start` 幂等去重（同 task id + lease 重发返回既有 turn，换 lease 拒绝，已完成任务在 Harness 重启后凭回执直接合成终态应答）、回执先于排队落盘（崩溃也无法重跑）、串行队列执行（两 turn 绝不并发，排队中可取消）。修复过程中发现并解决了真 bug：worker 线程在自身 finally 里泵队列时 `busy()` 恒真导致队列死锁——这正是 `SerialQueue` 存在的意义。
+- 测试：`tests/test_adapter_runtime.py` 12 项原语单测（回执跨重启、去重不重跑、中断拒跑、串行、取消、僵死、租约/工作区校验、队列顺序与跳过）；`tests/test_harness_bridge.py` 新增 3 项合同测试（幂等去重含重启后回执应答、中断任务拒跑、串行不重叠），全套通过；mypy 无新增错误，ruff 通过。
+- 未做（下一轮候选）：AnY 侧 Channel/SessionBinding 派活统一抽象、桌面原生会话接管（Claude mod 打样）、推送式事件流、远程 transport。
 
-- 本版支持不建项目直接创建独立会话，在向外部 Harness 传递会话标题及首轮非原生提示词时统一加 `[AnY] ` 前缀标注（AnY 自身列表保持原标题），并在删除未交出终端（`handed_off`）的会话时自动清理 Claude、Codex 与 OpenCode 对应会话；官网同步上线 T2 设计优化与新版 Logo。
-- 首次 `v2.8.40` 构建因 `macos-arm64` 偶发 `hdiutil: Resource busy` 及 `tests/test_purge_part.py` 在未安装 `opencode` 的 Windows runner 上触发 `KeyError` 而失败（未发布 Release）。修复测试并递增版本号至 `2.8.41` 后，发布源码 `3b677483e4617a86d5b172789baae7f602ce9985` 通过全部发布检查（`cli-linux`、`macos`、`macos-arm64`、`windows`、`publish`）。[发布流程](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/45844497976)
-- 已下载 Release 全部 13 个附件并核对大小、SHA-256 与 ZIP 完整性；实下载 `AnY-Portable-2.8.41.exe` 在隔离端口与数据目录下完成 `/api/server/info`、独立会话创建（`POST /api/rooms/new`）、`GET /api/rooms`、`POST /api/rooms/delete` 及 `/api/server/exit` 验证。Windows 产物未签名（`build-report-2.8.41.json` 标记 `source_dirty: false`、`signed: false`），Tauri 原生窗口交互与 Apple Silicon 实机启动待真机验收。[Release](https://github.com/lugen4570-hash/AnY_Agents_and_You/releases/tag/v2.8.41) · [构建报告](https://github.com/lugen4570-hash/AnY_Agents_and_You/releases/download/v2.8.41/build-report-2.8.41.json)
-- 官网发布提交 `285938bf95d129d2b65b49e84936040ca577af41` 与 `26c9a980f0ceb39b226b001996bda07c582d4ecd` 已通过 Pages 部署；已核对首页、`download.html`、`update.json`、`downloads/manifest.json` 与 `cli/current.json`，并实下载官网 Windows 安装版（13,678,776 字节，`0deee3b666b452057e8fb4d37f787a9ae76cb08c1c0b977fc3710b1df03d12c3`）、Windows 便携版（13,516,441 字节，`129d1f8d6705d8a9b7f71291edd492ea898afc341bfa8e20ea70131d44b08434`）、macOS Apple 芯片 DMG（32,658,984 字节）、macOS Intel DMG（27,081,390 字节）、macOS Python ZIP（2,002,914 字节）、MCP ZIP（24,806 字节）及 CLI 源码包 `any-cli-3b677483e4617a86d5b172789baae7f602ce9985.tar.gz`（481,079 字节），大小与 SHA-256 全部一致。[Pages 部署](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/45943763092) · [官网下载](https://lugen4570-hash.github.io/AnY_Agents_and_You/download.html)
+## any-harness-bridge/1 连接协议第一阶段（待发布）
+
+- 新协议落地：`bridge/harness_bridge.py` 实现 manifest 校验（schema、能力表、仅本机回环地址）、按内容指纹的信任存储（文件改动即失效）、JSON-RPC 2.0 客户端、真实 roundtrip 连接验证（hello → pair → session/open → turn/start → turn/status 轮询 → cancel/close，不以 manifest 存在冒充就绪）和房间任务执行。`driver = bridge` 联系人经 `drivers.call` 统一分派，遵守 lease 校验、取消与 idle/total 超时；要求恢复的会话被掉包时报错而非静默丢上下文。
+- 发现接入：扫描固定 manifest 目录（`%APPDATA%/AnY/harnesses` 等，可用 `ANY_HARNESS_MANIFEST_DIR` 覆盖）只读文件、不执行不联网；发现界面分「待信任 / 已信任 / 已配对 / 已验证」四态，信任视图显式展示名称、版本、地址、能力、文件路径和指纹，信任与配对均限定宿主机操作，信任接口拒绝清单目录以外的路径。
+- 参考实现与合同：`examples/harness_bridge_stub.py`（内存会话、回声、进度事件、取消、恢复）+ `examples/myharness.bridge.json`；`tests/test_harness_bridge.py` 13 项合同测试覆盖线格式、认证拒绝、lease 不匹配拒绝、篡改失效和真实房间端到端派活；前端回归覆盖信任确认视图与两个 API 调用顺序。文档见 `docs/PROVIDERS.md` 的 driver = bridge 一节与 `docs/HARNESS_ADAPTERS.md` 实现状态节。
+- 验证：harness_bridge 13 项、discovery 11 项、frontend_runtime 37 项、contacts_access 28 项、members 20/21（`test_connector_subprocess_executes_in_its_own_folder_and_keeps_session` 在干净 HEAD 同样失败，为本机既有问题）、multiroom 17 项、board 6 项、agents_registry 47 项、connections 16 项、execution 14 项、agent_settings 16 项、harness_ui 8 项、acp 14 项通过；mypy 仅剩 `bridge/server_runtime.py` 既有 fcntl 平台错误（来自未提交的前序工作）；ruff 通过。测试需按文件单独运行，同进程混跑会因 LOG_DIR 串扰假失败。
+- 未做（按设计文档长期方向）：AdapterRuntime/Channel/SessionBinding 对象模型重写、桌面原生会话接管、推送式事件流、远程 transport、SDK。下一轮建议先抽 AdapterRuntime 的租约/回执语义并接入 Claude mod 打样。
+
+## 输入框点名和模式切换（待发布）
+
+- GUI 输入框和 CLI 补全一次只保留一个显式 @ 对象。再次选同一个对象取消，选别的对象替换。发送时也会处理手输或粘贴的多个点名。无点名时沿用会话的普通发言规则。
+- 界面按钮和 `/mode` 切换模式时不再显示解释弹窗，也不再往聊天记录插入切换提示。后台权限和切换失败反馈仍生效。
+- Chrome 验证了点名替换、取消、发送内容及两种切换方式。CLI、Harness UI、前端运行和多会话测试通过。朋友设备的 Windows PowerShell 图像显示了重复绘制和字符错位，但尚未在相同控制台与字体环境复现。
+
+## 联系人接入界面重构（待发布）
+
+- 联系人向导从「用户接入」和「Harness 接入」进入。「我的设备」移到「设置 → 个人设置」，保留个人设备链接和撤销功能。
+- 本机 Harness 分 CLI 和桌面端。CLI 直接列出检索结果，手动添加 CLI / ACP、自建服务和验证在同一流程内。桌面端打开官网 MCP 下载与配置页，并生成接入地址和密钥。其他设备先填写可达地址，再选择 CLI 成员连接端或桌面 MCP。
+- 向导用顶部返回按钮逐级切回，不重新请求联系人。内容区域可以单独滚动。前端及设备接入共 63 项测试通过，Chrome 验证了普通及窄窗口、长列表和返回流程，并用隔离后端验证桌面 MCP 密钥生成、认证和保存联系人。尚未构建新安装包。
 
 ## AnY 2.8.39 正式发布（2026-11-26）
 

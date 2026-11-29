@@ -4,14 +4,14 @@
 会议相关的接口都带会议号：/api/r/<会议号>/<动作>，每个浏览器标签页可以开着不同的会议，互不影响。
 管理员接口只认页面注入的 X-RT-Token；
 外部程序用 /api/post 或 /mcp；钩子用 /api/guard/*（带钥匙）。"""
-import hmac, io, json, mimetypes, os, re, secrets, sys, threading, webbrowser
+import hmac, io, json, mimetypes, os, re, secrets, socket, ssl, sys, threading, webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from socketserver import TCPServer
 from subprocess import SubprocessError
 from typing import Any, Mapping
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from . import access, acp, agent_settings, agents, common, conn_settings, connections, debate, devices, discovery, execution, extensions, install, invites, mcp, members, model_catalog, pal, projects, registry, room as R
+from . import access, acp, agent_settings, agents, common, conn_settings, connections, debate, devices, discovery, execution, extensions, install, invites, mcp, members, model_catalog, pal, projects, registry, room as R, tls
 from .common import (HERE, HOST, MAX_ANN, MAX_BODY, MAX_UPLOAD, MEET_DIR, PORT, PROJECT,
                      in_dir, kind_of)
 from .guard import USER, guard
@@ -138,7 +138,17 @@ class Handler(BaseHTTPRequestHandler):
         return self._is_local_owner() and not getattr(self, "_device_id", "")
 
     def _https(self):
-        return (self.headers.get("X-Forwarded-Proto") or "").lower() == "https"
+        return isinstance(self.connection, ssl.SSLSocket) or (self.headers.get("X-Forwarded-Proto") or "").lower() == "https"
+
+    def _default_remote_base(self):
+        serve_url = getattr(self.server, "tailscale_serve_url", None) or ""
+        ts_url = getattr(self.server, "tailscale_url", None) or ""
+        lan_url = getattr(self.server, "lan_url", None) or ""
+        for candidate in (serve_url, ts_url, lan_url):
+            if candidate.startswith("https://"):
+                return candidate
+        return lan_url or ts_url or ""
+
 
     def _device_cookie_header(self, token):
         parts = ["any_device=" + token, "HttpOnly", "SameSite=Lax", "Path=/", "Max-Age=31536000"]
@@ -250,6 +260,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"app": "AI Bridge", "version": VERSION, "api_revision": API_REVISION,
                                     "lan_url": getattr(self.server, "lan_url", None),
                                     "tailscale_url": getattr(self.server, "tailscale_url", None),
+                                    "tailscale_serve_url": getattr(self.server, "tailscale_serve_url", None),
+                                    "native_members_supported": True,
                                     "owner_devices_supported": True})
         if path == "/enroll":
             return self._static("enroll.html", "text/html; charset=utf-8")
@@ -308,8 +320,16 @@ class Handler(BaseHTTPRequestHandler):
                     row["project"] = projects.legacy_id(row["workdir"])
             return self._json(200, {"trash": rows})
         if path == "/api/devices":
-            return self._json(200, {"account": devices.account(),
-                                    "devices": devices.listing(getattr(self, "_device_id", ""))})
+            dispatch_map = R.rooms.device_dispatch_map()
+            device_rows = devices.listing(getattr(self, "_device_id", ""))
+            for item in device_rows:
+                item["dispatch_rooms"] = list(dispatch_map.get(item["id"], []))
+            rooms = [
+                {"id": row["id"], "title": row["title"], "project": row.get("project", ""),
+                 "standalone": bool(row.get("standalone")), "archived": bool(row.get("archived"))}
+                for row in R.rooms.listing()
+            ]
+            return self._json(200, {"account": devices.account(), "devices": device_rows, "rooms": rooms})
         if path == "/api/devices/code/status":
             status = devices.code_status((q.get("id") or [""])[0])
             return self._json(200, status) if status is not None else self._json(404, {"error": "接入码不存在"})
@@ -371,7 +391,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(404, {"error": "没有这场会议（可能删了）", "gone": True})
             act = m.group(2)
             if act == "messages":
-                return self._json(200, r.messages_since(_int(q, "since")))
+                return self._json(200, r.messages_since(_int(q, "since"), include_live=q.get("live") == ["1"]))
             if act == "state":
                 return self._json(200, r.api_state())
             if act == "models/catalog":
@@ -542,7 +562,7 @@ class Handler(BaseHTTPRequestHandler):
         if data is None:
             return
         if path in {"/api/agents/config", "/api/agents/config/mcp", "/api/server/exit", "/api/server/stop", "/api/rooms/delete",
-                    "/api/devices/code", "/api/devices/link", "/api/devices/revoke", "/api/discovery/trust"} and not self._is_host_owner():
+                    "/api/devices/code", "/api/devices/link", "/api/devices/config", "/api/devices/revoke", "/api/discovery/trust"} and not self._is_host_owner():
             return self._json(403, {"error": "请在运行 AnY 的电脑上进行此操作"})
         if path == "/api/cloud/account":
             if not self._is_host_owner():
@@ -630,7 +650,7 @@ class Handler(BaseHTTPRequestHandler):
                                         data.get("expires_days") or 7)
             except invites.InviteError as error:
                 return self._json(error.code, {"error": str(error)})
-            base = self._base_url(data.get("base")) or getattr(self.server, "lan_url", None) or ""
+            base = self._base_url(data.get("base")) or self._default_remote_base()
             url = (base.rstrip("/") + "/join#invite=" + quote(issued["token"])) if base else ""
             return self._json(200, {"ok": True, "token": issued["token"],
                                     "invite": invites.public(issued), "url": url,
@@ -668,23 +688,57 @@ class Handler(BaseHTTPRequestHandler):
             threading.Thread(target=self.server.shutdown, daemon=True).start()
             return
         if path == "/api/devices/code":
-            base = self._base_url(data.get("base")) or getattr(self.server, "lan_url", None) or ""
-            result = devices.create_code(str(data.get("label") or ""))
+            base = self._base_url(data.get("base")) or self._default_remote_base()
+            result = devices.create_code(str(data.get("label") or ""),
+                                         default_dispatch=data.get("default_dispatch") is True)
             return self._json(200, {"ok": True, "id": result["id"], "code": result["token"], "expires": result["expires"],
                                     "url": (base.rstrip("/") + "/enroll#code=" + quote(result["token"])) if base else ""})
         if path == "/api/devices/link":
-            base = self._base_url(data.get("base")) or getattr(self.server, "lan_url", None) or ""
+            base = self._base_url(data.get("base")) or self._default_remote_base()
             if not base:
                 return self._json(400, {"error": "请填写设备可以访问的地址"})
-            result = devices.create_link(str(data.get("label") or ""))
+            result = devices.create_link(str(data.get("label") or ""),
+                                         default_dispatch=data.get("default_dispatch") is True)
             return self._json(200, {"ok": True, "id": result["device"]["id"],
                                     "url": base.rstrip("/") + "/enroll#device=" + quote(result["token"])})
+        if path == "/api/devices/config":
+            device_id = str(data.get("id") or "")
+            label = data.get("label")
+            default_dispatch = data.get("default_dispatch")
+            dispatch_rooms = data.get("dispatch_rooms")
+            if "label" in data and not isinstance(label, str):
+                return self._json(400, {"error": "设备名称必须是文字"})
+            if "default_dispatch" in data and not isinstance(default_dispatch, bool):
+                return self._json(400, {"error": "默认派活权限必须是开关值"})
+            if dispatch_rooms is not None:
+                if not isinstance(dispatch_rooms, list) or any(not isinstance(rid, str) for rid in dispatch_rooms):
+                    return self._json(400, {"error": "已授权会话列表格式无效"})
+                known_rooms = {row["id"] for row in R.rooms.listing()}
+                if any(rid not in known_rooms for rid in dispatch_rooms):
+                    return self._json(400, {"error": "选择了不存在的会话"})
+            try:
+                updated = devices.configure(
+                    device_id,
+                    label=label if "label" in data else None,
+                    default_dispatch=default_dispatch if "default_dispatch" in data else None,
+                )
+            except devices.DeviceError as error:
+                return self._json(error.code, {"error": str(error)})
+            if dispatch_rooms is not None:
+                try:
+                    assigned = R.rooms.set_device_dispatch(device_id, dispatch_rooms)
+                except OSError:
+                    return self._json(500, {"error": "无法保存会话设备授权，请检查数据目录权限"})
+            else:
+                assigned = list(R.rooms.device_dispatch_map().get(device_id, []))
+            return self._json(200, {"ok": True, "device": {**updated, "dispatch_rooms": assigned}})
         if path == "/api/devices/revoke":
             try:
                 device_id = str(data.get("id") or "")
                 devices.revoke(device_id)
             except devices.DeviceError as error:
                 return self._json(error.code, {"error": str(error)})
+            R.rooms.set_device_dispatch(device_id, ())
             for room in R.rooms.all():
                 room.revoke_dispatch_device(device_id)
             return self._json(200, {"ok": True})
@@ -869,7 +923,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(403, {"error": "这台设备尚未获准在本会话派活，请在运行 AnY 的电脑上授权"})
         if device and act in {"execution", "tools", "handoff", "session/reset"}:
             return self._json(403, {"error": "请在运行 AnY 的电脑上管理执行环境"})
-        if device and act in {"members", "participants", "invite"}:
+        if device and act in {"members", "participants", "participants/compare", "invite"}:
             return self._json(403, {"error": "请在运行 AnY 的电脑上管理本会话成员权限"})
         if act in ('send', 'turn/retry', 'compact', 'wrapup', 'debate/start', 'debate/continue'):
             from . import updater
@@ -1032,6 +1086,30 @@ class Handler(BaseHTTPRequestHandler):
         if act == "participants":
             ok, msg = r.set_participants(data.get("participants"))
             return self._json(200 if ok else 409, {"ok": ok, "error": msg, "participants": list(r.ais)})
+        if act == "participants/compare":
+            if not self._is_host_owner():
+                return self._json(403, {"error": "请在运行 AnY 的电脑上管理会话成员"})
+            expected, chosen = data.get("expected"), data.get("participants")
+            if not all(isinstance(ids, list) and all(isinstance(pid, str) for pid in ids)
+                       for ids in (expected, chosen)):
+                return self._json(400, {"error": "成员必须是联系人 ID 列表"})
+            try:
+                with r.lock:
+                    current = set(r.ais)
+                    if current != set(expected):
+                        ok, msg = False, "成员已在其他客户端修改，请重新打开成员窗口"
+                    elif set(chosen) == current:
+                        ok, msg = True, ""
+                    elif current - set(registry.enabled_ids()):
+                        ok, msg = False, "会话包含外部或停用的成员，请在浏览器管理"
+                    else:
+                        permissions = {pid: access.permissions(r, pid) if pid in current else
+                                       (registry.get(pid) or {}).get("default_permissions") or {}
+                                       for pid in chosen}
+                        ok, msg = r.set_participants(chosen, permissions)
+            except OSError:
+                return self._json(500, {"error": "无法保存会话，请检查数据目录权限后重试"})
+            return self._json(200 if ok else 409, {"ok": ok, "error": msg})
         if act == "members":
             try:
                 shared = data.get("guest_discussion")
@@ -1258,6 +1336,9 @@ class ExclusiveServer(ThreadingHTTPServer):
     daemon_threads = True
     lan_url: str | None = None
     tailscale_url: str | None = None
+    tailscale_serve_url: str | None = None
+    tls_context: ssl.SSLContext | None = None
+    tls_redirect_base: str | None = None
     owner_lifecycle: Any = None
 
     def __init__(self, *args, **kwargs):
@@ -1279,6 +1360,64 @@ class ExclusiveServer(ThreadingHTTPServer):
         TCPServer.server_bind(self)
         host, port = self.server_address[:2]
         self.server_name, self.server_port = str(host), int(port)
+
+    def _redirect_plain_http(self, conn: socket.socket) -> None:
+        base = (self.tls_redirect_base or "").rstrip("/")
+        if not base:
+            return
+        path = "/"
+        try:
+            raw = conn.recv(4096).decode("latin-1", errors="ignore")
+            first_line = raw.split("\r\n", 1)[0]
+            parts = first_line.split()
+            if len(parts) >= 2 and parts[1].startswith("/") and not parts[1].startswith("//"):
+                cand = parts[1].replace("\r", "").replace("\n", "")
+                if cand:
+                    path = cand
+        except OSError:
+            pass
+        location = base + path
+        payload = (
+            f"HTTP/1.1 308 Permanent Redirect\r\n"
+            f"Location: {location}\r\n"
+            f"Content-Length: 0\r\n"
+            f"Connection: close\r\n\r\n"
+        ).encode("ascii")
+        try:
+            conn.sendall(payload)
+        except OSError:
+            pass
+
+    def process_request_thread(self, request, client_address):
+        conn = request
+        if self.tls_context is not None:
+            try:
+                conn.settimeout(3.0)
+                head = conn.recv(1, socket.MSG_PEEK)
+            except OSError:
+                self.close_request(conn)
+                return
+            if not head:
+                self.close_request(conn)
+                return
+            if head != b"\x16":
+                self._redirect_plain_http(conn)
+                self.close_request(conn)
+                return
+            try:
+                conn.settimeout(15.0)
+                conn = self.tls_context.wrap_socket(conn, server_side=True)
+                conn.settimeout(None)
+            except (ssl.SSLError, OSError) as err:
+                logger.debug("TLS 握手失败（%s）：%s", client_address[0], err)
+                self.close_request(conn)
+                return
+        try:
+            self.finish_request(conn, client_address)
+        except Exception:
+            self.handle_error(conn, client_address)
+        finally:
+            self.shutdown_request(conn)
 
 
 def _stop_runtime() -> None:
@@ -1339,7 +1478,7 @@ def stop_idle_for_update(server: Any) -> bool:
 
 def start_lan_listener(port: int | None = None) -> tuple[ExclusiveServer | None, str | None]:
     """在同一份 Handler 上再开一个只绑局域网地址的口子。没有局域网或端口被占就 (None, None)。
-    管理员接口仍然只认本机页面注入的令牌，所以这个口子对外只到“加入会话”为止。"""
+    如果配置了 TLS 证书则启用 HTTPS，否则维持局域网 HTTP。"""
     ip = common.lan_ipv4()
     if not ip:
         return None, None
@@ -1349,13 +1488,26 @@ def start_lan_listener(port: int | None = None) -> tuple[ExclusiveServer | None,
     except OSError as error:
         logger.warning("局域网入口没开成（%s:%s）：%s", ip, port, error)
         return None, None
-    srv.lan_url = "http://%s:%d" % (ip, srv.server_address[1])
+    cert_pair = tls.explicit_cert_pair()
+    if cert_pair:
+        try:
+            srv.tls_context = tls.build_server_context(*cert_pair)
+            srv.tls_redirect_base = "https://%s:%d" % (ip, srv.server_address[1])
+            srv.lan_url = srv.tls_redirect_base
+        except (OSError, ssl.SSLError) as error:
+            logger.warning("局域网 HTTPS 证书加载失败，回退 HTTP：%s", error)
+    if not srv.lan_url:
+        srv.lan_url = "http://%s:%d" % (ip, srv.server_address[1])
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv, srv.lan_url
 
 
-def start_tailscale_listener(port: int | None = None) -> tuple[ExclusiveServer | None, str | None]:
-    """在 Tailscale 地址上再开一个入口；没有 Tailscale 或端口被占就跳过，不影响其他入口。"""
+def start_tailscale_listener(
+    port: int | None = None,
+    *,
+    local_port: int | None = None,
+) -> tuple[ExclusiveServer | None, str | None]:
+    """在 Tailscale 地址上再开一个入口；若 Tailscale 已启用 HTTPS 证书则自动走 HTTPS。"""
     ip = common.tailscale_ipv4()
     if not ip:
         return None, None
@@ -1365,7 +1517,29 @@ def start_tailscale_listener(port: int | None = None) -> tuple[ExclusiveServer |
     except OSError as error:
         logger.warning("Tailscale 入口没开成（%s:%s）：%s", ip, port, error)
         return None, None
-    srv.tailscale_url = "http://%s:%d" % (ip, srv.server_address[1])
+    explicit = tls.explicit_cert_pair()
+    ts_status = tls.tailscale_https_status(local_port=local_port)
+    srv.tailscale_serve_url = ts_status.get("serve_url")
+    cert_domain = ts_status.get("cert_domain")
+    if explicit:
+        tls_host = (os.environ.get("ROUNDTABLE_TLS_HOST") or "").strip() or cert_domain or ip
+        try:
+            srv.tls_context = tls.build_server_context(*explicit)
+            srv.tls_redirect_base = "https://%s:%d" % (tls_host, srv.server_address[1])
+            srv.tailscale_url = srv.tls_redirect_base
+        except (OSError, ssl.SSLError) as error:
+            logger.warning("Tailscale 自定义 HTTPS 证书加载失败，回退 HTTP：%s", error)
+    elif cert_domain and ip in (ts_status.get("ips") or []):
+        ts_cert = tls.ensure_tailscale_cert(cert_domain)
+        if ts_cert:
+            try:
+                srv.tls_context = tls.build_server_context(*ts_cert)
+                srv.tls_redirect_base = "https://%s:%d" % (cert_domain, srv.server_address[1])
+                srv.tailscale_url = srv.tls_redirect_base
+            except (OSError, ssl.SSLError) as error:
+                logger.warning("Tailscale HTTPS 证书加载失败，回退 HTTP：%s", error)
+    if not srv.tailscale_url:
+        srv.tailscale_url = "http://%s:%d" % (ip, srv.server_address[1])
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv, srv.tailscale_url
 
@@ -1381,6 +1555,9 @@ def main(*, headless: bool = False) -> None:
     try:
         srv = ExclusiveServer((HOST, PORT), Handler)
     except OSError:
+        if os.environ.get("ROUNDTABLE_NATIVE_LAUNCH") == "1":
+            # The native launcher re-probes the port. Never replace a core on a startup race.
+            raise
         from .server_runtime import reuse_or_stop, show_startup_error
         action, message = reuse_or_stop(url)
         if action == "reuse":
@@ -1401,15 +1578,43 @@ def main(*, headless: bool = False) -> None:
                 raise SystemExit(1)
             show_startup_error("旧后台尚未退出，请稍后重新打开 AI Bridge。")
             return
+    from .server_runtime import lock_data_directory, show_startup_error
+    try:
+        lock = lock_data_directory()
+    except OSError as error:
+        srv.server_close()
+        message = "AnY 无法锁定数据目录。请连接正在使用这份数据的后台，或检查目录权限后重试。"
+        logger.warning("%s %s", message, error)
+        if headless or os.environ.get("ROUNDTABLE_NATIVE_LAUNCH") == "1":
+            print(message, file=sys.stderr)
+            raise SystemExit(1) from error
+        show_startup_error(message)
+        return
+    with lock:
+        _serve_core(srv, url, headless=headless)
+
+
+def _serve_core(srv, url, *, headless):
     lan_srv, lan_url = start_lan_listener()
-    ts_srv, tailscale_url = start_tailscale_listener()
+    ts_srv, tailscale_url = start_tailscale_listener(local_port=PORT)
+    tailscale_serve_url = (
+        ts_srv.tailscale_serve_url
+        if ts_srv is not None
+        else tls.tailscale_https_status(local_port=PORT).get("serve_url")
+    )
     for extra in (srv, lan_srv, ts_srv):
         if extra is not None:
             extra.lan_url = lan_url
             extra.tailscale_url = tailscale_url
+            extra.tailscale_serve_url = tailscale_serve_url
     if owner_lifecycle_enabled():
         from .owner_lifecycle import OwnerLifecycle
-        srv.owner_lifecycle = OwnerLifecycle(lambda: stop_application(srv))
+        drain = os.environ.get("ROUNDTABLE_NATIVE_LAUNCH") == "1"
+
+        def busy():
+            return any(row.get("running") or row.get("queued") for row in R.rooms.listing())
+
+        srv.owner_lifecycle = OwnerLifecycle(lambda: stop_application(srv), is_busy=busy if drain else None)
         if os.environ.get("ROUNDTABLE_OWNER_LIFECYCLE") == "1":
             lease = float(os.environ.get("ROUNDTABLE_STARTUP_LEASE", "90") or "90")
             srv.owner_lifecycle.arm(lease)
@@ -1426,6 +1631,8 @@ def main(*, headless: bool = False) -> None:
         print("同一局域网（同一个 WiFi）可扫码或打开：" + lan_url)
     if tailscale_url:
         print("Tailscale 网络可打开：" + tailscale_url)
+    if tailscale_serve_url:
+        print("Tailscale Serve HTTPS 可打开：" + tailscale_serve_url)
     if os.environ.get("ROUNDTABLE_NO_BROWSER") != "1":
         threading.Timer(0.5, lambda: webbrowser.open(url)).start()
     try:

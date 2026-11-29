@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="title">
   <title id="title">AnY</title>
   <defs>
-    
+
     <!-- Liquid black-chrome Y gradients -->
     <linearGradient id="bc-bright" x1="24" y1="34" x2="215" y2="215" gradientUnits="userSpaceOnUse">
       <stop offset="0" stop-color="#E6EEF6"/>
@@ -63,7 +63,7 @@
       <stop offset="1" stop-color="#341B02"/>
     </linearGradient>
   </defs>
-  <g id="emblem" transform="translate(128 128) scale(0.96) translate(-134.6 -120.6)">
+  <g id="emblem" transform="translate(128 128) scale(0.96) translate(-128 -125.3)">
     <g id="y-3d-walls">
       <path fill="url(#bc-wall-right)" d="M156 202L156 214L166 222L166 210Z"/><path fill="#090B0F" d="M156 214L100 214L110 222L166 222Z"/><path fill="url(#bc-wall-right)" d="M142 190L142 202L152 210L152 198Z"/><path fill="url(#bc-wall-right)" d="M229.8 38L142 190L152 198L239.8 46Z"/><path fill="url(#bc-wall-inner)" d="M56.2 38L128 162.3L138 170.3L66.2 46Z"/>
     </g>
@@ -87,7 +87,7 @@
     <g id="shadow-a-over-y">
       <path fill="#06080B" fill-opacity="0.75" d="M163.6 100.6L179.8 124.5L173.2 136L157 112.1Z"/><path fill="#06080B" fill-opacity="0.75" d="M108 127.6L93 127.6L101.1 115.7Z"/><path fill="#06080B" fill-opacity="0.75" d="M101.1 115.7L103.4 112.3L104.5 112.3L113.4 127.6L108 127.6Z"/><path fill="#06080B" fill-opacity="0.75" d="M156.9 112.3L171.6 112.3L179.8 124.5L178 127.6L148 127.6Z"/>
     </g>
-    
+
   <g id="a-penrose-gold">
     <path fill="#4B2B03" d="M198.4 156.8L183.9 156.8L187.9 159.4L202.4 159.4Z"/><path fill="#966313" d="M128 53.1L198.4 156.8L202.4 159.4L132 55.7Z"/><path fill="#4B2B03" d="M158 118.6L98 118.6L102 121.2L162 121.2Z"/><path fill="#7C4E09" d="M98 118.6L72.1 156.8L76.1 159.4L102 121.2Z"/><path fill="#4B2B03" d="M72.1 156.8L57.6 156.8L61.6 159.4L76.1 159.4Z"/><path fill="#633A05" d="M114.2 103.3L130.9 78.7L128 74.5L108.4 103.3Z"/>
     <path fill="#B67F18" fill-rule="evenodd" d="M128 53.1L198.4 156.8L183.9 156.8L158 118.6L98 118.6L72.1 156.8L57.6 156.8Z M128 74.5L108.4 103.3L147.6 103.3Z"/>

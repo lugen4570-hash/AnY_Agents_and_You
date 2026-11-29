@@ -9,6 +9,27 @@ import urllib.request
 from .version import VERSION, API_REVISION
 
 
+def lock_data_directory():
+    """Hold one kernel lock per data directory until the returned handle closes."""
+    from .common import LOG_DIR
+
+    os.makedirs(LOG_DIR, exist_ok=True)
+    lock = open(os.path.join(LOG_DIR, ".any-core.lock"), "a+b")
+    try:
+        if os.name == "nt":
+            import msvcrt
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            flock = getattr(fcntl, "flock")
+            flock(lock.fileno(), getattr(fcntl, "LOCK_EX") | getattr(fcntl, "LOCK_NB"))
+    except OSError:
+        lock.close()
+        raise
+    return lock
+
+
 def installation():
     from .common import HERE
     return os.path.realpath(sys.executable if getattr(sys, 'frozen', False) else HERE)

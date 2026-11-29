@@ -18,6 +18,56 @@ DIFF_MAX_BYTES = 256 * 1024
 DIFF_MAX_LINES = 2000
 # 会议室自己天天在写的东西（在会议记录目录里），不进快照
 OWN_NAMES = ("meetings", "trash", "current.txt", "claims.json", "bridge_token.txt")
+_WIN_RESERVED_NAMES = frozenset(
+    {"con", "prn", "aux", "nul"}
+    | {f"com{i}" for i in range(1, 10)}
+    | {f"lpt{i}" for i in range(1, 10)}
+)
+_GIT_ADD_FAIL_PATTERNS = (
+    re.compile(r"^error:\s+invalid path\s+'([^']+)'$", re.MULTILINE),
+    re.compile(r"^error:\s+unable to add\s+'([^']+)'\s+to index$", re.MULTILINE),
+    re.compile(r"^error:\s+unable to index file\s+'([^']+)'$", re.MULTILINE),
+    re.compile(r'^error:\s+open\("([^"]+)"\):', re.MULTILINE),
+    re.compile(r"^error:\s+short read while indexing\s+(.+)$", re.MULTILINE),
+    re.compile(r"^error:\s+(.+?):\s+failed to insert into database$", re.MULTILINE),
+)
+
+
+def _is_windows_invalid_relpath(rel: str) -> bool:
+    """Return True if any path segment is a Windows reserved device name or NTFS-invalid."""
+    for part in rel.replace("\\", "/").split("/"):
+        if not part:
+            continue
+        if part.endswith((".", " ")) or any(ch in part for ch in ':<>"|?*'):
+            return True
+        if part.split(".", 1)[0].lower() in _WIN_RESERVED_NAMES:
+            return True
+    return False
+
+
+def _unindexable_paths(top: str, err_text: str) -> list[str]:
+    """Collect repo-relative paths causing git add -A to fail (e.g. Windows 'nul' files)."""
+    found: list[str] = []
+    seen: set[str] = set()
+
+    def add_rel(raw: str) -> None:
+        cleaned = raw.strip().replace("\\", "/")
+        if cleaned.startswith("./"):
+            cleaned = cleaned[2:]
+        if cleaned and ".." not in cleaned.split("/") and cleaned not in seen:
+            seen.add(cleaned)
+            found.append(cleaned)
+
+    untracked = git(["ls-files", "--others", "--exclude-standard", "-z"], top, check=False)
+    if untracked.returncode == 0:
+        for raw_entry in untracked.stdout.decode("utf-8", "replace").split("\0"):
+            if raw_entry and _is_windows_invalid_relpath(raw_entry):
+                add_rel(raw_entry)
+
+    for pattern in _GIT_ADD_FAIL_PATTERNS:
+        for match in pattern.finditer(err_text):
+            add_rel(match.group(1))
+    return found
 
 
 def git(args, cwd, env_extra=None, check=True, input_data=None):
@@ -92,24 +142,37 @@ def snapshot_tree(cwd):
             for x in OWN_NAMES:
                 spec.append(":(exclude,top)%s/%s" % (rel, x))
             spec.append(":(exclude,top,glob)%s/snapshot*.index*" % rel)
-        for attempt in (0, 1):
+        extra_excludes: list[str] = []
+        reset_tried = False
+        for _attempt in range(5):
             if not os.path.exists(idx):
                 real = os.path.join(gd, "index")
                 if os.path.exists(real):
                     shutil.copyfile(real, idx)
-                elif git(["rev-parse", "--verify", "-q", "HEAD"], cwd, check=False).returncode == 0:
-                    git(["read-tree", "HEAD"], cwd, env)
+                elif git(["rev-parse", "--verify", "-q", "HEAD"], top, check=False).returncode == 0:
+                    git(["read-tree", "HEAD"], top, env)
             try:
-                git(["add", "-A", "--"] + spec, cwd, env)
+                git(["add", "-A", "--"] + spec + extra_excludes, top, env)
                 break
-            except RuntimeError:
-                if attempt:
-                    raise
-                try:
-                    os.remove(idx)
-                except OSError as error:
-                    logger.debug("Cleanup git snapshot index %s failed: %s", idx, error)
-        return git(["write-tree"], cwd, env).decode().strip()
+            except RuntimeError as error:
+                bad_specs = [
+                    f":(exclude,top,literal){rel}"
+                    for rel in _unindexable_paths(top, str(error))
+                    if f":(exclude,top,literal){rel}" not in extra_excludes
+                ]
+                if bad_specs:
+                    extra_excludes.extend(bad_specs)
+                    logger.warning("Skipping unindexable paths in %s snapshot: %s", top, ", ".join(bad_specs))
+                    continue
+                if not reset_tried:
+                    reset_tried = True
+                    try:
+                        os.remove(idx)
+                    except OSError as rm_error:
+                        logger.debug("Cleanup git snapshot index %s failed: %s", idx, rm_error)
+                    continue
+                raise
+        return git(["write-tree"], top, env).decode().strip()
 
 
 def save_checkpoint(cwd, ref_name, seq, pre_tree, files=()):

@@ -119,11 +119,11 @@ function openRoomResultShare(m){
     const recipients=[...mbox.querySelectorAll('[data-share-user]:checked')].map(i=>i.dataset.shareUser);
     const attachments=[...mbox.querySelectorAll('[data-share-file]:checked')].map(i=>Number(i.dataset.shareFile));
     const share_text=!!document.getElementById('shareResultText')?.checked;
-    if(!recipients.length||(!share_text&&!attachments.length))return alert('请选择接收人，以及要分享的正文或附件。');
+    if(!recipients.length||(!share_text&&!attachments.length))return typeof uiAlert==='function'?await uiAlert('请选择接收人，以及要分享的正文或附件。',{title:'无法分享'}):alert('请选择接收人，以及要分享的正文或附件。');
     button.disabled=true;
     try{
       const [ok,result]=await post('/api/r/'+encodeURIComponent(rid)+'/contact/share',{id:m.id,recipients,attachments,share_text});
-      if(!ok)return alert(result.error||'分享失败');
+      if(!ok)return typeof uiAlert==='function'?await uiAlert(result.error||'分享失败',{title:'分享失败'}):alert(result.error||'分享失败');
       if(rid===RID){hideModal();await poll();}
     }finally{button.disabled=false;}
   };
@@ -181,14 +181,20 @@ async function recallMessage(id){
   if(!rid)return;
   const key=rid+':'+id;
   const cached=msgById[id];
-  if(cached?.recalled||recallingMessages.has(key)||!confirm('撤回这条消息并放回输入框？AnY 会取消它触发的任务，并撤回能关联到它的 Agent 回复。读过撤回内容的本机 Agent 会在下次运行时重建会话。'))return;
-  const orig=cached?{text:cached.text||'',attachments:Array.isArray(cached.attachments)?cached.attachments:[],reply_to:cached.reply_to||null}:null;
+  if(cached?.recalled||recallingMessages.has(key))return;
+  const url=api('recall');
   recallingMessages.add(key);
   try{
-    const [ok,j]=await post(api('recall'),{id});
+    const message='撤回这条消息并放回输入框？AnY 会取消它触发的任务，并撤回能关联到它的 Agent 回复。读过撤回内容的本机 Agent 会在下次运行时重建会话。';
+    const confirmed=typeof uiConfirm==='function'
+      ? await uiConfirm(message,{title:'撤回消息',confirmText:'撤回消息',danger:true})
+      : confirm(message);
+    if(!confirmed||rid!==RID)return;
+    const orig=cached?{text:cached.text||'',attachments:Array.isArray(cached.attachments)?cached.attachments:[],reply_to:cached.reply_to||null}:null;
+    const [ok,j]=await post(url,{id});
     if(ok)restoreRecalledDraft(rid,j.draft||orig);
     if(rid!==RID)return;
-    if(ok){applyMessageRecalls(j.recalled||[id]);if(j.stop_error)alert(j.stop_error);poll()}else alert(j.error||'撤回失败');
+    if(ok){applyMessageRecalls(j.recalled||[id]);if(j.stop_error)(typeof uiAlert==='function'?await uiAlert(j.stop_error,{title:'撤回提示'}):alert(j.stop_error));poll()}else (typeof uiAlert==='function'?await uiAlert(j.error||'撤回失败',{title:'撤回失败'}):alert(j.error||'撤回失败'));
   }finally{recallingMessages.delete(key)}
 }
 let attachmentPreviewController=null;
@@ -228,7 +234,7 @@ function attachmentPreviewType(name){
 }
 async function openAttachment(url,name){
   const file=new URL(url,location.origin);
-  if(file.origin!==location.origin||!file.pathname.startsWith('/files/')){alert('附件地址无效，请刷新会话后重试。');return}
+  if(file.origin!==location.origin||!file.pathname.startsWith('/files/')){if(typeof uiAlert==='function')await uiAlert('附件地址无效，请刷新会话后重试。',{title:'附件无效'});else alert('附件地址无效，请刷新会话后重试。');return}
   showModal('<div class="attachment-heading"><h3>'+esc(name)+'</h3><div><a class="attachment-download" href="'+esc(file.href)+'" download="'+esc(name)+'">下载</a><button type="button" onclick="hideModal()">关闭</button></div></div><p id="attachmentStatus" class="hint" role="status">正在打开文件…</p><div id="attachmentContent"></div>');
   mbox.classList.add('file-preview');
   const content=document.getElementById('attachmentContent'),status=document.getElementById('attachmentStatus');
@@ -376,11 +382,11 @@ async function upload(f,rid=RID,replace=null,edit=null,saved=null){
     finally{if(timer)clearTimeout(timer)}
   };
   const name=(saved&&saved.fileName)||uploadName(f);
-  if(typeof f.size==='number'&&f.size>25*1024*1024){if(rid===RID)alert('附件必须大于 0 字节且不超过 25 MB：'+name);return false}
+  if(typeof f.size==='number'&&f.size>25*1024*1024){if(rid===RID){if(typeof uiAlert==='function')await uiAlert('附件必须大于 0 字节且不超过 25 MB：'+name,{title:'附件超出限制'});else alert('附件必须大于 0 字节且不超过 25 MB：'+name);}return false}
   let bytes=null;
-  try{bytes=await readFileBytes(f)}catch(e){if(rid===RID)alert('无法读取文件：'+name+'\n'+((e&&e.message)||e));return false}
+  try{bytes=await readFileBytes(f)}catch(e){if(rid===RID){if(typeof uiAlert==='function')await uiAlert('无法读取文件：'+name+'\n'+((e&&e.message)||e),{title:'无法读取文件'});else alert('无法读取文件：'+name+'\n'+((e&&e.message)||e));}return false}
   const byteSize=bytes?bytes.byteLength:(typeof f.size==='number'?f.size:0);
-  if(!byteSize||byteSize>25*1024*1024){if(rid===RID)alert('附件必须大于 0 字节且不超过 25 MB：'+name);return false}
+  if(!byteSize||byteSize>25*1024*1024){if(rid===RID){if(typeof uiAlert==='function')await uiAlert('附件必须大于 0 字节且不超过 25 MB：'+name,{title:'附件超出限制'});else alert('附件必须大于 0 字节且不超过 25 MB：'+name);}return false}
   const storedFile=(bytes&&typeof Blob==='function')?new Blob([bytes],{type:(f&&f.type)||'application/octet-stream'}):f;
   const uid=(typeof crypto!=='undefined'&&crypto.getRandomValues)?crypto.getRandomValues(new Uint32Array(4)).join('-'):(Date.now()+'-'+Math.random().toString(16).slice(2));
   const record=saved||{id:uid,rid,file:storedFile,fileName:name,replacePath:replace?.path,edit};
@@ -411,7 +417,7 @@ async function upload(f,rid=RID,replace=null,edit=null,saved=null){
     persistDraft(rid,draft);
     await safeUploadStoreOp('readwrite',s=>s.delete(record.id));
     return !replace||at>=0;
-  }catch(e){if(rid===RID)alert('上传失败：'+name+'\n'+e.message);return false}
+  }catch(e){if(rid===RID){if(typeof uiAlert==='function')await uiAlert('上传失败：'+name+'\n'+e.message,{title:'上传失败'});else alert('上传失败：'+name+'\n'+e.message);}return false}
   finally{
     release();if(uploadTransfers.get(rid)===transfer)uploadTransfers.delete(rid);
     activeUploads.delete(record.id);
@@ -469,7 +475,7 @@ function selIn(){
   return {id:+el.dataset.id,text};
 }
 const cmenu=document.getElementById('cmenu');
-cmenu.setAttribute('role','group');cmenu.setAttribute('aria-label','消息操作');
+cmenu.setAttribute('role','menu');cmenu.setAttribute('aria-label','消息操作');
 const selectionTools=document.createElement('div');
 selectionTools.id='selectionTools';selectionTools.hidden=true;
 selectionTools.setAttribute('role','group');selectionTools.setAttribute('aria-label','选中文字操作');
@@ -509,21 +515,39 @@ feed.addEventListener('contextmenu',e=>{
   const m=msgById[+el.dataset.id];if(!m)return;
   if(m.recalled)return;
   const x=selIn(),part=x&&x.id===m.id?x.text:'';
+  const codePre=e.target.closest('pre');
+  const codeText=codePre?(codePre.querySelector('code')?.textContent??[...codePre.childNodes].filter(n=>!n.classList?.contains('any-code-copy-btn')).map(n=>n.textContent).join('')):'';
   e.preventDefault();selectionTools.hidden=true;
   const items=[];
   if(part){items.push(['复制选中文字',()=>copyMessageText(part)]);items.push(['引用选中片段',()=>setQuote(m,part)])}
+  if(codeText)items.push(['复制代码块',()=>copyMessageText(codeText)]);
   items.push(['复制整条消息',()=>copyMessageText(m.text||'')]);
   if(m.speaker==='你'||isAgent(m.speaker))items.push(['引用整条消息',()=>setQuote(m)]);
   if(canShareRoomResult(m))items.push(['确认分享给外部成员',()=>openRoomResultShare(m)]);
-  if(m.speaker==='你')items.push(['撤回消息',()=>recallMessage(m.id)]);
+  if(m.speaker==='你'){items.push(['---']);items.push(['撤回消息',()=>recallMessage(m.id),'danger'])}
   cmenu.innerHTML='';
-  items.forEach(([t,f])=>{const b=document.createElement('button');b.type='button';b.textContent=t;b.onclick=()=>{hideMenu();f()};cmenu.appendChild(b)});
+  items.forEach(([t,f,cls])=>{
+    if(t==='---'){const sep=document.createElement('div');sep.className='cm-sep';cmenu.appendChild(sep);return}
+    const b=document.createElement('button');b.type='button';b.setAttribute('role','menuitem');
+    if(cls)b.className=cls;
+    b.textContent=t;b.onclick=()=>{hideMenu();f()};cmenu.appendChild(b);
+  });
   cmenu.classList.add('on');placeMessageTools(cmenu,e.clientX,e.clientY);
-  if(e.button===0)cmenu.querySelector('button').focus();
+  if(e.button===0)cmenu.querySelector('button')?.focus();
 });
 cmenu.onmousedown=e=>e.preventDefault();
 document.addEventListener('mousedown',e=>{if(!cmenu.contains(e.target))hideMenu()});
-document.addEventListener('keydown',e=>{if(e.key==='Escape'){hideMenu();selectionTools.hidden=true;}});
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'){hideMenu();selectionTools.hidden=true;return}
+  if(cmenu.classList.contains('on')&&(e.key==='ArrowDown'||e.key==='ArrowUp')){
+    const buttons=[...cmenu.querySelectorAll('button:not(:disabled)')];
+    if(!buttons.length)return;
+    e.preventDefault();
+    const cur=buttons.indexOf(document.activeElement);
+    const next=cur===-1?(e.key==='ArrowDown'?0:buttons.length-1):(cur+(e.key==='ArrowDown'?1:-1)+buttons.length)%buttons.length;
+    buttons[next].focus();
+  }
+});
 feed.addEventListener('scroll',()=>{hideMenu();updateSelectionTools()});
 addEventListener('resize',()=>{hideMenu();updateSelectionTools()});
 fileEl.onchange=()=>{const fs=[...fileEl.files],rid=filePickerRoom||RID;filePickerRoom=null;fileEl.value='';fs.forEach(f=>upload(f,rid))};
@@ -532,7 +556,7 @@ async function send(){
   const harness=typeof window!=='undefined'&&(window.AnYHarness||window.CojamHarness);
   const text=(harness?.composerMention ? harness.composerMention(original,S).text : original).trim();
   if(!rid||sendingRooms.has(rid))return;
-  if(uploads.get(rid)){alert('附件还在上传，稍等一下');return}
+  if(uploads.get(rid)){if(typeof uiAlert==='function')await uiAlert('附件还在上传，稍等一下',{title:'正在上传附件'});else alert('附件还在上传，稍等一下');return}
   if(!text&&!pend.length)return;
   const atts=pend.slice(),qm=quote;
   if(!atts.length&&typeof harness?.handleComposerSlashCommand==='function'){
@@ -561,7 +585,7 @@ async function send(){
     if(draft.quote===qm)draft.quote=null;
     persistDraft(rid,draft);
     if(rid===RID){restoreDraft();poll();setTimeout(()=>{if(rid===RID)feed.scrollTop=feed.scrollHeight},100)}
-  }catch(e){if(rid===RID)alert(e.message||'发送失败，草稿已保留')}
+  }catch(e){if(rid===RID){if(typeof uiAlert==='function')await uiAlert(e.message||'发送失败，草稿已保留',{title:'发送失败'});else alert(e.message||'发送失败，草稿已保留');}}
   finally{sendingRooms.delete(rid)}
 }
 document.getElementById('send').onclick=send;

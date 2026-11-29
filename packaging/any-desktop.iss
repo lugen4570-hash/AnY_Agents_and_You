@@ -1,11 +1,15 @@
 ﻿#define MyAppName "AnY"
-#define MyAppVersion "2.8.44"
+#ifndef MyAppVersion
+#define MyAppVersion "2.8.45"
+#endif
 #ifdef TEST_BUILD
+#define ShortcutName "AnY Installer Test"
 #define MyAppId "{{E49FBE28-CC82-4E08-B5CD-E48A2C894472}"
-#define OutputName "AnY-Setup-2.8.44-test"
+#define OutputName "AnY-Setup-" + MyAppVersion + "-test"
 #else
+#define ShortcutName "AnY"
 #define MyAppId "{{856A26B5-6DDE-40EC-A6B0-2CDE2C62A58E}"
-#define OutputName "AnY-Setup-2.8.44"
+#define OutputName "AnY-Setup-" + MyAppVersion
 #endif
 [Setup]
 AppId={#MyAppId}
@@ -13,7 +17,7 @@ AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher=AnY
 DefaultDirName={localappdata}\Programs\AnY
-DefaultGroupName=AnY
+DefaultGroupName={#ShortcutName}
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -21,7 +25,11 @@ OutputDir=..\dist
 OutputBaseFilename={#OutputName}
 SetupIconFile=..\roundtable.ico
 UninstallDisplayIcon={app}\AnY.exe
+#ifdef ELECTRON_DESKTOP
+Compression=lzma2/fast
+#else
 Compression=lzma2
+#endif
 SolidCompression=yes
 WizardStyle=modern
 DisableProgramGroupPage=yes
@@ -84,19 +92,36 @@ CreateDesktopIcon=创建桌面快捷方式(&D)
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: checkedonce
 [InstallDelete]
 Type: filesandordirs; Name: "{app}\_internal"
+#ifdef ELECTRON_DESKTOP
+Type: filesandordirs; Name: "{app}\resources\core\_internal"
+Type: files; Name: "{app}\AnYCore.exe"
+#endif
 Type: files; Name: "{app}\Cojam.exe"
 Type: files; Name: "{app}\CojamCore.exe"
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\_internal"
 [Files]
+#ifdef ELECTRON_DESKTOP
+Source: "..\desktop_electron\dist\win-unpacked\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+#else
 Source: "..\dist\AnYDesktop.exe"; DestDir: "{app}"; DestName: "AnY.exe"; Flags: ignoreversion
 Source: "..\dist\AnYCore\AnYCore.exe"; DestDir: "{app}"; DestName: "AnYCore.exe"; Flags: ignoreversion
 Source: "..\dist\AnYCore\_internal\*"; DestDir: "{app}\_internal"; Flags: ignoreversion recursesubdirs createallsubdirs
+#endif
 Source: "connect-member.bat"; DestDir: "{app}"; DestName: "连接其他会议室.bat"; Flags: ignoreversion
+#ifdef ELECTRON_DESKTOP
+Source: "electron-readme.txt"; DestDir: "{app}"; DestName: "README.txt"; Flags: ignoreversion
+#else
 Source: "desktop-readme.txt"; DestDir: "{app}"; DestName: "README.txt"; Flags: ignoreversion
+#endif
 [Icons]
-Name: "{autoprograms}\AnY"; Filename: "{app}\AnY.exe"; WorkingDir: "{app}"
-Name: "{autodesktop}\AnY"; Filename: "{app}\AnY.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+#if defined(ELECTRON_DESKTOP) && !defined(TEST_BUILD)
+Name: "{autoprograms}\{#ShortcutName}"; Filename: "{app}\AnY.exe"; WorkingDir: "{app}"; AppUserModelID: "com.any.desktop"
+Name: "{autodesktop}\{#ShortcutName}"; Filename: "{app}\AnY.exe"; WorkingDir: "{app}"; Tasks: desktopicon; AppUserModelID: "com.any.desktop"
+#else
+Name: "{autoprograms}\{#ShortcutName}"; Filename: "{app}\AnY.exe"; WorkingDir: "{app}"
+Name: "{autodesktop}\{#ShortcutName}"; Filename: "{app}\AnY.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+#endif
 [Run]
 Filename: "{app}\AnY.exe"; Description: "打开 AnY"; Flags: nowait postinstall skipifsilent
 [Code]
@@ -133,6 +158,13 @@ begin
     Result := True;
     Exit;
   end;
+#ifdef ELECTRON_DESKTOP
+  if IsFileLocked(ExpandConstant('{app}\resources\core\AnYCore.exe')) or IsFileLocked(ExpandConstant('{app}\electron.dll')) then
+  begin
+    Result := True;
+    Exit;
+  end;
+#endif
   InternalDir := ExpandConstant('{app}\_internal');
   if DirExists(InternalDir) and FindFirst(InternalDir + '\python3*.dll', FindRec) then
   begin
@@ -172,6 +204,7 @@ begin
     Result := '检测到 AnY 或后台服务（AnYCore.exe）仍在运行。请先完全退出后再运行安装程序，会话数据将保留。';
 end;
 
+#ifndef ELECTRON_DESKTOP
 function HasWebView2Version(const RootKey: Integer; const SubKey: string): Boolean;
 var
   Ver: string;
@@ -197,3 +230,4 @@ begin
       ShellExec('open', 'https://developer.microsoft.com/en-us/microsoft-edge/webview2/', '', '', SW_SHOWNORMAL, ewNoWait, ErrCode);
   end;
 end;
+#endif

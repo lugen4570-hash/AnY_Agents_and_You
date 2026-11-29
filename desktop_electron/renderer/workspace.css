@@ -1,0 +1,249 @@
+/* AnY Electron Desktop Workspace Enhancements (scoped under html.any-desktop-electron) */
+
+html.any-desktop-electron body {
+  animation: anyDesktopFadeIn 0.18s ease-out;
+}
+
+@keyframes anyDesktopFadeIn {
+  from { opacity: 0.92; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html.any-desktop-electron body {
+    animation: none;
+  }
+}
+
+/* Native desktop text-selection boundaries */
+html.any-desktop-electron #rooms,
+html.any-desktop-electron header.chat-toolbar,
+html.any-desktop-electron .side-tabs,
+html.any-desktop-electron .composer-bar,
+html.any-desktop-electron button,
+html.any-desktop-electron .rh,
+html.any-desktop-electron .brand {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+html.any-desktop-electron #feed .body,
+html.any-desktop-electron #feed pre,
+html.any-desktop-electron #feed code,
+html.any-desktop-electron input,
+html.any-desktop-electron textarea {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* Subtle desktop scrollbars */
+html.any-desktop-electron ::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+html.any-desktop-electron ::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+html.any-desktop-electron ::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--mut) 28%, transparent);
+  border-radius: 999px;
+}
+
+html.any-desktop-electron ::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--mut) 48%, transparent);
+}
+
+/* Header network & local-core connection pill */
+html.any-desktop-electron .any-desktop-conn-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--bar);
+  color: var(--mut);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+html.any-desktop-electron .any-desktop-conn-pill:hover {
+  background: var(--soft);
+  color: var(--fg);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+
+html.any-desktop-electron .any-desktop-conn-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  background: light-dark(#15805d, #3fd09c);
+  box-shadow: 0 0 0 2px color-mix(in srgb, light-dark(#15805d, #3fd09c) 22%, transparent);
+}
+
+html.any-desktop-electron .any-desktop-conn-pill[data-net="offline"] {
+  border-color: color-mix(in srgb, light-dark(#945d08, #f4cf6c) 50%, var(--line));
+  background: color-mix(in srgb, light-dark(#945d08, #f4cf6c) 14%, var(--bar));
+  color: light-dark(#7c4d06, #f4cf6c);
+}
+
+html.any-desktop-electron .any-desktop-conn-pill[data-net="offline"] .any-desktop-conn-dot {
+  background: light-dark(#b4690e, #f4cf6c);
+  box-shadow: 0 0 0 2px color-mix(in srgb, light-dark(#b4690e, #f4cf6c) 24%, transparent);
+}
+
+html.any-desktop-electron .any-desktop-conn-pill[data-core="error"] {
+  border-color: color-mix(in srgb, var(--danger) 50%, var(--line));
+  color: var(--danger);
+}
+
+html.any-desktop-electron .any-desktop-conn-pill[data-core="error"] .any-desktop-conn-dot {
+  background: var(--danger);
+  box-shadow: none;
+}
+
+@media (max-width: 640px) {
+  html.any-desktop-electron .any-desktop-conn-pill .any-desktop-conn-label {
+    display: none;
+  }
+  html.any-desktop-electron .any-desktop-conn-pill[data-net="offline"] .any-desktop-conn-label {
+    display: inline;
+  }
+}
+
+/* Code block copy button inside feed */
+html.any-desktop-electron #feed .msg pre {
+  position: relative;
+  padding-top: 34px;
+}
+
+html.any-desktop-electron .any-code-copy-btn {
+  position: absolute;
+  top: 7px;
+  right: 8px;
+  z-index: 2;
+  padding: 2px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bar) 90%, transparent);
+  color: var(--mut);
+  font-family: var(--font);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.5;
+  opacity: 0.78;
+  transition: opacity 0.15s ease, background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+html.any-desktop-electron #feed .msg pre:hover .any-code-copy-btn,
+html.any-desktop-electron .any-code-copy-btn:focus-visible,
+html.any-desktop-electron .any-code-copy-btn.copied {
+  opacity: 1;
+}
+
+html.any-desktop-electron .any-code-copy-btn:hover {
+  background: var(--soft);
+  color: var(--fg);
+  border-color: var(--accent);
+}
+
+html.any-desktop-electron .any-code-copy-btn.copied {
+  color: light-dark(#15805d, #3fd09c);
+  border-color: color-mix(in srgb, light-dark(#15805d, #3fd09c) 45%, var(--line));
+}
+
+/* Full-window drag-and-drop overlay */
+html.any-desktop-electron #anyDesktopDropOverlay {
+  position: fixed;
+  inset: 12px;
+  z-index: 95;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 18px;
+  border: 2px dashed var(--accent);
+  background: color-mix(in srgb, var(--bar) 84%, transparent);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  pointer-events: none;
+  opacity: 0;
+  transform: scale(0.99);
+  transition: opacity 0.14s ease, transform 0.14s ease;
+}
+
+html.any-desktop-electron body.drag #anyDesktopDropOverlay,
+html.any-desktop-electron #anyDesktopDropOverlay.active {
+  opacity: 1;
+  transform: scale(1);
+}
+
+html.any-desktop-electron .any-drop-card {
+  padding: 20px 28px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--bar);
+  box-shadow: var(--shadow-lg);
+  text-align: center;
+}
+
+html.any-desktop-electron .any-drop-title {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--fg);
+}
+
+html.any-desktop-electron .any-drop-sub {
+  margin-top: 4px;
+  font-size: 12.5px;
+  color: var(--mut);
+}
+
+/* Bottom-right desktop toast stack */
+html.any-desktop-electron .any-desktop-toast-stack {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 98;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  pointer-events: none;
+}
+
+html.any-desktop-electron .any-desktop-toast {
+  max-width: min(340px, 86vw);
+  padding: 9px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bar) 96%, transparent);
+  color: var(--fg);
+  font-size: 12.5px;
+  font-weight: 550;
+  box-shadow: var(--shadow-lg);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  opacity: 0;
+  transform: translateY(6px);
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+html.any-desktop-electron .any-desktop-toast.show {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+html.any-desktop-electron .any-desktop-toast[data-tone="warn"] {
+  border-color: color-mix(in srgb, light-dark(#945d08, #f4cf6c) 50%, var(--line));
+}
+
+html.any-desktop-electron .any-desktop-toast[data-tone="ok"] {
+  border-color: color-mix(in srgb, light-dark(#15805d, #3fd09c) 45%, var(--line));
+}

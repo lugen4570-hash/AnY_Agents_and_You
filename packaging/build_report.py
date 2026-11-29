@@ -17,16 +17,23 @@ ROOT = Path(__file__).resolve().parents[1]
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--validation', type=Path, help='JSON describing the checks actually performed')
+    parser.add_argument('--electron', action='store_true', help='Verify the Electron Windows layout')
     args = parser.parse_args()
     version = tomllib.loads((ROOT / 'pyproject.toml').read_text(encoding='utf-8'))['project']['version']
     dist = ROOT / 'dist'
     names = [f'AnY-Setup-{version}.exe', f'AnY-Desktop-{version}-win64.zip',
              f'AnY-{version}-win64.zip', f'AnY-Member-{version}.zip', f'AnY-Portable-{version}.exe']
+    mcp = f'AnY-MCP-{version}.zip'
+    if (dist / mcp).is_file():
+        names.append(mcp)
     artifacts = [{'file': name, 'bytes': (dist / name).stat().st_size,
                   'sha256': hashlib.sha256((dist / name).read_bytes()).hexdigest()} for name in names]
     signatures = {}
     if os.name == 'nt':
-        paths = ['dist/AnYDesktop.exe', 'dist/AnYCore/AnYCore.exe', f'dist/AnY-Setup-{version}.exe']
+        paths = (['desktop_electron/dist/win-unpacked/AnY.exe',
+                  'desktop_electron/dist/win-unpacked/resources/core/AnYCore.exe'] if args.electron
+                 else ['dist/AnYDesktop.exe', 'dist/AnYCore/AnYCore.exe'])
+        paths.append(f'dist/AnY-Setup-{version}.exe')
         script = '$rows=@(); foreach ($p in @(' + ','.join("'" + p + "'" for p in paths) + ')) {'
         script += '$s=Get-AuthenticodeSignature -LiteralPath $p; $rows+=@{file=$p;status=[string]$s.Status;timestamped=[bool]$s.TimeStamperCertificate}};ConvertTo-Json -InputObject $rows -Compress'
         rows = json.loads(subprocess.check_output(['powershell', '-NoProfile', '-Command', script], cwd=ROOT, text=True))
@@ -42,7 +49,9 @@ def main():
         'source_commit': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip(),
         'source_dirty': bool(subprocess.check_output(['git', 'status', '--porcelain'], cwd=ROOT, text=True).strip()),
         'environment': {'python': sys.version.split()[0], 'os': platform.platform(),
-                        'rust': subprocess.check_output([rustc, '--version'], text=True).strip()},
+                        **({'electron': json.loads((ROOT / 'desktop_electron' / 'package.json').read_text(
+                            encoding='utf-8'))['devDependencies']['electron']} if args.electron else
+                           {'rust': subprocess.check_output([rustc, '--version'], text=True).strip()})},
         'signed': bool(signatures) and all(s['status'] == 'Valid' and s['timestamped'] for s in signatures.values()),
         'signatures': signatures,
         'validation': validation,

@@ -1,0 +1,123 @@
+const assert = require('node:assert/strict');
+const { appendFileSync, mkdtempSync } = require('node:fs');
+const http = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
+const { setTimeout: delay } = require('node:timers/promises');
+const { app, BrowserWindow } = require('electron');
+
+const scratch = mkdtempSync(path.join(os.tmpdir(), 'any-electron-smoke-'));
+const log = message => appendFileSync(path.join(scratch, 'smoke.log'), message + '\n');
+log('Smoke test started');
+app.setPath('userData', path.join(scratch, 'profile'));
+process.env.ROUNDTABLE_LOG_DIR = path.join(scratch, 'data');
+process.env.ROUNDTABLE_LAN_PORT = '0';
+process.env.ROUNDTABLE_TAILSCALE_PORT = '0';
+
+async function until(check, timeout = 40000) {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    const value = await check();
+    if (value) return value;
+    await delay(150);
+  }
+  throw Error('Timed out waiting for the desktop window');
+}
+
+async function run() {
+  const occupied = http.createServer((_request, response) => {
+    response.writeHead(404, { Connection: 'close' });
+    response.end();
+  });
+  await new Promise(resolve => occupied.listen(0, '127.0.0.1', resolve));
+  log('Occupied-port fixture started');
+  process.env.ROUNDTABLE_PORT = String(occupied.address().port);
+  require('../main.cjs');
+
+  try {
+    const window = await until(() => BrowserWindow.getAllWindows()[0]);
+    log('Window created');
+    const evaluate = source => window.webContents.executeJavaScript(source);
+    await until(async () => {
+      if (!window.webContents.getURL().endsWith('/startup.html')) return false;
+      const state = await evaluate('anyDesktop.getStatus()').catch(() => null);
+      return state?.phase === 'error';
+    });
+    log('Port conflict visible');
+    assert.equal(await evaluate('document.body.dataset.phase'), 'error');
+    assert.equal(await evaluate('document.getElementById("actions").hidden'), false);
+    await new Promise(resolve => occupied.close(resolve));
+    await evaluate('document.getElementById("retry").click()');
+    log('Retry requested');
+    const loaded = () => until(async () => {
+      if (!window.webContents.getURL().startsWith('any-desktop://app/?')) return false;
+      return evaluate('fetch("/api/rooms").then(response => response.status === 200)').catch(() => false);
+    });
+    await loaded();
+    log('Workspace ready');
+    assert.equal(await evaluate('typeof require'), 'undefined');
+    assert.equal(await evaluate('anyDesktop.canChooseWorkdir()'), true);
+    assert.equal(await evaluate('connectionBrowserOrigin()'), 'http://127.0.0.1:' + process.env.ROUNDTABLE_PORT);
+    assert.equal(await evaluate('Boolean(document.getElementById("anyDesktopConnPill"))'), true);
+    assert.equal(await evaluate('checkConnectionBackend().then(info=>info.app)'), 'AI Bridge');
+    const update = await evaluate('fetch("/api/update/status").then(r=>r.json())');
+    assert.notEqual(update.state, 'cli_only');
+    assert.equal(update.can_install, false);
+    assert.equal(await evaluate('anyDesktop.showDownloadedUpdate()'), false);
+    assert.equal(await evaluate('fetch("/api/update/install",{method:"POST",body:"{}"}).then(r=>r.status)'), 403);
+    const room = await evaluate(`post('/api/rooms/new', {title:'Electron history test', participants:[]}).then(([ok,result])=>ok && result.id)`);
+    assert.ok(room);
+    const route = `/api/r/${encodeURIComponent(room)}`;
+    const message = 'Previous meeting message from Electron smoke test.';
+    assert.equal(await evaluate(`post(${JSON.stringify(route + '/send')}, {text:${JSON.stringify(message)}}).then(([ok])=>ok)`), true);
+    const sandbox = await evaluate(`
+      new Promise(resolve => {
+        const frame = document.createElement('iframe');
+        frame.sandbox = 'allow-scripts';
+        addEventListener('message', function answer(event) {
+          if (event.source !== frame.contentWindow) return;
+          removeEventListener('message', answer);
+          frame.remove();
+          resolve(event.data);
+        });
+        frame.srcdoc = '<script>fetch("any-desktop://app/api/rooms").then(r=>r.status).catch(()=>0).then(code=>parent.postMessage([code,typeof anyDesktop],"*"))<\/script>';
+        document.body.appendChild(frame);
+      })`);
+    assert.notEqual(sandbox[0], 200);
+    assert.equal(sandbox[1], 'undefined');
+    assert.equal(await evaluate(`fetch('/api/server/exit', {method:'POST', body:'{}'}).then(r=>r.status)`), 200);
+    await until(() => window.webContents.getURL().endsWith('/startup.html'));
+    await loaded();
+    assert.equal(await evaluate(`fetch(${JSON.stringify(route + '/messages?since=0')}).then(r=>r.text()).then(body=>body.includes(${JSON.stringify(message)}))`), true);
+    await evaluate(`
+      navigator.clipboard.writeText = async text => { window.copiedForTest = text; };
+      document.getElementById('feed').insertAdjacentHTML('beforeend', '<pre><code>Electron clipboard test</code></pre>');
+    `);
+    await until(() => evaluate('Boolean(document.querySelector(".any-code-copy-btn"))'));
+    await evaluate('document.querySelector(".any-code-copy-btn").click()');
+    assert.equal(await evaluate('window.copiedForTest'), 'Electron clipboard test');
+    await evaluate(`switchRoom(${JSON.stringify(room)})`);
+    await until(() => evaluate(`document.getElementById('feed').textContent.includes(${JSON.stringify(message)})`));
+    await evaluate(`
+      const row = document.querySelector('#feed .msg.me');
+      row.dispatchEvent(new MouseEvent('contextmenu', {bubbles:true,cancelable:true,button:2,clientX:200,clientY:200}));
+    `);
+    const action = '#cmenu [role=menuitem].danger';
+    assert.equal(await evaluate(`document.querySelector(${JSON.stringify(action)}).textContent`), '撤回消息');
+    await evaluate(`document.querySelector(${JSON.stringify(action)}).click()`);
+    await until(() => evaluate('document.getElementById("anyDialog")?.hidden === false'));
+    assert.equal(await evaluate('document.activeElement.textContent'), '取消');
+    await evaluate(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));`);
+    assert.equal(await evaluate('document.getElementById("anyDialog").hidden'), true);
+    assert.equal(await evaluate(`document.getElementById('feed').textContent.includes(${JSON.stringify(message)})`), true);
+    console.log('Electron startup UI, retry, authenticated API, iframe isolation, reconnect, persisted history, code-copy UI and recall confirmation passed.');
+    log('PASS');
+    window.close();
+  } finally {
+    if (occupied.listening) occupied.close();
+  }
+}
+
+const watchdog = setTimeout(() => app.exit(1), 120000);
+watchdog.unref();
+run().catch(error => { log(error.stack); console.error(error); app.exit(1); });

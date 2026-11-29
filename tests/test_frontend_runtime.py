@@ -711,7 +711,8 @@ const elements = {};
 function node(id) { return elements[id] ||= {value:'', hidden:false, innerHTML:'', textContent:'',
   classList:{toggle(){}}, querySelectorAll(){return []}}; }
 const context = vm.createContext({URL, uiIcon:()=>'', esc:s=>s,
-  location:{origin:'http://127.0.0.1:8765'}, document:{getElementById:node},
+  location:{origin:'any-desktop://app'}, document:{getElementById:node,
+    querySelector:selector=>selector==='meta[name=any-browser-origin]' ? {content:'http://127.0.0.1:8765'} : null},
   fetch:async()=>({ok:true,json:async()=>({account:{},devices:[]})})});
 vm.runInContext(fs.readFileSync('static/connections.js','utf8'), context);
 (async()=>{
@@ -719,6 +720,7 @@ vm.runInContext(fs.readFileSync('static/connections.js','utf8'), context);
   await context.renderDeviceSetup(w);
   const select=node('connDeviceBase'), custom=node('connDeviceCustomBase');
   assert.match(select.innerHTML, /自定义 HTTPS 地址/);
+  assert.match(select.innerHTML, /http:\/\/127\.0\.0\.1:8765/);
   assert.ok(select.innerHTML.indexOf('192.168.1.5:8766') < select.innerHTML.indexOf('100.64.0.5:8767'));
   assert.match(node('connDeviceBaseHint').textContent, /只有这台电脑能打开/);
   select.value='__custom__'; select.onchange();
@@ -729,6 +731,60 @@ vm.runInContext(fs.readFileSync('static/connections.js','utf8'), context);
   assert.equal(custom.hidden,true);
   assert.equal(w.base,'http://100.64.0.5:8767');
 })().catch(e=>{console.error(e);process.exitCode=1});
+'''
+        result = subprocess.run(['node', '-e', script], cwd=root, capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    @unittest.skipUnless(shutil.which('node'), 'Node is needed to execute browser helper functions')
+    def test_owner_device_config_renders_and_submits_settings(self):
+        root = Path(__file__).resolve().parents[1]
+        script = r'''
+const fs = require('fs'), vm = require('vm'), assert = require('assert/strict');
+const nodes = {};
+const posted = [];
+let modalHtml = '';
+const node = id => (nodes[id] = nodes[id] || {
+  id, value: '', textContent: '', innerHTML: '', checked: false, hidden: false, disabled: false,
+  attrs: {}, classList: { toggle() {} },
+  setAttribute(k, v) { this.attrs[k] = v; },
+  querySelectorAll() { return []; },
+});
+const roomChecks = [
+  { dataset: { deviceRoom: 'r1' }, checked: true },
+  { dataset: { deviceRoom: 'r2' }, checked: false },
+];
+const context = vm.createContext({
+  URL, esc: s => String(s), uiIcon: () => '', agCat: { local_workspace: true },
+  post: async (url, body) => { posted.push([url, body]); return [true, { device: { id: 'dev_1', ...body } }]; },
+  refreshContacts: async () => {}, loadState: async () => {},
+  hasModalBack: () => true, popModalBack: () => {}, hideModal: () => {},
+  showModal: html => { modalHtml = html; },
+  document: {
+    getElementById: id => node(id),
+    querySelectorAll: sel => sel === '#devCfgRooms input[data-device-room]' ? roomChecks : [],
+  },
+});
+vm.runInContext(fs.readFileSync('static/connections.js', 'utf8'), context);
+(async () => {
+  const box = node('listBox');
+  const dev = { id: 'dev_1', label: '老手机', default_dispatch: false, dispatch_rooms: ['r1'], online: true, current: false };
+  const rooms = [{ id: 'r1', title: '会议一', standalone: false, archived: false }, { id: 'r2', title: '独立', standalone: true, archived: false }];
+  context.renderOwnerDevicesList(box, [dev], rooms, {});
+  assert.match(box.innerHTML, /老手机/);
+  assert.match(box.innerHTML, /已授权 1 个会话派活/);
+  assert.match(box.innerHTML, /data-device-config="dev_1"/);
+  node('devCfgLabel').value = '工作平板';
+  node('devCfgDefaultDispatch').checked = true;
+  roomChecks[1].checked = true;
+  context.openOwnerDeviceConfig(dev, rooms, { onSaved: async () => {} });
+  assert.match(modalHtml, /配置设备 · 老手机/);
+  await node('devCfgSave').onclick();
+  assert.equal(posted.length, 1);
+  assert.equal(posted[0][0], '/api/devices/config');
+  assert.deepEqual(JSON.parse(JSON.stringify(posted[0][1])), {
+    id: 'dev_1', label: '工作平板', default_dispatch: true, dispatch_rooms: ['r1', 'r2'],
+  });
+})().catch(e => { console.error(e); process.exitCode = 1; });
 '''
         result = subprocess.run(['node', '-e', script], cwd=root, capture_output=True, text=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -754,6 +810,10 @@ assert.equal(context.connectionDefaultBase('mydevice', {lan_url: lan}, origin), 
 assert.equal(context.connectionDefaultBase('mydevice', {}, origin), origin);
 assert.equal(context.connectionDefaultBase('mydevice',
   {lan_url: lan, tailscale_url: 'http://100.64.0.5:8767'}, 'http://100.64.0.5:8767'), 'http://100.64.0.5:8767');
+assert.equal(context.connectionDefaultBase('mydevice',
+  {lan_url: lan, tailscale_url: 'https://box.example.ts.net:8767'}, origin), 'https://box.example.ts.net:8767');
+assert.equal(context.connectionDefaultBase('mydevice',
+  {lan_url: lan, tailscale_url: 'https://box.example.ts.net:8767', tailscale_serve_url: 'https://box.example.ts.net'}, origin), 'https://box.example.ts.net');
 const remote = 'https://bridge.example.test';
 for (const type of ['user', 'external', 'mydevice'])
   assert.equal(context.connectionDefaultBase(type, {lan_url: lan, tailscale_url: 'http://100.64.0.5:8767'}, remote), remote);
@@ -976,6 +1036,16 @@ vm.runInContext(js.match(/async function checkConnectionBackend\(signal\) \{[\s\
  context.fetch = async () => ({ok:false,status:403,json:async()=>({error:'owner only'})});
  result = await context.post('/api/agents/add', {});
  assert.equal(result[0], false); assert.match(result[1].error, /刷新/);
+ context.fetch = async () => ({ok:false,status:403,json:async()=>({error:'origin not allowed'})});
+ result = await context.post('/api/agents/add', {});
+ assert.equal(result[0], false); assert.match(result[1].error, /刷新/);
+ context.fetch = async () => ({ok:false,status:403,json:async()=>({error:'这个接口只给网页上的用户用；外部程序请用 /api/post 或 /mcp 并写明自己的身份'})});
+ result = await context.post('/api/agents/add', {});
+ assert.equal(result[0], false); assert.match(result[1].error, /刷新/);
+ const dispatchMsg = '这台设备尚未获准在本会话派活，请在运行 AnY 的电脑上授权';
+ context.fetch = async () => ({ok:false,status:403,json:async()=>({error:dispatchMsg})});
+ result = await context.post('/api/r/room-1/mode', {mode:'work'});
+ assert.equal(result[0], false); assert.equal(result[1].error, dispatchMsg);
  context.fetch = async () => {throw Error('connection refused')};
  result = await context.post('/api/agents/add', {});
  assert.equal(result[0], false); assert.match(result[1].error, /无法连接/);

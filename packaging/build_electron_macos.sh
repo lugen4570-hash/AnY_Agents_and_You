@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if [[ "$(uname -s)" != Darwin ]]; then
+  echo '请在 macOS 上构建 Electron 版。' >&2
+  exit 1
+fi
+arch="${1:-$(uname -m)}"
+case "$arch" in
+  arm64|x86_64) ;;
+  *) echo "Unsupported architecture: $arch" >&2; exit 1 ;;
+esac
+ANY_MACOS_TARGET_ARCH="$arch" bash packaging/build_macos.sh --core-only
+lipo -verify_arch "$arch" dist/AnYCore
+npm --prefix desktop_electron ci
+npm --prefix desktop_electron run dist:mac -- "$arch" --release-layout

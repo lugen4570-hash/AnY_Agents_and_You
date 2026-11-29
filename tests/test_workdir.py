@@ -158,6 +158,46 @@ class T(unittest.TestCase):
         with open(fa, encoding="utf-8") as fh:
             self.assertEqual(fh.read(), "a-v3")
 
+    def test_snapshot_skips_windows_reserved_and_unindexable_paths(self):
+        d = tempfile.mkdtemp(prefix="rt_nul_")
+        subprocess.run(["git", "init", "-q", d], check=True)
+        os.makedirs(os.path.join(d, "sub"))
+        with open(os.path.join(d, "ok.txt"), "w", encoding="utf-8") as f:
+            f.write("before")
+        with open(os.path.join(d, "sub", "keep.py"), "w", encoding="utf-8") as f:
+            f.write("v = 1\n")
+
+        if os.name == "nt":
+            for rel in ("nul", os.path.join("sub", "nul")):
+                with open("\\\\?\\" + os.path.join(d, rel), "wb") as f:
+                    f.write(b"x" if rel == "nul" else b"")
+            try:
+                tree = ws.snapshot_tree(d)
+                blobs = ws.tree_blobs(d, tree, ["ok.txt", "sub/keep.py"])
+                self.assertTrue(blobs["ok.txt"])
+                self.assertTrue(blobs["sub/keep.py"])
+            finally:
+                for rel in ("nul", os.path.join("sub", "nul")):
+                    try:
+                        os.unlink("\\\\?\\" + os.path.join(d, rel))
+                    except OSError:
+                        pass
+        else:
+            from unittest import mock
+            real_git = ws.git
+
+            def fake_git(args, cwd, env_extra=None, check=True, input_data=None):
+                if args[:2] == ["add", "-A"] and ":(exclude,top,literal)nul" not in args:
+                    raise RuntimeError("git add 失败：error: invalid path 'nul'\nerror: unable to add 'nul' to index\nfatal: adding files failed")
+                if args[:2] == ["add", "-A"]:
+                    return b""
+                return real_git(args, cwd, env_extra=env_extra, check=check, input_data=input_data)
+
+            with mock.patch("bridge.workspace.git", side_effect=fake_git):
+                tree = ws.snapshot_tree(d)
+                self.assertTrue(tree)
+
+
 
 if __name__ == "__main__":
     unittest.main()

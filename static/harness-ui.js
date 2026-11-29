@@ -4,6 +4,7 @@
 // - Right inspector 3-tab controller (Agents / Board / Output) with inline session tools
 // - Global Settings center (General / Agents & Connections / Extensions / About & Updates)
 (function (root) {
+  const notifyAlert = (msg, opts) => typeof root.uiAlert === 'function' ? root.uiAlert(msg, opts) : (alert(msg), Promise.resolve());
   const THEME_KEY = 'any_theme';
   const LANG_KEY = 'any_lang';
   const SIDE_TAB_KEY = 'any_side_tab';
@@ -1049,7 +1050,7 @@
           if (!ok) {
             verifyTracker = null;
             actionBtn.disabled = false;
-            alert(data.error || '发送失败，请重试。');
+            await notifyAlert(data.error || '发送失败，请重试。', { title: '发送失败' });
           } else {
             if (card.isConnected) hideModal();
             poll();
@@ -1214,7 +1215,7 @@
     if (!(S.steps || []).some(row => row.seq === seq)) {
       const [ok, data] = await post(api('step/info'), {step:seq});
       if (room !== S?.meeting || inspectedStep !== request) return;
-      if (!ok) return alert('这一步的改动记录已不可用。');
+      if (!ok) return await notifyAlert('这一步的改动记录已不可用。', { title: '记录不可用' });
       request.archived = data.step;
     }
     openInspectorTab('changes');
@@ -1554,25 +1555,25 @@
         const name = agentDisplayName(S, CONTACTS, id);
         const x = (S.ais && S.ais[id]) || {};
         if (isDesktopManaged(S, id)) {
-          alert(name + ' 当前不由 CLI 执行，请在当前执行端压缩。');
+          await notifyAlert(name + ' 当前不由 CLI 执行，请在当前执行端压缩。', { title: '无法压缩' });
           return false;
         }
         if (x.handed_off) {
-          alert(name + ' 在终端里，收回来再压。');
+          await notifyAlert(name + ' 在终端里，收回来再压。', { title: '无法压缩' });
           return false;
         }
         if (x.compacting) {
-          alert(name + ' 正在压缩中。');
+          await notifyAlert(name + ' 正在压缩中。', { title: '正在压缩' });
           return false;
         }
         if (x.can_compact === false) {
-          alert(name + ' 还没建会话，或暂无可压缩的新记录。');
+          await notifyAlert(name + ' 还没建会话，或暂无可压缩的新记录。', { title: '暂无可压缩内容' });
           return false;
         }
       }
       for (const id of ids) {
         const [ok, j] = await post(api('compact'), { ai: id });
-        if (!ok) { alert((j && j.error) || '压缩失败'); return false; }
+        if (!ok) { await notifyAlert((j && j.error) || '压缩失败', { title: '压缩失败' }); return false; }
       }
     } else {
       const compressible = ids.filter(id => {
@@ -1580,16 +1581,16 @@
         return !isDesktopManaged(S, id) && !x.handed_off && !x.compacting && x.can_compact !== false;
       });
       if (!compressible.length) {
-        alert('当前没有可压缩的成员（可能尚未建立会话、无可压缩新记录或由桌面端管理）。');
+        await notifyAlert('当前没有可压缩的成员（可能尚未建立会话、无可压缩新记录或由桌面端管理）。', { title: '无法压缩' });
         return false;
       }
       if (compressible.length === aiIds.length) {
         const [ok, j] = await post(api('compact'), {});
-        if (!ok) { alert((j && j.error) || '压缩失败'); return false; }
+        if (!ok) { await notifyAlert((j && j.error) || '压缩失败', { title: '压缩失败' }); return false; }
       } else {
         for (const id of compressible) {
           const [ok, j] = await post(api('compact'), { ai: id });
-          if (!ok) { alert((j && j.error) || '压缩失败'); return false; }
+          if (!ok) { await notifyAlert((j && j.error) || '压缩失败', { title: '压缩失败' }); return false; }
         }
       }
     }
@@ -1627,7 +1628,7 @@
         const arg = String(argText || '').trim().toLowerCase();
         if (!arg) return await toggleMode();
         const want = (arg === 'work' || arg === '干活') ? 'work' : ((arg === 'discuss' || arg === '讨论') ? 'discuss' : '');
-        if (!want) { alert('用法：/mode discuss 或 /mode work'); return false; }
+        if (!want) { await notifyAlert('用法：/mode discuss 或 /mode work', { title: '命令用法' }); return false; }
         return await toggleMode(want);
       }
       case 'model':
@@ -1650,7 +1651,7 @@
       }
       case 'debate-continue': {
         if (typeof canContinueDebate !== 'function' || !canContinueDebate()) {
-          alert('当前没有可继续的论道。');
+          await notifyAlert('当前没有可继续的论道。', { title: '无法继续论道' });
           return false;
         }
         openDebateContinue();
@@ -1661,7 +1662,7 @@
       }
       case 'debate-finish': {
         const [ok, j] = await post(api('debate/finish'), {});
-        if (!ok) { alert((j && j.error) || '当前没有可结束的论道'); return false; }
+        if (!ok) { await notifyAlert((j && j.error) || '当前没有可结束的论道', { title: '操作失败' }); return false; }
         if (S && j && j.debate) S.debate = j.debate;
         if (typeof drawDebate === 'function') drawDebate();
         if (typeof poll === 'function') poll();
@@ -1697,9 +1698,9 @@
           const candidates = Object.keys(S.ais).filter(id => command === 'return' ? S.ais[id].handed_off : !S.ais[id].handed_off);
           if (candidates.length === 1) ai = candidates[0];
         }
-        if (!ai) { alert('请指定要操作的 @成员，例如：/' + command + ' claude'); return false; }
+        if (!ai) { await notifyAlert('请指定要操作的 @成员，例如：/' + command + ' claude', { title: '缺少成员' }); return false; }
         const [ok, j] = await post(api('handoff'), { ai, on: command === 'handoff' });
-        if (!ok) { alert((j && j.error) || '操作失败'); return false; }
+        if (!ok) { await notifyAlert((j && j.error) || '操作失败', { title: '操作失败' }); return false; }
         await loadState();
         if (typeof poll === 'function') poll();
         if (command === 'handoff' && typeof openAi === 'function') openAi(ai);
@@ -1708,7 +1709,7 @@
       case 'announce':
         if (argText) {
           const [ok, j] = await post(api('announcement'), { text: argText });
-          if (!ok) { alert((j && j.error) || '公告保存失败'); return false; }
+          if (!ok) { await notifyAlert((j && j.error) || '公告保存失败', { title: '保存失败' }); return false; }
           await loadState();
           if (typeof poll === 'function') poll();
         } else {
@@ -1726,7 +1727,7 @@
         return true;
       case 'done': {
         const m = String(argText || '').match(/\d+/);
-        if (!m) { alert('用法：/done #待办编号'); return false; }
+        if (!m) { await notifyAlert('用法：/done #待办编号', { title: '命令用法' }); return false; }
         if (typeof boardPost === 'function') await boardPost({ op: 'done', id: Number(m[0]) });
         return true;
       }
@@ -1734,7 +1735,7 @@
         const steps = ((S && S.steps) || []).filter(st => !st.undone);
         if (!steps.length) {
           if (typeof setMeetingSide === 'function') setMeetingSide(true);
-          alert('当前会话暂无可撤回的文件修改步骤。');
+          await notifyAlert('当前会话暂无可撤回的文件修改步骤。', { title: '暂无可撤回步骤' });
           return false;
         }
         if (typeof undoStep === 'function') await undoStep(steps[steps.length - 1].seq);
@@ -1754,7 +1755,7 @@
       case 'rename':
         if (argText) {
           const [ok, j] = await post(api('rename'), { title: argText });
-          if (!ok) { alert((j && j.error) || '重命名失败'); return false; }
+          if (!ok) { await notifyAlert((j && j.error) || '重命名失败', { title: '重命名失败' }); return false; }
           await loadState();
           if (typeof pollRooms === 'function') await pollRooms();
         } else if (typeof openRename === 'function' && S) {
@@ -1776,7 +1777,7 @@
     const parsed = parseComposerSlashCommand(text, S);
     if (!parsed) return { handled: false };
     if (parsed.error) {
-      alert(parsed.error);
+      await notifyAlert(parsed.error, { title: '命令提示' });
       return { handled: true, clear: false };
     }
     const ok = await executeSlashCommand(parsed.command, parsed.targetIds, parsed.explicitTarget, parsed.argText);
@@ -2082,6 +2083,39 @@
         pushModalBack(() => openAppSettings('personal'));
         startConnectionWizard('', 'mydevice');
       };
+      const listEl = document.getElementById('personalDeviceList');
+      if (listEl && typeof fetch === 'function') {
+        const loadPersonalDevices = async () => {
+          try {
+            const response = await fetch('/api/devices', { cache: 'no-store' });
+            const data = await response.json();
+            if (!listEl.isConnected) return;
+            if (!response.ok) throw Error((data && data.error) || '读取设备失败');
+            if (typeof renderOwnerDevicesList === 'function') {
+              renderOwnerDevicesList(listEl, data.devices || [], data.rooms || [], {
+                onConfigure: (device, rooms) => {
+                  if (typeof pushModalBack === 'function') pushModalBack(() => openAppSettings('personal'));
+                  if (typeof openOwnerDeviceConfig === 'function') openOwnerDeviceConfig(device, rooms);
+                },
+                onRevoke: async id => {
+                  const okConfirm = typeof uiConfirm === 'function'
+                    ? await uiConfirm('撤销后，这台设备下次请求就会失去完整界面。继续？', { title: '撤销设备', confirmText: '撤销设备', danger: true })
+                    : confirm('撤销后，这台设备下次请求就会失去完整界面。继续？');
+                  if (!okConfirm) return;
+                  const [ok, res] = await post('/api/devices/revoke', { id });
+                  if (!ok) { await notifyAlert((res && res.error) || '撤销失败', { title: '撤销失败' }); return; }
+                  if (typeof refreshContacts === 'function') await refreshContacts();
+                  if (typeof loadState === 'function') await loadState();
+                  if (listEl.isConnected) await loadPersonalDevices();
+                },
+              });
+            }
+          } catch (error) {
+            if (listEl.isConnected) listEl.innerHTML = '<p class="ext-error" role="alert">' + esc(error.message || '读取设备失败') + '</p>';
+          }
+        };
+        loadPersonalDevices();
+      }
     } else if (tab === 'cloud') {
       root.anyCloudAccount?.mount(body);
     } else if (tab === 'tutorial') {
@@ -2121,7 +2155,7 @@
             btn.disabled = true;
             const [ok, j] = await post('/api/extensions/open-folder', { root_id: btn.dataset.openRoot });
             btn.disabled = false;
-            if (!ok) alert((j && j.error) || '打开目录失败');
+            if (!ok) await notifyAlert((j && j.error) || '打开目录失败', { title: '打开目录失败' });
           };
         });
         const cancelBtn = document.getElementById('extImpCancel');
@@ -2217,7 +2251,7 @@
       about: t('settings.about'),
     };
     const bodyHtml = settingsTab === 'general' ? renderGeneralTab()
-      : settingsTab === 'personal' ? '<div class="settings-group"><h4>我的设备</h4><p class="hint">让手机、平板或另一台电脑以你的身份打开 AnY，或撤销已接入设备的权限。</p><button type="button" id="settingsPersonalDevices">管理我的设备</button></div>'
+      : settingsTab === 'personal' ? '<div class="settings-group"><div class="ext-toolbar"><div><h4>已连接的个人设备</h4><p class="hint" style="margin:0">让手机、平板或另一台电脑以你的身份打开 AnY，并配置每台设备的名称与派活权限。</p></div><div class="ext-actions"><button type="button" class="pri" id="settingsPersonalDevices">＋ 接入新设备</button></div></div><div id="personalDeviceList"><p class="hint">正在读取已连接设备…</p></div></div>'
       : settingsTab === 'agents' ? renderAgentsTab()
       : settingsTab === 'about' ? renderAboutTab()
       : settingsTab === 'tutorial' ? ''
@@ -2354,7 +2388,7 @@
           effort: effSel ? effSel.value : '',
         });
         if (!ok) {
-          alert((j && j.error) || '保存失败');
+          await notifyAlert((j && j.error) || '保存失败', { title: '保存失败' });
           saveBtn.disabled = false;
           return;
         }

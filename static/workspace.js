@@ -1,4 +1,6 @@
 // Desktop bridge abstraction shared across browser, pywebview and Tauri 2 shells.
+const wsAlert=(m,o)=>typeof uiAlert==='function'?uiAlert(m,o):(alert(m),Promise.resolve());
+const wsConfirm=(m,o)=>typeof uiConfirm==='function'?uiConfirm(m,o):Promise.resolve(confirm(m));
 function createAnYDesktop(win){
   const target=win||(typeof window!=='undefined'?window:globalThis);
   const tauriInvoke=()=>{const t=target&&target.__TAURI_INTERNALS__;return t&&typeof t.invoke==='function'?t.invoke.bind(t):null;};
@@ -199,7 +201,7 @@ function attachWorkspaceFolderPicker(inputId){
       }
       if(path){input.value=append&&input.value.trim()?input.value.trimEnd()+'\n'+path:path;input.dispatchEvent(new Event('input',{bubbles:true}))}
     } catch(e){
-      alert('无法打开文件夹选择器，请重试或手动填写路径。');
+      await wsAlert('无法打开文件夹选择器，请重试或手动填写路径。',{title:'无法打开选择器'});
     } finally {
       button.disabled=false;
     }
@@ -209,7 +211,7 @@ async function openProject(project){document.body.classList.remove('nav-open');
   const canBack=typeof hasModalBack==='function'&&hasModalBack();
   const finish=()=>{if(canBack)popModalBack();else hideModal();};
   if(!agCat){
-    try{await refreshContacts()}catch(e){alert('无法读取本机项目设置，请重试。');return}
+    try{await refreshContacts()}catch(e){await wsAlert('无法读取本机项目设置，请重试。',{title:'读取失败'});return}
   }
   if(agCat.local_workspace===false){showModal('<div class="connection-heading">'+(canBack?'<button type="button" class="modal-back" id="pBack">← 返回</button>':'')+'<h3>项目设置</h3><button type="button" id="pClose" aria-label="关闭">×</button></div><p class="hint">请在运行 AnY 的设备上管理项目工作目录。</p><div class="btns">'+(canBack?'<button type="button" id="pCancel">返回</button>':'')+'<button onclick="hideModal()">关闭</button></div>');if(canBack&&document.getElementById('pBack'))document.getElementById('pBack').onclick=()=>popModalBack();if(canBack&&document.getElementById('pCancel'))document.getElementById('pCancel').onclick=()=>popModalBack();if(document.getElementById('pClose'))document.getElementById('pClose').onclick=hideModal;return}
   const paths=project?(project.workdirs||[project.workdir]):[];
@@ -291,7 +293,7 @@ async function openNew(first,projectId){
     const body={title:document.getElementById('nTitle').value,announcement:document.getElementById('nAnn').value,project:pid,...(pid?{workspace:workspaceChoice?.value}:(wd?{workdir:wd}:{})),...readMemberPermissions(rows)};
     projectChoice.disabled=true;if(workspaceChoice)workspaceChoice.disabled=true;if(workdirInput)workdirInput.disabled=true;
     button.disabled=true;button.textContent='正在创建…';
-    try{const [ok,j]=await post('/api/rooms/new',body);if(!ok)return alert(j.error||'创建失败');if(document.getElementById('nOk')===button){hideModal();switchRoom(j.id)}pollRooms()}
+    try{const [ok,j]=await post('/api/rooms/new',body);if(!ok)return await wsAlert(j.error||'创建失败',{title:'创建失败'});if(document.getElementById('nOk')===button){hideModal();switchRoom(j.id)}pollRooms()}
     finally{projectChoice.disabled=false;if(workspaceChoice&&pid)workspaceChoice.disabled=false;if(workdirInput)workdirInput.disabled=false;button.disabled=false;button.textContent='创建会话'}
   };
   document.getElementById('nTitle').focus();
@@ -396,7 +398,7 @@ async function openAgents(){
     const body=readMemberPermissions(rows,true);
     body.dispatch_devices=[...mbox.querySelectorAll('[data-dispatch-device]:checked')].map(input=>input.dataset.dispatchDevice);
     const [ok,j]=await post('/api/r/'+encodeURIComponent(rid)+'/members',body);
-    if(!ok)return alert(j.error||'保存失败');await loadState();if(canBack)popModalBack();else hideModal();
+    if(!ok)return await wsAlert(j.error||'保存失败',{title:'保存失败'});await loadState();if(canBack)popModalBack();else hideModal();
   };
 }
 function contactPolicyChoices(field,title,options,value){
@@ -427,9 +429,9 @@ function openContactPolicy(id){
   const revokeButton=document.getElementById('contactPolicyRevoke');
   if(revokeButton)revokeButton.onclick=async()=>{
     const prompt=human?'撤销此用户在本会话的权限？':'撤销此 Agent 在本会话的权限，并停止它正在执行的任务？';
-    if(rid!==RID||!confirm(prompt))return;
+    if(rid!==RID||!await wsConfirm(prompt,{title:'撤销权限',confirmText:'立即撤权',danger:true}))return;
     const [ok,j]=await post('/api/r/'+encodeURIComponent(rid)+'/contact/revoke',{contact:id});
-    if(!ok)return alert(j.error||'撤权失败');
+    if(!ok)return await wsAlert(j.error||'撤权失败',{title:'撤权失败'});
     if(rid===RID){await loadState();await goBack();}
   };
   document.getElementById('contactPolicySave').onclick=async()=>{
@@ -448,13 +450,13 @@ function openContactPolicy(id){
       }
     }
     const [ok,j]=await post('/api/r/'+encodeURIComponent(rid)+'/contact/policies',{contact:id,policy:next});
-    if(!ok)return alert(j.error||'保存授权失败');
+    if(!ok)return await wsAlert(j.error||'保存授权失败',{title:'保存授权失败'});
     if(rid===RID){await loadState();await goBack();}
   };
 }
 document.getElementById('contactsAdd').onclick=()=>startConnectionWizard();
 if(document.getElementById('agentSettingsBtn'))document.getElementById('agentSettingsBtn').onclick=()=>openAgentManager();
-document.getElementById('contactList').onclick=async e=>{const del=e.target.closest('[data-contact-delete]');if(del){const id=del.dataset.contactDelete,contact=CONTACTS.find(a=>a.id===id);if(!confirm('删除联系人 '+(contact?contact.label:id)+'？将自动从所有会话移除，接入密钥失效，历史消息保留。'))return;del.disabled=true;const [ok,j]=await post('/api/agents/remove',{id});if(!ok){del.disabled=false;return alert(j.error||'删除失败')}await refreshContacts();if(RID)await loadState();return}const b=e.target.closest('[data-contact-open]');if(b)openConnection(b.dataset.contactOpen)};
+document.getElementById('contactList').onclick=async e=>{const del=e.target.closest('[data-contact-delete]');if(del){const id=del.dataset.contactDelete,contact=CONTACTS.find(a=>a.id===id);if(!await wsConfirm('删除联系人 '+(contact?contact.label:id)+'？将自动从所有会话移除，接入密钥失效，历史消息保留。',{title:'删除联系人',confirmText:'删除',danger:true}))return;del.disabled=true;const [ok,j]=await post('/api/agents/remove',{id});if(!ok){del.disabled=false;return await wsAlert(j.error||'删除失败',{title:'删除失败'})}await refreshContacts();if(RID)await loadState();return}const b=e.target.closest('[data-contact-open]');if(b)openConnection(b.dataset.contactOpen)};
 document.getElementById('projectAdd').onclick=()=>openProject();
 const NAV_COLLAPSE_KEY='any_nav_collapsed';
 const LEGACY_NAV_COLLAPSE_KEY='cojam_nav_collapsed';
@@ -521,7 +523,7 @@ function bindRoomDrag(list){
     const id=source.link.dataset.id,project=target.dataset.projectDrop;
     endDrag();
     const [ok,result]=await post('/api/rooms/move',{id,project});
-    if(!ok)return alert(result.error||'移动失败');
+    if(!ok)return await wsAlert(result.error||'移动失败',{title:'移动失败'});
     collapsedProjects.delete(project);
     if(typeof RID!=='undefined'&&RID===id&&typeof S!=='undefined'&&S)S.project=project;
     await pollRooms();
@@ -560,7 +562,7 @@ async function moveRoomToProject(roomId,targetProjectId){
   const currentProject=room?(room.project||legacyProject(room.workdir)):'';
   if(!targetProjectId||targetProjectId===currentProject)return false;
   const [ok,result]=await post('/api/rooms/move',{id:roomId,project:targetProjectId});
-  if(!ok){alert((result&&result.error)||'移动失败');return false}
+  if(!ok){await wsAlert((result&&result.error)||'移动失败',{title:'移动失败'});return false}
   collapsedProjects.delete(targetProjectId);
   if(typeof RID!=='undefined'&&RID===roomId&&typeof S!=='undefined'&&S)S.project=targetProjectId;
   await pollRooms();
@@ -576,9 +578,10 @@ function bindRoomContextMenu(list){
     if(!room)return;
     e.preventDefault();
     menu.innerHTML='';
-    const addBtn=(label,fn,disabled=false)=>{
+    const addBtn=(label,fn,disabled=false,cls='')=>{
       const b=document.createElement('button');
-      b.type='button';b.textContent=label;b.disabled=disabled;
+      b.type='button';b.setAttribute('role','menuitem');b.textContent=label;b.disabled=disabled;
+      if(cls)b.className=cls;
       b.onclick=()=>{closeSidebarMenu();return fn()};
       menu.appendChild(b);
     };
@@ -594,22 +597,23 @@ function bindRoomContextMenu(list){
     if(typeof openRename==='function')addBtn('改名',()=>openRename(room.id,room.title));
     addBtn(room.archived?'取消归档':'归档',async()=>{
       const [ok,res]=await post('/api/rooms/archive',{id:room.id,on:!room.archived});
-      if(!ok)return alert((res&&res.error)||'失败');
+      if(!ok)return await wsAlert((res&&res.error)||'失败',{title:'操作失败'});
       if(typeof RID!=='undefined'&&room.id===RID&&typeof loadState==='function')await loadState();
       await pollRooms();
     });
     const busy=!!((room.running&&room.running.length)||room.queued);
+    const delSep=document.createElement('div');delSep.className='cm-sep';menu.appendChild(delSep);
     addBtn('删除',async()=>{
-      if(!confirm('删除「'+room.title+'」？（若无成员在终端运行，将同步清理 Agent 端对应会话）'))return;
+      if(!await wsConfirm('删除「'+room.title+'」？（若无成员在终端运行，将同步清理 Agent 端对应会话）',{title:'删除会话',confirmText:'删除',danger:true}))return;
       const [ok,res]=await post('/api/rooms/delete',{id:room.id});
-      if(!ok)return alert((res&&res.error)||'失败');
+      if(!ok)return await wsAlert((res&&res.error)||'失败',{title:'删除失败'});
       if(typeof RID!=='undefined'&&room.id===RID){
         roomViewGeneration++;RID=null;resetRoomView();
         const params=new URLSearchParams(location.search);params.delete('r');
         history.replaceState({},'',location.pathname+(params.size?'?'+params.toString():''));
         await pickRoom();
       }else{await pollRooms()}
-    },busy);
+    },busy,'danger');
     menu.classList.add('on');
     placeSidebarMenu(menu,e.clientX,e.clientY);
   });

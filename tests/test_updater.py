@@ -71,6 +71,12 @@ class Updates(unittest.TestCase):
         with self.assertRaises(ValueError):
             updater.parse_manifest(dict(self.manifest(), sha256='bad'))
 
+    def test_electron_sized_installers_remain_bounded(self):
+        package = dict(self.manifest(), size=150 * 1024 * 1024)
+        self.assertEqual(updater.parse_manifest(package)['size'], package['size'])
+        with self.assertRaises(ValueError):
+            updater.parse_manifest(dict(package, size=updater.MAX_INSTALLER + 1))
+
     def test_new_account_is_the_only_trusted_update_origin(self):
         self.assertEqual(updater.MANIFEST, 'https://lugen4570-hash.github.io/AnY_Agents_and_You/update.json')
         self.assertEqual(updater.DOWNLOAD_ROOT, 'https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/')

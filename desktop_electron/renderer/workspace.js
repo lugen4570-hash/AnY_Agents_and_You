@@ -1,0 +1,264 @@
+(() => {
+  document.documentElement.classList.add('any-desktop-electron');
+
+  const NAV_COLLAPSE_KEY = 'any_desktop_nav_collapsed';
+  const LEGACY_NAV_KEY = 'any_nav_collapsed';
+  const isDesktopWidth = () => typeof matchMedia === 'function' && matchMedia('(min-width: 850px)').matches;
+
+  let toastStack = null;
+  function ensureToastStack() {
+    if (toastStack && toastStack.isConnected) return toastStack;
+    if (!document.body) return null;
+    toastStack = document.createElement('div');
+    toastStack.className = 'any-desktop-toast-stack';
+    toastStack.setAttribute('aria-live', 'polite');
+    document.body.appendChild(toastStack);
+    return toastStack;
+  }
+
+  function showToast(message, tone = 'info', duration = 2600) {
+    const stack = ensureToastStack();
+    if (!stack || !message) return;
+    const item = document.createElement('div');
+    item.className = 'any-desktop-toast';
+    item.dataset.tone = tone;
+    item.textContent = message;
+    stack.appendChild(item);
+    requestAnimationFrame(() => item.classList.add('show'));
+    setTimeout(() => {
+      item.classList.remove('show');
+      setTimeout(() => item.remove(), 220);
+    }, duration);
+  }
+
+  /* 1. Network vs local-core status pill */
+  function initConnectionPill() {
+    const actions = document.querySelector('.header-actions');
+    const sideToggle = document.getElementById('sideToggleBtn');
+    if (!actions || document.getElementById('anyDesktopConnPill')) return;
+
+    const pill = document.createElement('button');
+    pill.type = 'button';
+    pill.id = 'anyDesktopConnPill';
+    pill.className = 'any-desktop-conn-pill';
+    pill.innerHTML = '<span class="any-desktop-conn-dot" aria-hidden="true"></span><span class="any-desktop-conn-label">本机核心</span>';
+    const labelEl = pill.querySelector('.any-desktop-conn-label');
+
+    let corePhase = 'ready';
+    let coreMessage = '本机核心已连接';
+
+    function syncPill() {
+      const online = navigator.onLine !== false;
+      pill.dataset.net = online ? 'online' : 'offline';
+      pill.dataset.core = corePhase;
+      if (corePhase === 'error') {
+        labelEl.textContent = '核心异常';
+        pill.title = `${coreMessage}（点击打开本机日志）`;
+      } else if (corePhase === 'starting') {
+        labelEl.textContent = '重连核心…';
+        pill.title = `${coreMessage}（点击打开本机日志）`;
+      } else if (!online) {
+        labelEl.textContent = '网络离线 · 本机可用';
+        pill.title = '系统报告网络离线，本机核心与本地会话仍可用（点击打开本机日志）';
+      } else {
+        labelEl.textContent = '本机核心';
+        pill.title = '本机核心运行正常（点击打开本机日志）';
+      }
+    }
+
+    pill.addEventListener('click', () => {
+      window.anyDesktop?.openLogs?.().catch(() => {});
+    });
+
+    if (sideToggle && sideToggle.parentNode === actions) {
+      actions.insertBefore(pill, sideToggle);
+    } else {
+      actions.prepend(pill);
+    }
+
+    window.addEventListener('online', () => {
+      syncPill();
+      showToast('系统网络已连接', 'ok');
+    });
+    window.addEventListener('offline', () => {
+      syncPill();
+      if (corePhase === 'ready') showToast('系统网络离线，本机核心与本地会话仍可用', 'warn', 3600);
+    });
+
+    const unsubStatus = window.anyDesktop?.onStatus?.(status => {
+      corePhase = status?.phase || 'ready';
+      coreMessage = status?.message || '';
+      syncPill();
+    });
+    window.anyDesktop?.getStatus?.().then(status => {
+      if (!status) return;
+      corePhase = status.phase || 'ready';
+      coreMessage = status.message || '';
+      syncPill();
+    }).catch(() => {});
+
+    window.addEventListener('beforeunload', () => {
+      if (typeof unsubStatus === 'function') unsubStatus();
+    });
+
+    syncPill();
+  }
+
+  /* 2. Full-window drag-and-drop overlay (app-chat.js handles the actual upload) */
+  function initDropOverlay() {
+    if (!document.body || document.getElementById('anyDesktopDropOverlay')) return;
+    const overlay = document.createElement('div');
+    overlay.id = 'anyDesktopDropOverlay';
+    overlay.setAttribute('aria-hidden', 'true');
+    overlay.innerHTML = '<div class="any-drop-card"><div class="any-drop-title">松开鼠标，将文件添加到当前会话</div><div class="any-drop-sub">支持拖拽多份文件或图片直接上传</div></div>';
+    document.body.appendChild(overlay);
+
+    window.addEventListener('drop', event => {
+      overlay.classList.remove('active');
+      const files = event.dataTransfer?.files;
+      if (files && files.length > 0) {
+        showToast(`已添加 ${files.length} 个附件`, 'ok');
+      }
+    });
+  }
+
+  /* 3. Desktop keyboard shortcuts */
+  function cycleRoom(delta) {
+    const links = [...document.querySelectorAll('#roomList li a[data-id]')].filter(el => el.offsetParent !== null);
+    if (!links.length) return;
+    const curIndex = links.findIndex(el => el.closest('li')?.classList.contains('cur'));
+    const nextIndex = curIndex === -1
+      ? (delta > 0 ? 0 : links.length - 1)
+      : (curIndex + delta + links.length) % links.length;
+    links[nextIndex]?.click();
+  }
+
+  function initShortcuts() {
+    window.addEventListener('keydown', event => {
+      const mod = event.ctrlKey || event.metaKey;
+      const key = event.key;
+
+      // Ctrl/Cmd + K: expand sidebar if collapsed, then focus & select #navSearch
+      if (mod && !event.shiftKey && !event.altKey && (key === 'k' || key === 'K')) {
+        const search = document.getElementById('navSearch');
+        if (!search) return;
+        event.preventDefault();
+        if (document.body.classList.contains('nav-collapsed')) {
+          document.getElementById('navToggle')?.click();
+        }
+        requestAnimationFrame(() => {
+          search.focus();
+          search.select?.();
+        });
+        return;
+      }
+
+      // Ctrl/Cmd + Shift + L: open local core logs
+      if (mod && event.shiftKey && !event.altKey && (key === 'l' || key === 'L')) {
+        event.preventDefault();
+        window.anyDesktop?.openLogs?.().catch(() => {});
+        return;
+      }
+
+      // Alt + ArrowUp / ArrowDown: switch visible room when not inside modal
+      if (event.altKey && !mod && !event.shiftKey && (key === 'ArrowUp' || key === 'ArrowDown')) {
+        const modal = document.getElementById('modal');
+        if (modal?.classList.contains('show')) return;
+        event.preventDefault();
+        cycleRoom(key === 'ArrowDown' ? 1 : -1);
+        return;
+      }
+
+      if (key === 'Escape') {
+        document.body.classList.remove('drag');
+        document.getElementById('anyDesktopDropOverlay')?.classList.remove('active');
+      }
+    });
+  }
+
+  /* 4. Sidebar collapsed pane memory */
+  function initPaneMemory() {
+    const saveCollapsedState = () => {
+      const collapsed = document.body.classList.contains('nav-collapsed') ? '1' : '0';
+      try {
+        localStorage.setItem(NAV_COLLAPSE_KEY, collapsed);
+        localStorage.setItem(LEGACY_NAV_KEY, collapsed);
+      } catch {}
+    };
+
+    try {
+      const saved = localStorage.getItem(NAV_COLLAPSE_KEY) ?? localStorage.getItem(LEGACY_NAV_KEY);
+      if (saved === '1' && isDesktopWidth() && !document.body.classList.contains('nav-collapsed')) {
+        document.getElementById('navClose')?.click();
+      }
+    } catch {}
+
+    document.getElementById('navClose')?.addEventListener('click', () => setTimeout(saveCollapsedState, 0));
+    document.getElementById('navToggle')?.addEventListener('click', () => setTimeout(saveCollapsedState, 0));
+  }
+
+  /* 5. Code block copy buttons inside #feed */
+  function attachCodeCopyButtons(rootNode) {
+    if (!rootNode || typeof rootNode.querySelectorAll !== 'function') return;
+    const pres = rootNode.matches?.('pre') ? [rootNode] : [...rootNode.querySelectorAll('pre')];
+    for (const pre of pres) {
+      if (pre.querySelector('.any-code-copy-btn')) continue;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'any-code-copy-btn';
+      btn.textContent = '复制';
+      btn.setAttribute('aria-label', '复制代码');
+      btn.addEventListener('click', async event => {
+        event.stopPropagation();
+        const codeEl = pre.querySelector('code');
+        const text = codeEl ? codeEl.textContent : [...pre.childNodes]
+          .filter(node => node !== btn)
+          .map(node => node.textContent)
+          .join('');
+        try {
+          await navigator.clipboard.writeText(text || '');
+          btn.textContent = '已复制';
+          btn.classList.add('copied');
+          showToast('代码已复制到剪贴板', 'ok', 1600);
+          setTimeout(() => {
+            btn.textContent = '复制';
+            btn.classList.remove('copied');
+          }, 1500);
+        } catch {
+          showToast('复制失败，请手动选中代码复制', 'warn');
+        }
+      });
+      pre.appendChild(btn);
+    }
+  }
+
+  function initCodeCopyObserver() {
+    const feed = document.getElementById('feed');
+    if (!feed) return;
+    attachCodeCopyButtons(feed);
+    const observer = new MutationObserver(mutations => {
+      for (const mutation of mutations) {
+        for (const node of mutation.addedNodes) {
+          if (node.nodeType === Node.ELEMENT_NODE) {
+            attachCodeCopyButtons(node);
+          }
+        }
+      }
+    });
+    observer.observe(feed, { childList: true, subtree: true });
+  }
+
+  function boot() {
+    initConnectionPill();
+    initDropOverlay();
+    initShortcuts();
+    initPaneMemory();
+    initCodeCopyObserver();
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', boot, { once: true });
+  } else {
+    boot();
+  }
+})();

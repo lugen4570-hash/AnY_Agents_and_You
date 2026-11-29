@@ -107,8 +107,9 @@ class DesktopPackaging(unittest.TestCase):
         from bridge.version import VERSION
         iss = (ROOT / "packaging" / "any-desktop.iss").read_text(encoding="utf-8")
         self.assertIn(f'#define MyAppVersion "{VERSION}"', iss)
-        self.assertIn(f'#define OutputName "AnY-Setup-{VERSION}-test"', iss)
-        self.assertIn(f'#define OutputName "AnY-Setup-{VERSION}"', iss)
+        self.assertIn('#define OutputName "AnY-Setup-" + MyAppVersion + "-test"', iss)
+        self.assertIn('#define OutputName "AnY-Setup-" + MyAppVersion', iss)
+        self.assertIn(r'Source: "..\desktop_electron\dist\win-unpacked\*"; DestDir: "{app}"', iss)
         self.assertIn(r'Source: "..\dist\AnYCore\AnYCore.exe"; DestDir: "{app}"; DestName: "AnYCore.exe"', iss)
         self.assertIn(r'Source: "..\dist\AnYCore\_internal\*"; DestDir: "{app}\_internal"', iss)
         self.assertIn('[InstallDelete]', iss)

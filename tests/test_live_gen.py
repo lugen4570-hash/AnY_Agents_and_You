@@ -1,4 +1,5 @@
 import os, sys, tempfile, threading, time, unittest, json
+from unittest.mock import patch
 os.environ["ROUNDTABLE_LOG_DIR"] = tempfile.mkdtemp(prefix="rt_lg_")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from bridge import room as R, agents, common, web, workspace as ws
@@ -129,6 +130,35 @@ class Live(unittest.TestCase):
         wait_idle()
         self.assertNotIn("claude", ROOM.api_state()["live"])
         self.assertFalse(any("正在跑第一步" in m["text"] for m in ROOM.messages), "中途的话不进会议记录")
+
+    def test_codex_reply_deltas_are_opt_in_and_follow_item_boundaries(self):
+        srv = agents.CodexServer()
+        ROOM.live["codex"] = {"text": "", "time": "", "since": time.time()}
+        snapshots = []
+
+        def request(method, params, **kw):
+            if method != "turn/start":
+                return {}
+            notify = kw["on_note"]
+            for item, delta in (("first", "Partial"), ("first", " reply"), ("second", "New item")):
+                notify({"method": "item/agentMessage/delta",
+                        "params": {"threadId": "sid", "itemId": item, "delta": delta}})
+                snapshots.append(ROOM.messages_since(0, include_live=True)["live"]["codex"]["answer"])
+            notify({"method": "item/completed",
+                    "params": {"threadId": "sid", "item": {"type": "agentMessage", "phase": "final_answer", "text": "Saved reply"}}})
+            notify({"method": "turn/completed", "params": {"turn": {"id": "turn", "status": "completed"}}})
+            return {"turn": {"id": "turn"}}
+
+        with patch.object(srv, "ensure"), patch.object(srv, "request", side_effect=request):
+            ok, reply, _ = srv.run_turn("sid", "prompt", (), "discuss", "", "", [], {},
+                                        on_live=lambda event: ROOM.push_live("codex", event))
+        self.assertTrue(ok)
+        self.assertEqual(reply, "Saved reply")
+        self.assertEqual(snapshots, ["Partial", "Partial reply", "New item"])
+        self.assertNotIn("live", ROOM.messages_since(0))
+        self.assertNotIn("answer", ROOM.api_state()["live"]["codex"])
+        ROOM.state["debate_blind_posts"] = {"codex": []}
+        self.assertEqual(ROOM.messages_since(0, include_live=True)["live"], {})
 
 
 class CodexImages(unittest.TestCase):

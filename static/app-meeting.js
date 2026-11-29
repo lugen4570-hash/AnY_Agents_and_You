@@ -1,4 +1,5 @@
 // Agent 进度放在消息流里，头像可展开公开的进度文本。
+const meetAlert=(m,o)=>typeof uiAlert==='function'?uiAlert(m,o):(alert(m),Promise.resolve());
 let lastRun={running:[],queued:0};
 const liveCards=new Map();
 function newAgentProgress(id){
@@ -59,7 +60,7 @@ document.getElementById('annSave').onclick=async()=>{
   try{
     const r=await fetch(api('announcement'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:annTa.value})});
     if(!r.ok)throw 0;annVal=annTa.value;showAnn();closeEdit();poll();
-  }catch(e){alert('目标保存失败（可能超过 16KB）')}
+  }catch(e){await meetAlert('目标保存失败（可能超过 16KB）',{title:'保存失败'})}
 };
 
 // 看板
@@ -84,7 +85,7 @@ function drawBoard(){
   ).join('')
     :'<li class="empty">（空的。你和会里的 AI 都能往这写公告、待办）</li>';
 }
-async function boardPost(o){const [ok,j]=await post(api('board'),o);if(!ok)alert(j.error||'失败');await loadState();poll()}
+async function boardPost(o){const [ok,j]=await post(api('board'),o);if(!ok)await meetAlert(j.error||'失败',{title:'操作失败'});await loadState();poll()}
 boardList.onclick=e=>{
   const li=e.target.closest('li[data-id]');if(!li)return;const id=+li.dataset.id;
   if(e.target.matches('input[type=checkbox]'))boardPost({op:e.target.checked?'done':'undone',id});
@@ -266,12 +267,12 @@ debateBtn.onclick=async()=>{
     debateBtn.disabled=true;
     const [ok,j]=await post(api('debate/finish'),{});
     if(rid!==RID)return;
-    if(!ok){alert(j.error||'操作失败');drawDebate();return}
+    if(!ok){await meetAlert(j.error||'操作失败',{title:'操作失败'});drawDebate();return}
     S.debate=j.debate;drawDebate();poll();return;
   }
   const ids=(S.participants||[]).filter(id=>(agentMeta(id)||{}).kind!=='user'&&S.permissions?.[id]?.read&&S.permissions?.[id]?.post&&!S.ais?.[id]?.handed_off);
   const label=id=>(agentMeta(id)||{}).label||id;
-  if(!ids.length)return alert('请先邀请能读消息和发言的 Agent。');
+  if(!ids.length){meetAlert('请先邀请能读消息和发言的 Agent。',{title:'无法开始论道'});return;}
   showModal('<h3>开始论道</h3><form id="debateForm"><label>议题<textarea name="topic" required placeholder="要讨论什么？"></textarea></label><div class="debate-rounds"><label>最少轮数<input name="minimum" type="number" min="0" step="1" value="0" required></label><label>最多轮数<input name="maximum" type="number" min="0" step="1" value="3" placeholder="留空不限"></label></div><p class="hint">第 1 轮各参辩 Agent 并行独立表态（互不可见，避免先入为主）；第 2 轮起互相可见并交叉反驳。无异议的 Agent 可跳过发言（仍计轮数）。最多填 0 时直接总结，留空则不限轮数。</p><fieldset class="debate-agents"><legend>参辩成员</legend>'+ids.map(id=>'<label class="contact-pick"><input type="checkbox" name="participant" value="'+esc(id)+'" checked>'+esc(label(id))+'</label>').join('')+'</fieldset><label>总结由谁负责<select name="moderator" required></select></label><p class="form-error" role="alert"></p><div class="btns"><button type="button" id="debateCancel">取消</button><button class="pri" type="submit">开始论道</button></div></form>');
   const form=document.getElementById('debateForm'),moderator=form.elements.namedItem('moderator'),submit=form.querySelector('[type=submit]');
   const selected=()=>[...form.querySelectorAll('input[name=participant]:checked')].map(i=>i.value);
@@ -298,7 +299,7 @@ function openDebateContinue(){
   const d=S.debate;
   const ids=(S.participants||[]).filter(id=>(agentMeta(id)||{}).kind!=='user'&&S.permissions?.[id]?.read&&S.permissions?.[id]?.post&&!S.ais?.[id]?.handed_off);
   const label=id=>(agentMeta(id)||{}).label||id;
-  if(!ids.length)return alert('请先邀请能读消息和发言的 Agent。');
+  if(!ids.length){meetAlert('请先邀请能读消息和发言的 Agent。',{title:'无法继续论道'});return;}
   const prevSet=new Set((d.participants||[]).filter(id=>ids.includes(id)));
   const checked=id=>prevSet.size?prevSet.has(id):true;
   showModal('<h3>继续论道</h3><p class="hint">原议题：'+esc(d.topic)+'（已辩 '+esc(d.completed_rounds)+' 轮）</p><form id="debateContinueForm"><label>你的反馈或新回答<textarea name="feedback" required placeholder="对刚才的结论哪里不满意？写下你的新回答、补充条件或追问方向…"></textarea></label><div class="debate-rounds"><label>再辩最少轮数<input name="minimum" type="number" min="0" step="1" value="1" required></label><label>再辩最多轮数<input name="maximum" type="number" min="0" step="1" value="3" placeholder="留空不限"></label></div><p class="hint">再辩首轮各 Agent 会结合你的反馈独立表态，之后再交叉反驳；无异议可跳过发言（仍计轮数）。</p><fieldset class="debate-agents"><legend>参辩成员</legend>'+ids.map(id=>'<label class="contact-pick"><input type="checkbox" name="participant" value="'+esc(id)+'"'+(checked(id)?' checked':'')+'>'+esc(label(id))+'</label>').join('')+'</fieldset><label>总结由谁负责<select name="moderator" required></select></label><p class="form-error" role="alert"></p><div class="btns"><button type="button" id="debateContinueCancel">取消</button><button class="pri" type="submit">继续论道</button></div></form>');
@@ -328,18 +329,18 @@ function syncUndo(){
 }
 async function undoStep(n){
   const [pok,pj]=await post(api('undo/preview'),{step:n});
-  if(!pok){alert(pj.error||'失败');await loadState();poll();return}
+  if(!pok){await meetAlert(pj.error||'失败',{title:'撤回失败'});await loadState();poll();return}
   const pl=pj.plan||{items:[],outside:[]};
   const lst=pl.items.map(i=>{const a=i.act==='删除'?'删除（这步新增的）':i.act==='还原'?'还原成改前':'撤不回，不动';return a+'  '+i.path}).join('\n');
   if(!confirm('撤回 '+pl.ai+' 的这一步？只动它自己记录里的这些文件：\n\n'+lst+(pl.outside.length?'\n\n项目外的文件撤不回：\n'+pl.outside.join('\n'):'')))return;
   const [ok,j]=await post(api('undo'),{step:n});
-  if(!ok)alert(j.error||'失败');
+  if(!ok)await meetAlert(j.error||'失败',{title:'撤回失败'});
   await loadState();poll();
 }
 async function toggleMode(to=(S&&S.mode==='work')?'discuss':'work'){
   if(S?.mode===to)return true;
   const [ok,j]=await post(api('mode'),{mode:to});
-  if(!ok)alert(j.error||'失败');
+  if(!ok)await meetAlert(j.error||'失败',{title:'切换模式失败'});
   await loadState();poll();
   return ok;
 }
@@ -395,7 +396,7 @@ async function openList(showTrash){
   if(document.getElementById('lHeaderClose'))document.getElementById('lHeaderClose').onclick=hideModal;
   document.getElementById('lClose').onclick=hideModal;
   document.getElementById('lTrash').onclick=()=>{const b=document.getElementById('trashBox');b.style.display=b.style.display==='none'?'block':'none'};
-  const act=async(url,body)=>{const [ok,jj]=await post(url,body);if(!ok){alert(jj.error||'失败');return false}return true};
+  const act=async(url,body)=>{const [ok,jj]=await post(url,body);if(!ok){await meetAlert(jj.error||'失败',{title:'操作失败'});return false}return true};
   mbox.querySelectorAll('[data-project-edit]').forEach(button=>{
     button.onclick=()=>{
       const project=projects.find(p=>p.id===button.dataset.projectEdit);
@@ -410,7 +411,7 @@ async function openList(showTrash){
       if(!confirm(msg))return;
       button.disabled=true;
       const [ok,res]=await post('/api/projects/delete',{id});
-      if(!ok){alert((res&&res.error)||'失败');button.disabled=false;return}
+      if(!ok){await meetAlert((res&&res.error)||'失败',{title:'删除失败'});button.disabled=false;return}
       const trashed=new Set((res&&res.trashed_rooms)||[]);
       if(RID&&trashed.has(RID)){
         hideModal();roomViewGeneration++;RID=null;resetRoomView();
@@ -489,13 +490,13 @@ function openAi(a){
     const rid=RID;reset.disabled=true;
     const [ok,j]=await post(api('session/reset'),{ai:a});
     if(rid!==RID)return;
-    if(!ok){alert(j.error||'重开失败');reset.disabled=false;return}
+    if(!ok){await meetAlert(j.error||'重开失败',{title:'重开失败'});reset.disabled=false;return}
     await loadState();poll();if(document.getElementById('aReset')===reset)openAi(a);
   };
   const c=document.getElementById('aCopy');if(c)c.onclick=()=>{copyText(x.cmd);c.textContent='已复制'};
   const t=document.getElementById('aToggle');if(t)t.onclick=async()=>{
     const [ok,j]=await post(api('handoff'),{ai:a,on:!x.handed_off});
-    if(!ok){alert(j.error||'失败');return}
+    if(!ok){await meetAlert(j.error||'失败',{title:'操作失败'});return}
     await loadState();poll();openAi(a);
   };
 }
@@ -514,11 +515,11 @@ function drawStops(){
 async function stopAi(a){
   const who=a||'会里的 AI';
   if(!confirm('强行打断 '+who+'？\n\n正在跑的立刻停掉，连同它起的命令（比如 git push）；它排着的也清掉。\n已经改了的文件不会自动还原，干活模式下可以按步骤撤回。'))return;
-  const [ok,j]=await post(api('stop'),a?{ai:a}:{});if(!ok)alert(j.error||'失败');poll();
+  const [ok,j]=await post(api('stop'),a?{ai:a}:{});if(!ok)await meetAlert(j.error||'失败',{title:'停止失败'});poll();
 }
 document.getElementById('bWrap').onclick=async()=>{
   if(!confirm('落盘？\n\nclaude 会把这场会议定下的结论写进工作文件夹里的文档（文件夹里有 wrapup 技能就照它做），然后 git 提交并推送。\n这一轮它有完整权限，不管现在是讨论还是干活模式。'))return;
-  const [ok,j]=await post(api('wrapup'));if(!ok)alert(j.error||'失败');setMeetingSide(false);poll();
+  const [ok,j]=await post(api('wrapup'));if(!ok)await meetAlert(j.error||'失败',{title:'落盘失败'});setMeetingSide(false);poll();
 };
 document.getElementById('bAgents').onclick=()=>{setMeetingSide(false);openAgents()};
 // ===== 正在改的文件（文件护栏）=====
@@ -537,15 +538,15 @@ function drawClaims(){
 claimList.onclick=async e=>{
   const b=e.target.closest('button[data-key]');if(!b)return;
   if(!confirm('强行放开这个文件？\n\n占着它的 AI 可能还在改；放开后别的 AI 就能同时改它了。'))return;
-  const [ok,j]=await post('/api/claims/release',{key:b.dataset.key});if(!ok)alert(j.error||'失败');await loadState();
+  const [ok,j]=await post('/api/claims/release',{key:b.dataset.key});if(!ok)await meetAlert(j.error||'失败',{title:'放开失败'});await loadState();
 };
 document.getElementById('cMine').onclick=async()=>{
   const t=prompt('你自己在手动改哪些文件？占住后 AI 改它们会被挡下。\n填完整路径，几个用换行或分号隔开：');
   if(!t||!t.trim())return;
   const mins=prompt('占多久（分钟，最多 240）？','60');if(mins===null)return;
   const [ok,j]=await post('/api/claims/mine',{paths:t.split(/[;\n]+/).map(x=>x.trim()).filter(Boolean),minutes:+mins||60});
-  if(!ok){alert(j.error||'失败');return}
-  if(j.blocked&&j.blocked.length)alert('这些现在被 AI 占着，没占上：\n'+j.blocked.map(x=>x.path+'（'+x.by+'）').join('\n'));
+  if(!ok){await meetAlert(j.error||'失败',{title:'占位失败'});return}
+  if(j.blocked&&j.blocked.length)await meetAlert('这些现在被 AI 占着，没占上：\n'+j.blocked.map(x=>x.path+'（'+x.by+'）').join('\n'),{title:'部分文件被占用'});
   await loadState();
 };
 
@@ -577,7 +578,7 @@ async function loadTools(a,x){
     const skills_off=val('#tSkill').filter(i=>!i.disabled&&!i.checked).map(i=>i.dataset.id);
     const [ok,j]=await post(url,{ai:a,tools:{mcp,plugins,skills_off}});
     if(!current())return;
-    if(!ok){alert(j.error||'失败');return}
+    if(!ok){await meetAlert(j.error||'失败',{title:'保存失败'});return}
     if(typeof window!=='undefined'&&(window.AnYHarness||window.CojamHarness)&&typeof (window.AnYHarness||window.CojamHarness).invalidateRoomTools==='function'){
       (window.AnYHarness||window.CojamHarness).invalidateRoomTools(rid,a);
     }

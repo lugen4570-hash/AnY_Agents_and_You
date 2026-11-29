@@ -1,0 +1,127 @@
+const fs = require('node:fs');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
+const { setTimeout: delay } = require('node:timers/promises');
+
+function locateCore(app) {
+  const root = path.resolve(__dirname, '..');
+  const cwd = app.isPackaged ? path.join(process.resourcesPath, 'core') : root;
+  const script = path.join(root, 'roundtable.py');
+  const executable = path.join(cwd, process.platform === 'win32' ? 'AnYCore.exe' : 'AnYCore');
+  const support = path.join(app.getPath('home'), 'Library', 'Application Support');
+  const macData = path.join(support, 'AnY');
+  const legacyMacData = path.join(support, 'Cojam');
+  const windowsData = path.join(path.dirname(process.execPath), 'data');
+  const portable = process.env.PORTABLE_EXECUTABLE_DIR;
+  const defaultData = !app.isPackaged ? path.join(root, 'data')
+    : portable ? path.join(portable, 'data')
+    : process.platform === 'darwin' ? (!fs.existsSync(macData) && fs.existsSync(legacyMacData) ? legacyMacData : macData)
+    : windowsData;
+  const versionFile = app.isPackaged
+    ? path.join(process.resourcesPath, 'version.py') : path.join(root, 'bridge', 'version.py');
+  return {
+    cwd,
+    executable: app.isPackaged ? executable : (process.env.ROUNDTABLE_PYTHON?.trim() ||
+      (process.platform === 'win32' ? 'python' : 'python3')),
+    args: app.isPackaged ? [] : [script],
+    install: app.isPackaged ? executable : root,
+    data: path.resolve(cwd, process.env.ROUNDTABLE_LOG_DIR || defaultData),
+    versionFile,
+  };
+}
+
+function samePath(left, right) {
+  if (!left || !right) return false;
+  const normalize = value => {
+    const canonical = fs.realpathSync.native(value);
+    return process.platform === 'win32' ? canonical.toLowerCase() : canonical;
+  };
+  try { return normalize(left) === normalize(right); }
+  catch { return false; }
+}
+
+function createCore(app) {
+  const location = locateCore(app);
+  const port = Number(process.env.ROUNDTABLE_PORT || '8765');
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error('AnY 本机端口无效。');
+  const origin = `http://127.0.0.1:${port}`;
+  let token = '';
+  let child;
+  let childError;
+
+  function request(route, options = {}) {
+    // Assign pathname/search independently so a route can never replace the core origin.
+    const url = new URL(origin + route);
+    if (url.origin !== origin || !route.startsWith('/')) throw Error('AnY 本机请求地址无效。');
+    const headers = new Headers(options.headers);
+    if (token) headers.set('X-RT-Token', token);
+    return fetch(url, { ...options, headers, redirect: 'error',
+      signal: options.signal || AbortSignal.timeout(3000) });
+  }
+
+  async function identity() {
+    let response;
+    try {
+      response = await request('/api/server/info', { signal: AbortSignal.timeout(750) });
+    } catch (error) {
+      if (error.cause?.code === 'ECONNREFUSED') return null;
+      throw Error(`无法连接本机端口 ${port}，请检查是否被其他程序占用。`);
+    }
+    if (!response.ok) throw Error(`本机端口 ${port} 已被其他程序占用。`);
+    const info = await response.json().catch(() => null);
+    if (info?.app !== 'AI Bridge') throw Error(`本机端口 ${port} 已被其他程序占用。`);
+    return info;
+  }
+
+  async function connect() {
+    token = '';
+    const versionText = fs.readFileSync(location.versionFile, 'utf8');
+    const version = /^VERSION\s*=\s*"([^"]+)"/m.exec(versionText)?.[1];
+    const revision = Number(/^API_REVISION\s*=\s*(\d+)/m.exec(versionText)?.[1]);
+    let info = await identity();
+    if (!info) {
+      if (!child) {
+        childError = null;
+        child = spawn(location.executable, location.args, {
+          cwd: location.cwd, windowsHide: true, stdio: 'ignore',
+          env: { ...process.env, ROUNDTABLE_NO_BROWSER: '1',
+            ROUNDTABLE_OWNER_LIFECYCLE: '1', ROUNDTABLE_LOG_DIR: location.data },
+        });
+        child.once('error', error => { childError = error; child = null; });
+        child.once('exit', () => { child = null; });
+      }
+      const deadline = Date.now() + 30000;
+      while (!info && Date.now() < deadline) {
+        if (childError) throw Error(`无法启动 AnY 本机核心。 ${childError.message}`);
+        await delay(250);
+        info = await identity();
+      }
+      if (!info) throw Error('AnY 本机核心启动超时。请查看日志后重试。');
+    }
+    if (!version || !Number.isSafeInteger(revision) || info.version !== version || info.api_revision !== revision) {
+      throw Error('本机核心版本与桌面端不一致。请先退出旧版 AnY，再重试。');
+    }
+    const page = await request('/');
+    const credential = page.ok && /name="rt-token" content="([a-zA-Z0-9_-]+)"/.exec(await page.text())?.[1];
+    if (!credential || credential === '__RT_TOKEN__') throw Error('无法验证本机核心身份。');
+    const response = await request('/api/server/runtime', { headers: { 'X-RT-Token': credential } });
+    const runtime = response.ok && await response.json();
+    if (!samePath(runtime?.install, location.install) || !samePath(runtime?.data, location.data)) {
+      throw Error('端口上已有另一份 AnY。请先退出它，再打开当前桌面应用。');
+    }
+    token = credential;
+  }
+
+  async function lease(tab, action) {
+    const response = await request('/api/ui/session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tab, action, instance: tab }),
+    });
+    if (!response.ok) throw Error('无法连接本机核心，请重试。');
+  }
+
+  return { connect, lease, request, origin, log: path.join(location.data, 'bridge.log') };
+}
+
+module.exports = { createCore };

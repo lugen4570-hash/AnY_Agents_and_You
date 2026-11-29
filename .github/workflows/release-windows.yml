@@ -26,8 +26,6 @@ jobs:
         with:
           ref: ${{ inputs.source_tag || github.ref }}
 
-      - uses: dtolnay/rust-toolchain@stable
-
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -38,10 +36,6 @@ jobs:
 
       - name: Install Python build and check tools
         run: python -m pip install pyinstaller pillow mypy ruff
-
-      - name: Run Rust desktop shell tests
-        working-directory: desktop_tauri/src-tauri
-        run: cargo test --locked
 
       - name: Run static checks and core Python regression suites
         run: |
@@ -73,71 +67,34 @@ jobs:
           }
           "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
-      - name: Build Windows core (onefile + onedir) and Tauri 2 desktop shell
+      - name: Build Windows core and the Electron installer test build
         run: |
           .\build_exe.ps1
           if ($LASTEXITCODE -ne 0) { throw 'Windows core build failed' }
-          .\build_desktop.ps1
-          if ($LASTEXITCODE -ne 0) { throw 'Windows desktop shell build failed' }
-          python packaging/build_release.py
+          .\build_electron.ps1 -TestBuild
+          if ($LASTEXITCODE -ne 0) { throw 'Electron desktop test build failed' }
 
-      - name: Compile TEST_BUILD and production installers and sign before hashing
+      - name: Verify Electron startup, recovery, and installer data retention
+        run: |
+          npm.cmd --prefix desktop_electron run test:smoke
+          if ($LASTEXITCODE -ne 0) { throw 'Electron smoke test failed' }
+          $ver = "${{ steps.meta.outputs.version }}"
+          node desktop_electron/tests/install-windows.cjs "dist/AnY-Setup-$ver-test.exe"
+          if ($LASTEXITCODE -ne 0) { throw 'Electron installer test failed' }
+
+      - name: Build and verify production artifacts
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path -LiteralPath $iscc)) { throw "Inno Setup 6 missing" }
-          & $iscc /Q /DTEST_BUILD packaging/any-desktop.iss
-          if ($LASTEXITCODE -ne 0) { throw "TEST_BUILD ISCC failed" }
-          & $iscc /Q packaging/any-desktop.iss
+          $ver = "${{ steps.meta.outputs.version }}"
+          & $iscc /Q /DELECTRON_DESKTOP "/DMyAppVersion=$ver" packaging/any-desktop.iss
           if ($LASTEXITCODE -ne 0) { throw "Production ISCC failed" }
-          $ver = "${{ steps.meta.outputs.version }}"
           .\sign_exe.ps1 -ExePath "dist/AnY-Setup-$ver.exe"
-
-      - name: Verify TEST_BUILD install, _internal cleanup, and data retention
-        run: |
-          $ver = "${{ steps.meta.outputs.version }}"
-          $testDir = Join-Path $env:RUNNER_TEMP "any-ci-test"
-          New-Item -ItemType Directory -Force -Path (Join-Path $testDir "data") | Out-Null
-          Set-Content -LiteralPath (Join-Path $testDir "data/sentinel.txt") -Value "keep" -Encoding utf8
-          $setup = (Resolve-Path "dist/AnY-Setup-$ver-test.exe").Path
-          $p = Start-Process -FilePath $setup -ArgumentList @("/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/DIR=$testDir") -Wait -PassThru -WindowStyle Hidden
-          if ($p.ExitCode -ne 0) { throw "TEST_BUILD install failed: $($p.ExitCode)" }
-          if ((Get-FileHash "$testDir/AnY.exe").Hash -ne (Get-FileHash "dist/AnYDesktop.exe").Hash) { throw "Desktop shell mismatch" }
-          if ((Get-FileHash "$testDir/AnYCore.exe").Hash -ne (Get-FileHash "dist/AnYCore/AnYCore.exe").Hash) { throw "Core mismatch" }
-          if (-not (Test-Path "$testDir/_internal/index.html")) { throw "Missing _internal payload" }
-          if (-not (Test-Path "$testDir/data/sentinel.txt")) { throw "Data lost on install" }
-          # A running image may be renamed on Windows. Guard against deleting its runtime.
-          $env:ROUNDTABLE_PORT = "19565"
-          $env:ROUNDTABLE_NO_BROWSER = "1"
-          $env:ROUNDTABLE_OWNER_LIFECYCLE = "0"
-          $core = Start-Process -FilePath "$testDir/AnYCore.exe" -WorkingDirectory $testDir -WindowStyle Hidden -PassThru
-          try {
-            $ready = $false
-            for ($i = 0; $i -lt 60; $i++) {
-              try { $null = Invoke-RestMethod "http://127.0.0.1:19565/api/server/info" -TimeoutSec 1; $ready = $true; break } catch { Start-Sleep -Milliseconds 250 }
-            }
-            if (-not $ready) { throw "Core did not start for installer lock test" }
-            $sentinel = Join-Path $testDir "_internal/install-must-not-delete.txt"
-            Set-Content -LiteralPath $sentinel -Value "runtime must survive blocked install"
-            $blocked = Start-Process -FilePath $setup -ArgumentList @("/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/NOCLOSEAPPLICATIONS","/DIR=$testDir") -Wait -PassThru -WindowStyle Hidden
-            if ($blocked.ExitCode -eq 0 -or $core.HasExited -or -not (Test-Path -LiteralPath $sentinel)) { throw "Running-core install protection failed" }
-            $blockedUninstall = Start-Process -FilePath "$testDir/unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait -PassThru -WindowStyle Hidden
-            if ($blockedUninstall.ExitCode -eq 0 -or $core.HasExited -or -not (Test-Path -LiteralPath $sentinel)) { throw "Running-core uninstall protection failed" }
-            $page = Invoke-WebRequest "http://127.0.0.1:19565/" -UseBasicParsing -TimeoutSec 5
-            if ($page.Content -notmatch 'name="rt-token" content="([^"]+)"') { throw "Packaged owner page did not load" }
-            $null = Invoke-RestMethod "http://127.0.0.1:19565/api/server/exit" -Method Post -ContentType 'application/json' -Body '{}' -Headers @{'X-RT-Token'=$Matches[1]} -TimeoutSec 5
-            if (-not $core.WaitForExit(15000) -or $core.ExitCode -ne 0) { throw "Packaged core did not exit normally" }
-          } finally {
-            if (-not $core.HasExited) { $core.Kill(); $core.WaitForExit() }
-          }
-          $u = Start-Process -FilePath "$testDir/unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait -PassThru -WindowStyle Hidden
-          if ($u.ExitCode -ne 0 -or (Test-Path "$testDir/_internal") -or -not (Test-Path "$testDir/data/sentinel.txt")) {
-            throw "Uninstall failed or data lost"
-          }
-
-      - name: Generate final report and hashes after signing and validation
-        run: |
-          '{"rust_tests":true,"python_regression":true,"static_checks":true,"installer_data_retention":true,"running_core_install_protection":true,"core_start_exit":true,"cli_managed_python":true,"native_interaction_smoke":"requires desktop verification"}' | Set-Content -LiteralPath "$env:RUNNER_TEMP/any-validation.json" -Encoding utf8NoBOM
-          python packaging/build_report.py --validation "$env:RUNNER_TEMP/any-validation.json"
+          if ($LASTEXITCODE -ne 0) { throw "Installer signing failed" }
+          python packaging/build_release.py --electron
+          if ($LASTEXITCODE -ne 0) { throw "Artifact assembly failed" }
+          '{"electron_window_smoke":true,"python_regression":true,"static_checks":true,"installer_data_retention":true,"running_install_and_uninstall_protection":true,"cli_managed_python":true}' | Set-Content -LiteralPath "$env:RUNNER_TEMP/any-validation.json" -Encoding utf8NoBOM
+          python packaging/build_report.py --electron --validation "$env:RUNNER_TEMP/any-validation.json"
 
       - uses: actions/upload-artifact@v4
         with:

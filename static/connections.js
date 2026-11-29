@@ -1,5 +1,7 @@
 // Guided onboarding. Credentials stay in this modal's memory and never in localStorage.
 let connectionWizard = null, connectionSequence = 0;
+const connConfirm = (m, o) => typeof uiConfirm === 'function' ? uiConfirm(m, o) : Promise.resolve(confirm(m));
+function connectionBrowserOrigin(){return document.querySelector('meta[name=any-browser-origin]')?.content||location.origin;}
 async function checkConnectionBackend(signal) {
   let info;
   try {
@@ -7,7 +9,7 @@ async function checkConnectionBackend(signal) {
     if (!response.ok) throw Error();
     info = await response.json();
   } catch (e) { if (signal && signal.aborted) throw e; throw Error('无法连接 AnY 后台，请重新打开 AnY 后重试。'); }
-  if (info.app !== 'AI Bridge' || info.version !== '2.8.44' || info.api_revision !== 3)
+  if (info.app !== 'AI Bridge' || info.version !== '2.8.45' || info.api_revision !== 3)
     throw Error('界面与后台版本不一致。请重新打开最新的 AnY，再刷新此页面。');
   return info;
 }
@@ -24,10 +26,16 @@ function connectionDefaultBase(type, info, origin) {
   // When already using a remote address, it is the only address known to
   // work from this device; replacing it with the server's LAN breaks tunnels.
   if (!isLoopbackHost(host)) return origin;
-  // 在本机打开页面时给别的设备生成地址：同一个 WiFi 最常用，默认局域网。
-  // 没有局域网地址（或对方在外部网络）才用 Tailscale。
-  if (type === 'mydevice') return (info && info.lan_url) || (info && info.tailscale_url) || origin;
-  return (info && (info.lan_url || info.tailscale_url)) || origin;
+  const serve = info && info.tailscale_serve_url;
+  const ts = info && info.tailscale_url;
+  const lan = info && info.lan_url;
+  // 优先自动选择 HTTPS 入口（如 Tailscale HTTPS），不再默认走明文 HTTP。
+  for (const candidate of [serve, ts, lan]) {
+    if (candidate && candidate.startsWith('https://')) return candidate;
+  }
+  // 都没有 HTTPS 时：同 WiFi 默认局域网，没有局域网才用 Tailscale。
+  if (type === 'mydevice') return lan || ts || origin;
+  return lan || ts || origin;
 }
 function connectionBaseWarning(base) {
   try {
@@ -101,23 +109,39 @@ async function renderDeviceSetup(w) {
   const custom = document.getElementById('connDeviceCustomBase');
   const hint = document.getElementById('connDeviceBaseHint');
   const options = [];
-  if (w.info && w.info.lan_url) options.push([w.info.lan_url, '局域网（同一个 WiFi）']);
-  if (w.info && w.info.tailscale_url) options.push([w.info.tailscale_url, 'Tailscale（对方也登录同一 Tailscale）']);
-  options.push([location.origin, '当前地址（仅这台电脑）']);
+  if (w.info && w.info.tailscale_serve_url) options.push([w.info.tailscale_serve_url, 'Tailscale HTTPS（推荐，免端口加密直连）']);
+  if (w.info && w.info.lan_url) {
+    const label = w.info.lan_url.startsWith('https://')
+      ? '局域网 HTTPS（同一个 WiFi）'
+      : '局域网 HTTP（同一个 WiFi，未加密）';
+    options.push([w.info.lan_url, label]);
+  }
+  if (w.info && w.info.tailscale_url) {
+    const label = w.info.tailscale_url.startsWith('https://')
+      ? 'Tailscale HTTPS（加密访问）'
+      : 'Tailscale（对方也登录同一 Tailscale）';
+    options.push([w.info.tailscale_url, label]);
+  }
+  options.sort((a, b) => (b[0].startsWith('https://') ? 1 : 0) - (a[0].startsWith('https://') ? 1 : 0));
+  options.push([connectionBrowserOrigin(), '当前地址（仅这台电脑）']);
   select.innerHTML = options.map(([value, label]) => '<option value="' + esc(value) + '">' + esc(label) + '</option>').join('')
     + '<option value="__custom__">自定义 HTTPS 地址</option>';
   const known = options.some(([value]) => value === w.base);
   select.value = known ? w.base : '__custom__';
   custom.value = known ? '' : w.base;
   custom.hidden = known;
-  // 页面开在本机回环地址时，8765 只有这台电脑能打开；设备链接换成
-  // 局域网（8766）或 Tailscale（8767）是正常的，不说清楚会以为出了错。
-  const localOpen = isLoopbackHost(hostFromUrl(location.origin));
+  // 页面开在本机回环地址时，8765 只有这台电脑能打开；设备链接优先使用 HTTPS
+  // 或 Tailscale/局域网地址，不说清楚会以为出了错。
+  const localOpen = isLoopbackHost(hostFromUrl(connectionBrowserOrigin()));
+  const hasHttps = options.some(([value]) => value.startsWith('https://'));
   const showHint = () => {
     const issue = connectionBaseWarning(w.base);
-    hint.textContent = issue || (localOpen
-      ? '本机界面用的 ' + new URL(location.origin).host + ' 只有这台电脑能打开；手机 / 其他设备请选局域网地址（同一个 WiFi），人在外面时选 Tailscale。'
-      : '用要接入的设备扫描二维码或打开链接。只发给可信设备。');
+    const httpNonLoopback = w.base && w.base.startsWith('http://') && !isLoopbackHost(hostFromUrl(w.base));
+    hint.textContent = issue || (httpNonLoopback && hasHttps
+      ? '当前选的是明文 HTTP 地址；建议改用上方的 HTTPS 地址，可避免浏览器提示「不安全」并保护凭证。'
+      : (localOpen
+        ? '本机界面用的 ' + new URL(connectionBrowserOrigin()).host + ' 只有这台电脑能打开；手机 / 其他设备优先选 HTTPS（Tailscale），或同一 WiFi 下的局域网地址。'
+        : '用要接入的设备扫描二维码或打开链接。只发给可信设备。'));
     hint.classList.toggle('warn', !!issue);
   };
   select.onchange = () => {
@@ -134,31 +158,164 @@ async function renderDeviceSetup(w) {
     if (!wizardCurrent(w) || w.type !== 'mydevice' || w.step !== 2) return;
     w.account = data.account;
     w.devices = data.devices || [];
+    w.rooms = data.rooms || [];
     renderDeviceList(w);
   } catch (error) {
     const list = document.getElementById('connDeviceList');
     if (wizardCurrent(w) && list) list.textContent = error.message;
   }
 }
+function deviceCanManageLocally() {
+  return typeof agCat === 'undefined' || !agCat || agCat.local_workspace !== false;
+}
+function deviceStatusText(device) {
+  const seen = (device.last_seen || device.created || 0) * 1000;
+  const online = device.online ? '在线' : (seen ? '最近在线 ' + new Date(seen).toLocaleString() : '尚未接入');
+  return online + ' · @' + device.id;
+}
+function renderOwnerDevicesList(box, devices, rooms, options) {
+  if (!box) return;
+  const opts = options || {};
+  const list = Array.isArray(devices) ? devices : [];
+  const local = deviceCanManageLocally();
+  const roomHint = count => count ? '已授权 ' + count + ' 个会话派活' : '未授权已有会话派活';
+  const badge = (text, accent) => '<span class="ext-badge' + (accent ? ' on' : '') + '">' + esc(text) + '</span>';
+  const banner = local ? '' : '<p class="hint connection-base-warning">当前在已连接设备上查看；修改设备配置或撤销设备请在运行 AnY 的电脑上进行。</p>';
+  box.innerHTML = banner + (list.map(device => {
+    const grantedCount = Array.isArray(device.dispatch_rooms) ? device.dispatch_rooms.length : 0;
+    const badges = [
+      device.current ? badge('当前设备', true) : '',
+      badge(device.default_dispatch ? '新会话默认派活' : '新会话需授权', !!device.default_dispatch),
+      badge(roomHint(grantedCount), grantedCount > 0),
+    ].filter(Boolean).join('');
+    const actions = '<button type="button" data-device-config="' + esc(device.id) + '">配置</button>'
+      + (device.current ? '' : '<button type="button" data-device-revoke="' + esc(device.id) + '"' + (local ? '' : ' disabled title="请在运行 AnY 的电脑上撤销设备"') + '>撤销</button>');
+    return '<div class="connection-device"><div class="connection-device-main"><div class="connection-device-title"><b>' + esc(device.label) + '</b><div class="connection-device-badges">' + badges + '</div></div><small>'
+      + esc(deviceStatusText(device)) + '</small></div><div class="connection-device-actions">' + actions + '</div></div>';
+  }).join('') || '<p class="hint">还没有接入其他设备。</p>');
+  if (typeof box.querySelectorAll !== 'function') return;
+  box.querySelectorAll('[data-device-config]').forEach(button => {
+    button.onclick = () => {
+      const target = list.find(item => item.id === button.dataset.deviceConfig);
+      if (!target) return;
+      if (typeof opts.onConfigure === 'function') opts.onConfigure(target, rooms || []);
+      else openOwnerDeviceConfig(target, rooms || [], opts);
+    };
+  });
+  box.querySelectorAll('[data-device-revoke]').forEach(button => {
+    button.onclick = () => {
+      if (typeof opts.onRevoke === 'function') opts.onRevoke(button.dataset.deviceRevoke);
+    };
+  });
+}
+function openOwnerDeviceConfig(device, rooms, options) {
+  if (!device) return;
+  const opts = options || {};
+  const local = deviceCanManageLocally();
+  const granted = new Set(Array.isArray(device.dispatch_rooms) ? device.dispatch_rooms : []);
+  const availableRooms = (Array.isArray(rooms) ? rooms : []).filter(r => !r.archived || granted.has(r.id));
+  const canBack = typeof opts.onBack === 'function' || (typeof hasModalBack === 'function' && hasModalBack());
+  const goBack = () => {
+    if (typeof opts.onBack === 'function') opts.onBack();
+    else if (typeof popModalBack === 'function' && hasModalBack()) popModalBack();
+    else hideModal();
+  };
+  const roomRows = availableRooms.map(room => {
+    const tags = [room.standalone ? '独立会话' : '', room.archived ? '已归档' : ''].filter(Boolean).join(' · ');
+    return '<label><input type="checkbox" data-device-room="' + esc(room.id) + '"' + (granted.has(room.id) ? ' checked' : '') + (local ? '' : ' disabled') + '><span>' + esc(room.title || room.id) + (tags ? ' <small>(' + esc(tags) + ')</small>' : '') + '</span></label>';
+  }).join('');
+  showModal(
+    '<div class="connection-heading">'
+    + (canBack ? '<button type="button" class="modal-back" id="devCfgBack">← 返回</button>' : '')
+    + '<h3>配置设备 · ' + esc(device.label) + '</h3>'
+    + '<button type="button" id="devCfgClose" aria-label="关闭">&times;</button></div>'
+    + '<p class="hint">' + esc(deviceStatusText(device)) + '</p>'
+    + (local ? '' : '<p class="hint connection-base-warning">请在运行 AnY 的电脑上修改设备名称与派活权限。</p>')
+    + '<div class="device-config-section"><label>设备名称<input id="devCfgLabel" maxlength="40" value="' + esc(device.label) + '"' + (local ? '' : ' disabled') + '></label>'
+    + '<label class="contact-pick"><input type="checkbox" id="devCfgDefaultDispatch"' + (device.default_dispatch ? ' checked' : '') + (local ? '' : ' disabled') + '><span>新建会话时默认允许这台设备派活和审批</span></label>'
+    + '<p class="hint">开启后，以后在本机新建的会话都会自动允许这台设备切换模式、@ 成员派活及确认工具审批。</p></div>'
+    + '<div class="device-config-section"><div class="device-rooms-head"><h4>已有会话的派活权限</h4>'
+    + (availableRooms.length && local ? '<button type="button" class="perm-bulk-btn" id="devCfgRoomsToggle"></button>' : '')
+    + '</div><p class="hint">勾选这台设备可直接派活和审批的已有会话；未勾选的会话只可查看和发普通消息。</p>'
+    + '<div class="perm-grid" id="devCfgRooms">' + (roomRows || '<p class="hint">当前没有可配置的会话。</p>') + '</div></div>'
+    + '<p id="devCfgError" class="ext-error" role="alert"></p>'
+    + '<div class="btns"><button type="button" id="devCfgCancel">' + (local ? '取消' : '关闭') + '</button>'
+    + (local ? '<button type="button" class="pri" id="devCfgSave">保存配置</button>' : '') + '</div>'
+  );
+  if (document.getElementById('devCfgBack')) document.getElementById('devCfgBack').onclick = goBack;
+  if (document.getElementById('devCfgClose')) document.getElementById('devCfgClose').onclick = hideModal;
+  if (document.getElementById('devCfgCancel')) document.getElementById('devCfgCancel').onclick = goBack;
+  const roomChecks = () => [...document.querySelectorAll('#devCfgRooms input[data-device-room]')];
+  const toggleBtn = document.getElementById('devCfgRoomsToggle');
+  const syncToggle = () => {
+    if (!toggleBtn) return;
+    const inputs = roomChecks();
+    const allOn = inputs.length > 0 && inputs.every(input => input.checked);
+    toggleBtn.classList.toggle('on', allOn);
+    toggleBtn.setAttribute('aria-pressed', String(allOn));
+    toggleBtn.textContent = allOn ? '✓ 已全选（点击全取消）' : '一键全选（' + inputs.filter(i => i.checked).length + '/' + inputs.length + '）';
+  };
+  if (toggleBtn) {
+    syncToggle();
+    toggleBtn.onclick = () => {
+      const inputs = roomChecks();
+      const allOn = inputs.length > 0 && inputs.every(input => input.checked);
+      inputs.forEach(input => { input.checked = !allOn; });
+      syncToggle();
+    };
+    roomChecks().forEach(input => { input.onchange = syncToggle; });
+  }
+  const saveBtn = document.getElementById('devCfgSave');
+  if (saveBtn) {
+    saveBtn.onclick = async () => {
+      const errEl = document.getElementById('devCfgError');
+      const labelEl = document.getElementById('devCfgLabel');
+      const defEl = document.getElementById('devCfgDefaultDispatch');
+      const label = (labelEl ? labelEl.value : '').trim();
+      if (!label) {
+        if (errEl) errEl.textContent = '请填写设备名称';
+        if (labelEl) labelEl.focus();
+        return;
+      }
+      if (errEl) errEl.textContent = '';
+      saveBtn.disabled = true;
+      const [ok, res] = await post('/api/devices/config', {
+        id: device.id,
+        label,
+        default_dispatch: !!(defEl && defEl.checked),
+        dispatch_rooms: roomChecks().filter(input => input.checked).map(input => input.dataset.deviceRoom),
+      });
+      if (!ok) {
+        if (errEl) errEl.textContent = (res && res.error) || '保存失败';
+        saveBtn.disabled = false;
+        return;
+      }
+      if (typeof refreshContacts === 'function') await refreshContacts();
+      if (typeof loadState === 'function') await loadState();
+      if (typeof opts.onSaved === 'function') await opts.onSaved(res.device);
+      else goBack();
+    };
+  }
+}
 function renderDeviceList(w) {
   const box = document.getElementById('connDeviceList');
   if (!box) return;
-  box.innerHTML = (w.devices || []).map(device =>
-    '<div class="connection-device"><span><b>' + esc(device.label) + '</b><small>'
-    + (device.online ? '在线' : '最近在线 ' + new Date((device.last_seen || device.created) * 1000).toLocaleString())
-    + ' · @' + esc(device.id) + '</small></span>'
-    + (device.current ? '<small>当前设备</small>' : '<button data-device-revoke="' + esc(device.id) + '">撤销</button>')
-    + '</div>').join('') || '<p class="hint">还没有接入其他设备。</p>';
-  box.querySelectorAll('[data-device-revoke]').forEach(button => {
-    button.onclick = () => revokeDevice(w, button.dataset.deviceRevoke);
+  renderOwnerDevicesList(box, w.devices || [], w.rooms || [], {
+    onConfigure: device => {
+      const snapshot = snapshotConnectionWizard(w);
+      if (typeof pushModalBack === 'function') pushModalBack(() => restoreConnectionWizard(snapshot));
+      openOwnerDeviceConfig(device, w.rooms || []);
+    },
+    onRevoke: id => revokeDevice(w, id),
   });
 }
 async function revokeDevice(w, id) {
-  if (!confirm('撤销后，这台设备下次请求就会失去完整界面。继续？')) return;
+  if (!await connConfirm('撤销后，这台设备下次请求就会失去完整界面。继续？', {title:'撤销设备',confirmText:'撤销设备',danger:true})) return;
   const [ok, data] = await post('/api/devices/revoke', {id});
   if (!ok) return wizardError(data.error || '撤销失败');
   const [listOk, listing] = await connectionGet('/api/devices');
-  if (listOk) { w.devices = listing.devices || []; renderDeviceList(w); }
+  if (listOk) { w.devices = listing.devices || []; w.rooms = listing.rooms || []; renderDeviceList(w); }
+  if (typeof refreshContacts === 'function') await refreshContacts();
 }
 async function generateDeviceCode(w) {
   if (w.busy) return;
@@ -175,15 +332,16 @@ async function generateDeviceCode(w) {
   setConnectionBusy(w, true);
   try {
     const [ok, data] = await post('/api/devices/link', {
-      label: connectionDeviceName(w.form.deviceName), base: w.base
+      label: connectionDeviceName(w.form.deviceName), base: w.base,
+      default_dispatch: Boolean(document.getElementById('connDeviceDefaultDispatch')?.checked),
     });
     if (!ok) throw Error(data.error || '生成失败');
     const issue = connectionBaseWarning(w.base);
     const box = document.getElementById('connDeviceResult');
     box.innerHTML = '<div class="connection-evidence success"><b>✓ 个人设备链接已生成</b>'
       + '<p id="connDeviceLinkStatus">此链接可重复使用，直到你撤销设备。请复制并保存，只发给你信任的设备；持有链接的人可使用你的身份。</p></div>'
-      + (isLoopbackHost(hostFromUrl(location.origin))
-        ? '<p class="hint">链接里的地址和你在本机用的 ' + esc(new URL(location.origin).host) + ' 不同是正常的：本机入口只给这台电脑用，其他设备走局域网或 Tailscale 入口。</p>'
+      + (isLoopbackHost(hostFromUrl(connectionBrowserOrigin()))
+        ? '<p class="hint">链接里的地址和你在本机用的 ' + esc(new URL(connectionBrowserOrigin()).host) + ' 不同是正常的：本机入口只给这台电脑用，其他设备走局域网或 Tailscale 入口。</p>'
         : '')
       + (issue ? '<p class="hint connection-base-warning">' + esc(issue) + ' 先换一个设备能打开的地址。</p>'
                : '<div id="connQr" class="connection-qr" aria-label="设备接入二维码"></div>')
@@ -232,7 +390,7 @@ async function startConnectionWizard(id, type) {
   stopConnectionWizard();
   document.body.classList.remove('nav-open');
   const w = {seq: ++connectionSequence, step: 1, type: ['ai', 'external'].includes(type) ? '' : type || '',
-    page: type === 'ai' ? 'harness' : type === 'external' ? 'device' : 'entry', device: type === 'external' ? 'remote' : 'local', id: id || '', token: '', base: location.origin,
+    page: type === 'ai' ? 'harness' : type === 'external' ? 'device' : 'entry', device: type === 'external' ? 'remote' : 'local', id: id || '', token: '', base: connectionBrowserOrigin(),
     form: {}, status: null, busy: false, permissions: connectionDefaultPermissions()};
   connectionWizard = w;
   w.controller = new AbortController();
@@ -260,7 +418,7 @@ async function startConnectionWizard(id, type) {
       }
     } else if (w.type) w.step = 2;
     w.info = info;
-    w.base = connectionDefaultBase(w.page === 'device' ? 'external' : w.type, info, location.origin);
+    w.base = connectionDefaultBase(w.page === 'device' ? 'external' : w.type, info, connectionBrowserOrigin());
     renderConnectionWizard();
   } catch (e) {
     if (connectionWizard !== w) return;
@@ -327,7 +485,7 @@ function connectionChoices(w, title, hint, choices, select) {
 function connectionGo(w, page) { w.page = page; renderConnectionWizard(); }
 function connectionSetup(w, type, memberMode) {
   w.type = type; w.memberMode = memberMode; w.step = 2;
-  if (type === 'user' || w.device !== 'remote') w.base = connectionDefaultBase(type === 'external' ? '' : type, w.info, location.origin);
+  if (type === 'user' || w.device !== 'remote') w.base = connectionDefaultBase(type === 'external' ? '' : type, w.info, connectionBrowserOrigin());
   renderConnectionWizard();
 }
 function renderConnectionDevice(w) {
@@ -362,7 +520,7 @@ function renderConnectionWizard() {
     } else if (w.page === 'harness') {
       connectionChoices(w, 'Harness 在哪里运行？', '选择运行 Harness 的设备。', ['local', 'external'].map(id => [id, CONNECTION_TYPES[id]]), type => {
         w.device = type === 'external' ? 'remote' : 'local';
-        w.base = connectionDefaultBase(type, w.info, location.origin);
+        w.base = connectionDefaultBase(type, w.info, connectionBrowserOrigin());
         connectionGo(w, w.device === 'remote' ? 'device' : 'kind');
       });
     } else {
@@ -439,6 +597,7 @@ function renderConnectionSetup(w) {
       + '<label>设备名称<input id="connDeviceName" maxlength="40" placeholder="例如：我的 iPhone" value="' + esc(w.form.deviceName || '') + '"></label>'
       + '<label>接入地址<select id="connDeviceBase"></select></label><input id="connDeviceCustomBase" type="url" placeholder="https://example.ts.net" aria-label="自定义接入地址" hidden>'
       + '<p class="hint" id="connDeviceBaseHint"></p>'
+      + '<label class="contact-pick"><input type="checkbox" id="connDeviceDefaultDispatch"><span>新建会话时默认允许这台设备派活和审批</span></label>'
       + '<button id="connDeviceCreate" class="pri">生成个人设备链接</button>'
       + '<div id="connDeviceResult"></div>'
       + '<h4>已接入的设备</h4><div id="connDeviceList">正在读取…</div>';
@@ -573,7 +732,7 @@ function renderConnectionSetup(w) {
   }
   const generate = document.getElementById('connGenerate'); if (generate) generate.onclick = () => generateConnection(w);
   const revoke = document.getElementById('connRevoke'); if (revoke) revoke.onclick = async () => {
-    if (w.busy || !confirm('撤销后，此联系人的现有密钥和邀请立即失效，继续？')) return;
+    if (w.busy || !await connConfirm('撤销后，此联系人的现有密钥和邀请立即失效，继续？', {title:'撤销密钥',confirmText:'撤销密钥',danger:true})) return;
     setConnectionBusy(w, true);
     try { const [ok, j] = await post('/api/contacts/key', {id:w.id, revoke:true}); if (!ok) throw Error(j.error || '撤销失败'); if (wizardCurrent(w)) { w.token = ''; w.member = {automatic:false}; w.status = {state:'unconfigured', label:'密钥已撤销', has_key:false}; renderConnectionWizard(); } }
     catch (e) { if (wizardCurrent(w)) wizardError(e.message); }
@@ -709,7 +868,7 @@ function validConnectionBase(base) {
 async function generateConnection(w) {
   if (w.busy) return; wizardError(''); captureConnectionForm(w);
   if (!validConnectionBase(w.base)) { wizardError('请填写 AnY 根地址，例如 http://127.0.0.1:8765 或 https://bridge.example.com'); return; }
-  if ((w.status && w.status.has_key || w.token) && !confirm('重新生成会使这个联系人的旧密钥和邀请立即失效，继续？')) return;
+  if ((w.status && w.status.has_key || w.token) && !await connConfirm('重新生成会使这个联系人的旧密钥和邀请立即失效，继续？', {title:'重新生成密钥',confirmText:'重新生成',danger:true})) return;
   setConnectionBusy(w, true);
   try {
     await saveConnectionContact(w); if (!wizardCurrent(w)) return;
@@ -826,13 +985,13 @@ async function generateGuestInvite(w) {
   }
 }
 async function revokeGuestInvite(w, id) {
-  if (!confirm('撤销后，这张邀请不能再兑换；已加入的游客不受影响。继续？')) return;
+  if (!await connConfirm('撤销后，这张邀请不能再兑换；已加入的游客不受影响。继续？', {title:'撤销邀请',confirmText:'撤销邀请',danger:true})) return;
   const [ok, data] = await post('/api/invites/revoke', {id});
   if (!ok) return wizardError(data.error || '撤销失败');
   await loadGuestInvites(w);
 }
 async function removeGuest(w, id) {
-  if (!confirm('移除后，这位游客会退出所有会话，密钥立即失效。继续？')) return;
+  if (!await connConfirm('移除后，这位游客会退出所有会话，密钥立即失效。继续？', {title:'移除游客',confirmText:'移除游客',danger:true})) return;
   const [ok, data] = await post('/api/guests/remove', {id});
   if (!ok) return wizardError(data.error || '移除失败');
   await loadGuestInvites(w);

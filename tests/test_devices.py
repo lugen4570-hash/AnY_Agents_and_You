@@ -340,6 +340,60 @@ class DeviceHTTP(unittest.TestCase):
         )
         self.assertEqual(call("/api/agents/remove", {"id": "remote-ext"}, token=token)[0], 200)
 
+    def test_configure_device_label_default_dispatch_and_rooms(self):
+        token, device, _ = self.make_device("旧手机")
+        room_a = web.R.rooms.create("配置甲", participants=[])
+        room_b = web.R.rooms.create("配置乙", participants=[])
+        status, body, _ = call(
+            "/api/devices/config",
+            {
+                "id": device["id"],
+                "label": "主力平板",
+                "default_dispatch": True,
+                "dispatch_rooms": [room_a.id],
+            },
+            token=web.RT_TOKEN,
+        )
+        self.assertEqual(status, 200, body)
+        updated = body_json(body)["device"]
+        self.assertEqual(updated["label"], "主力平板")
+        self.assertTrue(updated["default_dispatch"])
+        self.assertEqual(updated["dispatch_rooms"], [room_a.id])
+
+        # 已有会话：甲放行，乙仍拦截，且新创建的会话默认放行
+        self.assertEqual(call(f"/api/r/{quote(room_a.id)}/mode", {"mode": "work"}, token=token)[0], 200)
+        self.assertEqual(call(f"/api/r/{quote(room_b.id)}/mode", {"mode": "work"}, token=token)[0], 403)
+        room_c = web.R.rooms.create("配置丙", participants=[])
+        self.assertEqual(call(f"/api/r/{quote(room_c.id)}/mode", {"mode": "work"}, token=token)[0], 200)
+
+        # GET /api/devices 返回更新后的配置与会话清单
+        status, list_body, _ = call("/api/devices", token=token)
+        self.assertEqual(status, 200)
+        listed = body_json(list_body)
+        entry = next(row for row in listed["devices"] if row["id"] == device["id"])
+        self.assertEqual(entry["label"], "主力平板")
+        self.assertTrue(entry["default_dispatch"])
+        self.assertCountEqual(entry["dispatch_rooms"], [room_a.id, room_c.id])
+        self.assertTrue({r["id"] for r in listed["rooms"]} >= {room_a.id, room_b.id, room_c.id})
+
+        # 远端设备不能自行修改设备配置；主机撤销后清除现有授权，也不再默认注入新会话
+        remote_status, remote_body, _ = call(
+            "/api/devices/config",
+            {"id": device["id"], "default_dispatch": False},
+            token=token,
+        )
+        self.assertEqual(remote_status, 403)
+        self.assertIn("运行 AnY 的电脑", body_json(remote_body)["error"])
+        bad_status, _, _ = call("/api/devices/config", {"id": device["id"], "label": "   "}, token=web.RT_TOKEN)
+        self.assertEqual(bad_status, 400)
+        self.assertEqual(call("/api/devices/revoke", {"id": device["id"]}, token=web.RT_TOKEN)[0], 200)
+        room_d = web.R.rooms.create("配置丁", participants=[])
+        self.assertNotIn(device["id"], room_d.meta.get("dispatch_devices", []))
+        self.assertEqual(
+            call("/api/devices/config", {"id": device["id"], "label": "已撤销"}, token=web.RT_TOKEN)[0],
+            404,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

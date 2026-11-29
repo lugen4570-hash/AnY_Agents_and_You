@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <script src="/static/theme-start.js"></script>
+  <title>AnY</title>
+  <link rel="icon" href="/static/logo-collaboration.svg">
+  <link rel="stylesheet" href="/renderer/startup.css">
+  <script src="/renderer/startup.js" defer></script>
+</head>
+<body data-phase="starting">
+  <!-- Desktop cockpit skeleton backdrop -->
+  <div class="cockpit-backdrop" aria-hidden="true">
+    <aside class="skel-sidebar">
+      <div class="skel-brand">
+        <span class="skel-dot"></span>
+        <span class="skel-bar w-60"></span>
+      </div>
+      <div class="skel-btn"></div>
+      <div class="skel-list">
+        <span class="skel-bar w-80"></span>
+        <span class="skel-bar w-65"></span>
+        <span class="skel-bar w-75"></span>
+        <span class="skel-bar w-50"></span>
+        <span class="skel-bar w-70"></span>
+      </div>
+    </aside>
+    <div class="skel-main">
+      <div class="skel-header">
+        <span class="skel-bar w-35"></span>
+        <span class="skel-pill"></span>
+      </div>
+      <div class="skel-feed">
+        <div class="skel-msg">
+          <span class="skel-bar w-25"></span>
+          <span class="skel-bar w-90"></span>
+          <span class="skel-bar w-70"></span>
+        </div>
+        <div class="skel-msg right">
+          <span class="skel-bar w-55"></span>
+        </div>
+      </div>
+      <div class="skel-composer">
+        <span class="skel-bar w-45"></span>
+      </div>
+    </div>
+  </div>
+
+  <main class="startup-shell">
+    <section class="startup-card" aria-labelledby="startupHeading">
+      <header class="card-head">
+        <div class="brand-group">
+          <img class="brand-logo" src="/static/logo-collaboration.svg" width="32" height="32" alt="">
+          <div class="brand-meta">
+            <div class="brand-title-row">
+              <span class="studio-wordmark" role="img" aria-label="AnY"></span>
+              <span class="desktop-badge">桌面工作台 · 本地核心</span>
+            </div>
+            <p class="brand-sub" id="startupSub">正在准备本机多 AI 协作环境</p>
+          </div>
+        </div>
+        <span class="phase-badge" id="phaseBadge" data-phase="starting">启动中</span>
+      </header>
+
+      <div class="progress-rail" aria-hidden="true">
+        <div class="progress-bar" id="progressBar"></div>
+      </div>
+
+      <h1 class="startup-heading" id="startupHeading">正在启动 AnY 工作台</h1>
+
+      <p class="status-message" id="status" role="status" aria-live="polite">正在连接本机核心…</p>
+
+      <ol class="boot-steps" id="bootSteps" aria-label="启动进度">
+        <li class="boot-step" data-step="env" data-state="active">
+          <span class="step-marker" aria-hidden="true"></span>
+          <span class="step-label">检查本机运行环境</span>
+        </li>
+        <li class="boot-step" data-step="auth" data-state="pending">
+          <span class="step-marker" aria-hidden="true"></span>
+          <span class="step-label">验证核心身份与数据目录</span>
+        </li>
+        <li class="boot-step" data-step="ui" data-state="pending">
+          <span class="step-marker" aria-hidden="true"></span>
+          <span class="step-label">载入工作区</span>
+        </li>
+      </ol>
+
+      <div class="diagnosis-box" id="diagnosis" hidden>
+        <div class="diagnosis-title" id="diagnosisTitle">排查建议</div>
+        <p class="diagnosis-hint" id="diagnosisHint"></p>
+      </div>
+
+      <p class="inline-feedback" id="inlineFeedback" role="status" aria-live="polite" hidden></p>
+
+      <div class="action-bar" id="actions" hidden>
+        <button type="button" class="btn btn-primary" id="retry">重试连接</button>
+        <button type="button" class="btn btn-secondary" id="logs">查看本机日志</button>
+        <button type="button" class="btn btn-ghost" id="copyDiag">复制诊断信息</button>
+      </div>
+
+      <div class="slow-hint" id="slowHint" hidden>
+        <span>启动耗时较长，可查看本机核心日志了解详情。</span>
+        <button type="button" class="btn-link" id="slowLogs">查看日志</button>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

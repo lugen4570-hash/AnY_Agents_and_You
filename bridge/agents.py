@@ -1340,7 +1340,11 @@ class CodexServer:
                 meth, pr = m.get("method"), m.get("params") or {}
                 if pr.get("threadId") not in (None, sid):
                     return
-                if meth in ("item/started", "item/completed"):
+                if meth == "item/agentMessage/delta" and on_live:
+                    item, delta = pr.get("itemId"), pr.get("delta")
+                    if isinstance(item, str) and isinstance(delta, str) and delta:
+                        on_live({"answer_item": item, "answer_delta": delta})
+                elif meth in ("item/started", "item/completed"):
                     it = pr.get("item") or {}
                     t = it.get("type")
                     if t == "fileChange":   # started 也记：没写成的路径多记几条无害，漏记会撤不回

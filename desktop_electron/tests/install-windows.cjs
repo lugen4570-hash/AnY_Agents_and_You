@@ -1,0 +1,93 @@
+const assert = require('node:assert/strict');
+const { execFileSync, spawn } = require('node:child_process');
+const { once } = require('node:events');
+const fs = require('node:fs');
+const net = require('node:net');
+const os = require('node:os');
+const path = require('node:path');
+const { setTimeout: delay } = require('node:timers/promises');
+
+const testInstaller = path.resolve(process.argv[2] || '');
+assert.match(path.basename(testInstaller), /^AnY-Setup-\d+\.\d+\.\d+-test\.exe$/);
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'any-install-test-'));
+const install = path.join(scratch, 'application');
+const data = path.join(install, 'data');
+const sentinel = path.join(data, 'keep.txt');
+const shell = path.join(install, 'AnY.exe');
+const core = path.join(install, 'resources', 'core', 'AnYCore.exe');
+const uninstall = path.join(install, 'unins000.exe');
+const silent = ['/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'];
+const setupArgs = [...silent, '/NOCLOSEAPPLICATIONS', '/TASKS=', '/DIR=' + install];
+
+function run(file, args) {
+  try {
+    execFileSync(file, args, { stdio: 'ignore', windowsHide: true, timeout: 120000 });
+    return 0;
+  } catch (error) {
+    if (Number.isInteger(error.status)) return error.status;
+    throw error;
+  }
+}
+
+async function test() {
+  fs.mkdirSync(data, { recursive: true });
+  fs.writeFileSync(sentinel, 'retain existing data');
+  fs.mkdirSync(path.join(install, '_internal'));
+  assert.equal(run(testInstaller, setupArgs), 0);
+  assert.equal(fs.existsSync(path.join(install, '_internal')), false);
+  assert.ok(fs.existsSync(shell) && fs.existsSync(core));
+  assert.ok(fs.existsSync(path.join(install, 'resources', 'ui', 'index.html')));
+  assert.equal(fs.readFileSync(sentinel, 'utf8'), 'retain existing data');
+
+  const socket = net.createServer();
+  socket.listen(0, '127.0.0.1');
+  await once(socket, 'listening');
+  const port = socket.address().port;
+  await new Promise(resolve => socket.close(resolve));
+  const env = { ...process.env, ROUNDTABLE_PORT: String(port), ROUNDTABLE_LAN_PORT: '0',
+    ROUNDTABLE_TAILSCALE_PORT: '0' };
+  delete env.ROUNDTABLE_LOG_DIR;
+  const app = spawn(shell, ['--user-data-dir=' + path.join(scratch, 'profile')], {
+    cwd: install, env, stdio: 'ignore', windowsHide: true,
+  });
+  const exited = once(app, 'exit');
+  const base = 'http://127.0.0.1:' + port;
+  let token;
+  try {
+    for (let attempt = 0; attempt < 100 && app.exitCode === null; attempt++) {
+      const page = await fetch(base + '/', { signal: AbortSignal.timeout(500) }).catch(() => null);
+      if (page?.ok) {
+        token = /name="rt-token" content="([^"]+)"/.exec(await page.text())?.[1];
+        if (token) break;
+      }
+      await delay(250);
+    }
+    assert.ok(token, 'The installed app must start its core');
+    const runtime = await (await fetch(base + '/api/server/runtime', { headers: { 'X-RT-Token': token } })).json();
+    assert.equal(path.normalize(runtime.data).toLowerCase(), data.toLowerCase());
+    assert.equal(path.normalize(runtime.install).toLowerCase(), core.toLowerCase());
+    assert.notEqual(run(testInstaller, setupArgs), 0, 'Setup must block while the app is running');
+    assert.notEqual(run(uninstall, silent), 0, 'Uninstall must block while the app is running');
+    assert.equal(app.exitCode, null);
+    assert.equal((await fetch(base + '/api/server/info')).status, 200);
+  } finally {
+    app.kill();
+    await Promise.race([exited, delay(5000)]);
+    if (token) {
+      await fetch(base + '/api/server/exit', {
+        method: 'POST', body: '{}', headers: { 'X-RT-Token': token }, signal: AbortSignal.timeout(3000),
+      }).catch(() => {});
+    }
+  }
+  assert.equal(run(testInstaller, setupArgs), 0, 'Overlay install must succeed after exit');
+  assert.equal(run(uninstall, silent), 0);
+  assert.equal(fs.existsSync(shell), false);
+  assert.equal(fs.readFileSync(sentinel, 'utf8'), 'retain existing data');
+  console.log('Installed startup, runtime locks, overlay install and uninstall data retention passed.');
+}
+
+test().catch(error => {
+  console.error(error);
+  console.error('Test files:', scratch);
+  process.exitCode = 1;
+});

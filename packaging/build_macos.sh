@@ -26,13 +26,15 @@ lipo "$python" -verify_arch "$arch"
 echo '正在准备桌面构建环境，首次构建需要联网下载 Python 依赖…'
 "$python" -m venv .venv-macos-build
 python="$PWD/.venv-macos-build/bin/python"
-"$python" -m pip install 'pywebview>=5.3' 'pyinstaller>=6'
+"$python" -m pip install 'pyinstaller>=6'
 "$python" -m bridge.member_package
 "$python" -m PyInstaller --noconfirm --clean --onefile --name AnYCore --target-arch "$arch" \
   --add-data 'index.html:.' --add-data 'static:static' --add-data 'bridge/presets:bridge/presets' \
   --add-data 'bridge/catalog:bridge/catalog' \
   --hidden-import bridge.web --hidden-import bridge.acp --hidden-import bridge.discovery \
   --hidden-import bridge.conn_settings --hidden-import bridge.mcp_stdio roundtable.py
+if [[ "${1:-}" == --core-only ]]; then exit 0; fi
+"$python" -m pip install 'pywebview>=5.3'
 icon_args=()
 if [[ -f roundtable.icns ]]; then
   icon_args=(--icon roundtable.icns)

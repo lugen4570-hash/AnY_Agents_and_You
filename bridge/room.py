@@ -1100,6 +1100,22 @@ class Room:
                 self.interrupting.difference_update(running)
                 self.turn_ready.notify_all()
 
+    def set_device_dispatch(self, device_id, allowed):
+        """Grant or revoke room dispatch authorization for a paired owner device."""
+        with self.lock:
+            current = list(self.meta.get("dispatch_devices", []))
+            want = list(dict.fromkeys([*current, device_id])) if allowed else [pid for pid in current if pid != device_id]
+            if want != current:
+                previous = list(current)
+                self.meta["dispatch_devices"] = want
+                try:
+                    self.save_meta()
+                except OSError:
+                    self.meta["dispatch_devices"] = previous
+                    raise
+        if not allowed:
+            self.revoke_dispatch_device(device_id)
+
     def set_contact_policies(self, users, agent_policies):
         with self.lock:
             if self.closed or self.busy_for():
@@ -1709,6 +1725,14 @@ class Room:
 
     def push_live(self, ai, res):
         """Keep user-visible commentary for the current turn and its final reply."""
+        if "answer_delta" in res:
+            with self.lock:
+                entry = self.live.get(ai)
+                if entry is not None and not self.turn_recalled(ai):
+                    item = res["answer_item"]
+                    previous = entry.get("answer", "") if entry.get("answer_item") == item else ""
+                    entry.update(answer_item=item, answer=(previous + res["answer_delta"])[-12000:])
+            return
         t = res.pop("live", None)
         tool = res.pop("tool", None)
         entry = self.live.get(ai)
@@ -2330,10 +2354,15 @@ class Room:
                     "git": gi,
                     "running": list(self.state["running"]), "queued": self.queued_count(),
                     "claims": [c for c in guard.listing() if c["room"] == self.id or in_dir(c["shown"], self.workdir())],
-                    "live": {a: {"text": v["text"], "details": v.get("details", ""), "time": v["time"], "secs": int(time.time() - v["since"])}
-                             for a, v in list(self.live.items()) if a not in self.state.get("debate_blind_posts", {})}}
+                    "live": self._live_snapshot()}
 
-    def messages_since(self, since, external_pid=None):
+    def _live_snapshot(self, include_answer=False):
+        return {a: {"text": v["text"], "details": v.get("details", ""), "time": v["time"],
+                    "secs": int(time.time() - v["since"]),
+                    **({"answer": v.get("answer", "")} if include_answer else {})}
+                for a, v in list(self.live.items()) if a not in self.state.get("debate_blind_posts", {})}
+
+    def messages_since(self, since, external_pid=None, *, include_live=False):
         with self.lock:
             messages = self.messages[since:]
             recalled = sorted(self.recalled)
@@ -2344,8 +2373,11 @@ class Room:
                     recalled = [mid for mid in recalled if 0 <= mid < len(self.messages)
                                 and access.visible_message(self, external_pid, self.messages[mid])]
                     running, queued = [], 0
-            return {"meeting": self.id, "messages": messages, "next": len(self.messages),
-                    "recalled": recalled, "running": running, "queued": queued}
+            result = {"meeting": self.id, "messages": messages, "next": len(self.messages),
+                      "recalled": recalled, "running": running, "queued": queued}
+            if include_live and external_pid is None:
+                result["live"] = self._live_snapshot(include_answer=True)
+            return result
 
 
 # ===================== 会议目录的增删 =====================
@@ -2529,6 +2561,37 @@ class Rooms:
         with self.lock:
             return list(self.loaded.values())
 
+    def device_dispatch_map(self) -> dict[str, list[str]]:
+        """Return {device_id: [room_id, ...]} across active rooms without evicting loaded rooms."""
+        out: dict[str, list[str]] = {}
+        with self.lock:
+            loaded = dict(self.loaded)
+        for row in scan(MEET_DIR):
+            rid = row["id"]
+            room = loaded.get(rid)
+            if room is not None:
+                with room.lock:
+                    devs = list(room.meta.get("dispatch_devices", []))
+            else:
+                meta = read_json(os.path.join(MEET_DIR, rid, "meeting.json"))
+                raw = meta.get("dispatch_devices", []) if isinstance(meta, dict) else []
+                devs = [str(d) for d in raw if isinstance(d, str)]
+            for dev in devs:
+                out.setdefault(dev, []).append(rid)
+        return out
+
+    def set_device_dispatch(self, device_id: str, room_ids) -> list[str]:
+        """Synchronize dispatch authorization for device_id across existing rooms."""
+        want = set(room_ids)
+        currently_allowed = set(self.device_dispatch_map().get(device_id, []))
+        known_ids = {row["id"] for row in scan(MEET_DIR)}
+        for rid in known_ids:
+            if (rid in want) != (rid in currently_allowed):
+                room = self.get(rid)
+                if room is not None:
+                    room.set_device_dispatch(device_id, rid in want)
+        return sorted(rid for rid in known_ids if rid in want)
+
     def create(self, title, ann="", wd=None, project="", participants=None, permissions=None, standalone=False):
         """建一场新的。别的会议照常跑，不受影响。返回 Room。"""
         now = datetime.now()
@@ -2537,6 +2600,9 @@ class Rooms:
         meta["project"] = project
         if standalone and not project:
             meta["standalone"] = True
+        default_devices = devices.default_dispatch_ids()
+        if default_devices:
+            meta["dispatch_devices"] = default_devices
         if participants is not None:
             meta["participants"] = list(participants)
         if permissions is not None:

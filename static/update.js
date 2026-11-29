@@ -35,7 +35,9 @@
       const next=data.macos_dmg?'<p>请退出 AnY，然后打开下载的文件，把 AnY 拖到「应用程序」并选择替换。</p>'
         :data.macos?'<p>请解压 ZIP。桌面版可双击其中的构建脚本，退出 AnY 后替换应用。</p>'
         :(data.can_install?'<button id="updateInstall" class="pri">安装并重新打开</button>':'<p>请关闭 AnY 后手动运行：</p>');
-      body+='<p>下载完成，文件已校验。</p>'+(data.error?'<p role="alert">'+esc(data.error)+'</p>':'')+next+'<p><code>'+esc(data.path)+'</code></p>';
+      const showFile=typeof window.anyDesktop?.showDownloadedUpdate==='function'
+        ? '<p><button id="updateReveal">在文件管理器中查看</button></p>' : '';
+      body+='<p>下载完成，文件已校验。</p>'+(data.error?'<p role="alert">'+esc(data.error)+'</p>':'')+next+showFile+'<p><code>'+esc(data.path)+'</code></p>';
     }
     else if(data.state==='installing')body+='<p>正在安装更新，AnY 将关闭并在安装完成后重新打开。</p>';
     else if(data.state==='installed')body+='<p>安装完成。如果 AnY 没有自动重新打开，请退出后重新打开。</p>';
@@ -44,9 +46,14 @@
     else body+='<p role="alert">'+esc(data.error||'正在检查更新…')+'</p>';
     box.innerHTML=body+'<p><a href="'+officialDownloads+'" target="_blank" rel="noopener noreferrer">打开官网下载页</a></p>';
     const button=document.getElementById('updateDownload');
-    if(button)button.onclick=async()=>{if(data.can_install&&!confirm('更新时会关闭并重新打开 AnY。请确认当前没有未完成的操作。继续吗？'))return;button.disabled=true;try{const [ok,result]=await post('/api/update/download',data.can_install?{auto_install:true}:{});if(!ok)throw Error(result.error||'下载失败');render(result);poll()}catch(e){box.insertAdjacentHTML('beforeend','<p role="alert">'+esc(e.message)+'</p>');button.disabled=false}};
+    if(button)button.onclick=async()=>{const ask=m=>typeof uiConfirm==='function'?uiConfirm(m,{title:'更新 AnY',confirmText:'继续更新'}):Promise.resolve(confirm(m));if(data.can_install&&!await ask('更新时会关闭并重新打开 AnY。请确认当前没有未完成的操作。继续吗？'))return;button.disabled=true;try{const [ok,result]=await post('/api/update/download',data.can_install?{auto_install:true}:{});if(!ok)throw Error(result.error||'下载失败');render(result);poll()}catch(e){box.insertAdjacentHTML('beforeend','<p role="alert">'+esc(e.message)+'</p>');button.disabled=false}};
     const install=document.getElementById('updateInstall');
-    if(install)install.onclick=async()=>{if(!confirm('更新时会关闭并重新打开 AnY。继续吗？'))return;install.disabled=true;try{const [ok,result]=await post('/api/update/install',{});if(!ok)throw Error(result.error||'安装失败');render(result)}catch(e){box.insertAdjacentHTML('beforeend','<p role="alert">'+esc(e.message)+'</p>');install.disabled=false}};
+    if(install)install.onclick=async()=>{const ask=m=>typeof uiConfirm==='function'?uiConfirm(m,{title:'安装更新',confirmText:'安装并重启'}):Promise.resolve(confirm(m));if(!await ask('更新时会关闭并重新打开 AnY。继续吗？'))return;install.disabled=true;try{const [ok,result]=await post('/api/update/install',{});if(!ok)throw Error(result.error||'安装失败');render(result)}catch(e){box.insertAdjacentHTML('beforeend','<p role="alert">'+esc(e.message)+'</p>');install.disabled=false}};
+    const reveal=document.getElementById('updateReveal');
+    if(reveal)reveal.onclick=async()=>{
+      try{if(await window.anyDesktop.showDownloadedUpdate())return}catch{}
+      box.insertAdjacentHTML('beforeend','<p role="alert">找不到已下载的安装包，请重新下载。</p>');
+    };
     if(data.state==='downloading'||data.state==='installing')poll();
   }
   function poll(){clearTimeout(timer);timer=setTimeout(async()=>{try{render(await get('/api/update/status'))}catch(e){const box=document.getElementById('updateContent');if(box)box.textContent='无法获取下载状态，请检查后台是否运行。'}},1000)}

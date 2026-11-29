@@ -52,7 +52,8 @@ def _codes():
 
 def public(row):
     return {"id": str(row.get("id") or ""), "label": str(row.get("label") or "我的设备"),
-            "created": int(row.get("created") or 0), "last_seen": int(row.get("last_seen") or 0)}
+            "created": int(row.get("created") or 0), "last_seen": int(row.get("last_seen") or 0),
+            "default_dispatch": bool(row.get("default_dispatch"))}
 
 
 def account():
@@ -66,7 +67,7 @@ def account():
         return dict(row)
 
 
-def create_code(label="新设备", ttl=CODE_TTL):
+def create_code(label="新设备", ttl=CODE_TTL, default_dispatch=False):
     with LOCK:
         now = time.time()
         rows = [row for row in _codes() if not row.get("used") and float(row.get("expires") or 0) > now]
@@ -75,18 +76,20 @@ def create_code(label="新设备", ttl=CODE_TTL):
         expires = int(now + max(60, int(ttl)))
         clean_label = _clean(label, "新设备")
         rows.append({"id": record_id, "hash": _digest(secret), "label": clean_label,
+                     "default_dispatch": bool(default_dispatch),
                      "created": int(now), "expires": expires, "used": False})
         _save("device_codes.json", {"codes": rows})
         return {"id": record_id, "token": record_id + "." + secret, "expires": expires, "label": clean_label}
 
 
-def create_link(label="我的设备"):
+def create_link(label="我的设备", default_dispatch=False):
     """Create a revocable, reusable owner credential; plaintext is returned once."""
     with LOCK:
         now = int(time.time())
         token = "dev_" + secrets.token_urlsafe(32)
         row = {"id": "dev_" + secrets.token_hex(12), "label": _clean(label, "我的设备"),
                "secret_hash": _digest(token), "account_id": account()["id"],
+               "default_dispatch": bool(default_dispatch),
                "created": now, "last_seen": 0, "revoked": False}
         rows = _devices()
         rows.append(row)
@@ -120,10 +123,12 @@ def enroll(token, label="", client_id=""):
         if row is None:
             row = {"id": "dev_" + secrets.token_hex(12), "label": _clean(label or record.get("label"), "我的设备"),
                    "secret_hash": _digest(device_token), "account_id": account()["id"],
+                   "default_dispatch": bool(record.get("default_dispatch")),
                    "created": now, "last_seen": now, "revoked": False}
             current.append(row)
         else:
             row.update({"label": _clean(label or row.get("label"), str(row.get("label") or "我的设备")),
+                        "default_dispatch": bool(row.get("default_dispatch") or record.get("default_dispatch")),
                         "secret_hash": _digest(device_token), "last_seen": now, "revoked": False})
         if cid:
             row["client_id"] = cid
@@ -180,6 +185,30 @@ def listing(current=""):
 def active(device_id):
     with LOCK:
         return any(row.get("id") == device_id and not row.get("revoked") for row in _devices())
+
+
+def default_dispatch_ids():
+    with LOCK:
+        return [str(row.get("id") or "") for row in _devices()
+                if row.get("id") and not row.get("revoked") and row.get("default_dispatch")]
+
+
+def configure(device_id, *, label=None, default_dispatch=None):
+    """Update a paired device's display label or default dispatch policy."""
+    with LOCK:
+        rows = _devices()
+        row = next((item for item in rows if item.get("id") == device_id), None)
+        if row is None or row.get("revoked"):
+            raise DeviceError(404, "没有这台设备，或设备已被撤销")
+        if label is not None:
+            cleaned = _clean(label, "")
+            if not cleaned:
+                raise DeviceError(400, "请填写设备名称")
+            row["label"] = cleaned
+        if default_dispatch is not None:
+            row["default_dispatch"] = bool(default_dispatch)
+        _save("devices.json", {"devices": rows})
+        return public(row)
 
 
 def revoke(device_id):

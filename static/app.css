@@ -288,6 +288,8 @@ body.work header{box-shadow:inset 0 -2px 0 var(--work)}
 #cmenu.on{display:block;animation:pop .12s ease-out}
 #cmenu button{display:block;width:100%;text-align:left;border:0;background:transparent;color:inherit;padding:7px 12px;border-radius:7px;font-size:14px}
 #cmenu button:hover{background:var(--soft)}
+#cmenu button.danger{color:var(--danger)}
+#cmenu button.danger:hover{background:color-mix(in srgb,var(--danger) 12%,transparent)}
 
 
 /* 跳到我的发言：聊天区右下角两个圆按钮 */
@@ -464,3 +466,16 @@ textarea{flex:1;min-width:0;font-size:15px;font-family:inherit;line-height:1.5;p
   #toc{left:0!important;right:0!important;bottom:0!important;width:auto;max-width:none;max-height:70vh;border-radius:16px 16px 0 0}
   #tocList li{padding:11px 12px;font-size:14px}
 }
+/* 应用内桌面确认/提示弹窗 */
+#anyDialog{display:none;position:fixed;inset:0;z-index:90;background:rgba(10,10,12,.45);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);align-items:center;justify-content:center;padding:16px}
+#anyDialog.show{display:flex;animation:fade .15s ease-out}
+.any-dialog-box{background:var(--bar);color:var(--fg);border:1px solid var(--line);border-radius:16px;padding:20px;width:100%;max-width:420px;box-shadow:var(--shadow-lg);animation:pop .16s ease-out;outline:none}
+.any-dialog-title{margin:0 0 8px;font-size:16px;font-weight:650;letter-spacing:-.01em}
+.any-dialog-msg{margin:0 0 18px;font-size:14px;line-height:1.58;color:var(--mut);white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+.any-dialog-btns{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+.any-dialog-btn{font-size:13.5px;font-weight:600;padding:7px 16px;border:1px solid var(--line);background:var(--bar);color:var(--fg);border-radius:9px}
+.any-dialog-btn:hover:not(:disabled){background:var(--soft)}
+.any-dialog-btn.pri{background:var(--btn);color:var(--btn-fg);border-color:var(--btn)}
+.any-dialog-btn.pri:hover:not(:disabled){background:color-mix(in srgb,var(--btn) 84%,var(--bg))}
+.any-dialog-btn.danger{background:var(--danger);color:#fff;border-color:var(--danger)}
+.any-dialog-btn.danger:hover:not(:disabled){opacity:.9}

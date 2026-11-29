@@ -3,6 +3,7 @@ from pathlib import Path
 import os
 import shutil
 import subprocess
+import sys
 import tomllib
 import zipfile
 
@@ -37,7 +38,7 @@ def write_tree(archive: zipfile.ZipFile, source_dir: Path, dest_prefix: str) -> 
         for name in sorted(files):
             full = Path(root) / name
             rel = full.relative_to(source_dir).as_posix()
-            archive.write(full, f'{dest_prefix}/{rel}')
+            archive.write(full, f'{dest_prefix}/{rel}' if dest_prefix else rel)
 
 
 verify_signed(DIST / 'AnY.exe')
@@ -58,7 +59,20 @@ with zipfile.ZipFile(target) as archive:
 print(target)
 print(connector)
 desktop_exe = DIST/'AnYDesktop.exe'
-if desktop_exe.is_file():
+if '--electron' in sys.argv[1:]:
+    electron = ROOT/'desktop_electron'/'dist'/'win-unpacked'
+    verify_signed(electron/'AnY.exe')
+    verify_signed(electron/'resources'/'core'/'AnYCore.exe')
+    desktop = DIST/('AnY-Desktop-%s-win64.zip' % VERSION)
+    with zipfile.ZipFile(desktop, 'w', zipfile.ZIP_DEFLATED) as archive:
+        write_tree(archive, electron, '')
+        archive.write(ROOT/'packaging'/'electron-readme.txt', 'README.txt')
+        archive.write(ROOT/'LICENSE', 'LICENSE')
+        archive.write(ROOT/'packaging'/'connect-member.bat', '连接其他会议室.bat')
+    with zipfile.ZipFile(desktop) as archive:
+        assert archive.testzip() is None
+    print(desktop)
+elif desktop_exe.is_file():
     core_dir = DIST/'AnYCore'
     core_exe = core_dir/'AnYCore.exe'
     internal_dir = core_dir/'_internal'

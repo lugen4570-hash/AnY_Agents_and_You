@@ -40,9 +40,10 @@ function ownerInstance(){
   }
   if(!desktop&&!nativeOwnedHeartbeat)addEventListener('beforeunload',event=>{if(!exiting&&hasActiveJobs()){event.preventDefault();event.returnValue=''}});
   document.getElementById('quitApp').onclick=async()=>{
-    if(hasActiveJobs()&&!confirm('还有任务正在运行或排队，退出会中断这些任务。确定退出 AnY 吗？'))return;
+    if(typeof desktopBridge?.close==='function'){await desktopBridge.close();return}
+    if(hasActiveJobs()&&!await uiConfirm('还有任务正在运行或排队，退出会中断这些任务。确定退出 AnY 吗？',{title:'退出 AnY',confirmText:'退出 AnY',cancelText:'继续使用',danger:true}))return;
     const [ok,j]=await post('/api/server/exit',{});
-    if(!ok){alert(j.error||'退出失败');return}
+    if(!ok){await uiAlert(j.error||'退出失败',{title:'退出失败'});return}
     exiting=true;if(timer)clearInterval(timer);
     document.body.innerHTML='<main class="closed-screen"><img src="/static/logo-collaboration.svg" width="60" height="60" alt=""><h1>AnY 已退出</h1><p>本机服务已停止。需要时重新打开 AnY 即可。</p><button onclick="window.close()">关闭页面</button></main>';
   };
@@ -73,8 +74,89 @@ modal.addEventListener('pointermove',e=>{if(modalBackdropPress&&e.pointerId===mo
 modal.addEventListener('pointerup',e=>{const p=modalBackdropPress;modalBackdropClick=!!p&&e.pointerId===p.id&&e.target===modal&&!p.moved&&Math.hypot(e.clientX-p.x,e.clientY-p.y)<=5;modalBackdropPress=null});
 modal.addEventListener('pointercancel',()=>{modalBackdropPress=null;modalBackdropClick=false});
 modal.onclick=e=>{const close=modalBackdropClick&&e.target===modal;modalBackdropClick=false;if(close)hideModal()};
+let uiDialogQueue=Promise.resolve();
+function uiDialog(opts){
+  const o=opts||{};
+  if(typeof document==='undefined'||!document.body||typeof document.createElement!=='function'){
+    return Promise.resolve(o.kind==='confirm'?confirm(o.message||''):(alert(o.message||''),true));
+  }
+  const run=()=>new Promise(resolve=>{
+    let root=document.getElementById('anyDialog');
+    if(!root){
+      root=document.createElement('div');
+      root.id='anyDialog';
+      root.setAttribute('role','alertdialog');
+      root.setAttribute('aria-modal','true');
+      root.setAttribute('aria-describedby','anyDialogMessage');
+      root.hidden=true;
+      root.innerHTML='<div class="any-dialog-box" tabindex="-1"><h3 class="any-dialog-title"></h3><p class="any-dialog-msg" id="anyDialogMessage"></p><div class="any-dialog-btns"></div></div>';
+      document.body.appendChild(root);
+    }
+    const box=root.querySelector('.any-dialog-box');
+    const titleEl=root.querySelector('.any-dialog-title');
+    const msgEl=root.querySelector('.any-dialog-msg');
+    const btnsEl=root.querySelector('.any-dialog-btns');
+    const prevFocus=document.activeElement;
+    const isConfirm=o.kind==='confirm';
+    const title=o.title||(isConfirm?'请确认':'提示');
+    titleEl.textContent=title;
+    root.setAttribute('aria-label',title);
+    msgEl.textContent=String(o.message??'');
+    btnsEl.innerHTML='';
+    let done=false;
+    const finish=val=>{
+      if(done)return;
+      done=true;
+      document.removeEventListener('keydown',onKey,true);
+      root.removeEventListener('click',onBackdrop);
+      root.hidden=true;
+      root.classList.remove('show');
+      if(prevFocus&&prevFocus.isConnected&&typeof prevFocus.focus==='function'){
+        prevFocus.focus({preventScroll:true});
+      }
+      resolve(val);
+    };
+    const cancelBtn=isConfirm?document.createElement('button'):null;
+    if(cancelBtn){
+      cancelBtn.type='button';
+      cancelBtn.className='any-dialog-btn';
+      cancelBtn.textContent=o.cancelText||'取消';
+      cancelBtn.onclick=()=>finish(false);
+      btnsEl.appendChild(cancelBtn);
+    }
+    const okBtn=document.createElement('button');
+    okBtn.type='button';
+    okBtn.className='any-dialog-btn '+(o.danger?'danger':'pri');
+    okBtn.textContent=isConfirm?(o.confirmText||'确定'):(o.okText||'知道了');
+    okBtn.onclick=()=>finish(true);
+    btnsEl.appendChild(okBtn);
+    const onKey=e=>{
+      if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();finish(false);return}
+      if(e.key==='Tab'){
+        const focusables=[...btnsEl.querySelectorAll('button:not(:disabled)')];
+        if(!focusables.length){e.preventDefault();box.focus();return}
+        const first=focusables[0],last=focusables[focusables.length-1];
+        if(e.shiftKey&&(document.activeElement===first||document.activeElement===box)){e.preventDefault();last.focus()}
+        else if(!e.shiftKey&&(document.activeElement===last||document.activeElement===box)){e.preventDefault();first.focus()}
+      }
+    };
+    const onBackdrop=e=>{if(e.target===root)finish(false)};
+    document.addEventListener('keydown',onKey,true);
+    root.addEventListener('click',onBackdrop);
+    root.hidden=false;
+    root.classList.add('show');
+    const initial=(isConfirm&&o.danger&&cancelBtn)?cancelBtn:okBtn;
+    initial.focus({preventScroll:true});
+  });
+  const next=uiDialogQueue.then(run,run);
+  uiDialogQueue=next.then(()=>{},()=>{});
+  return next;
+}
+function uiAlert(message,opts){return uiDialog({...(opts||{}),kind:'alert',message})}
+function uiConfirm(message,opts){return uiDialog({...(opts||{}),kind:'confirm',message})}
+if(typeof window!=='undefined'){window.uiAlert=uiAlert;window.uiConfirm=uiConfirm;}
 function apiError(status){return status===404?'后台缺少这个功能，可能仍在运行旧版本。请退出旧后台并重新打开 AnY。':status===403?'页面的连接凭证已失效，请刷新页面后重试。':status>=500?'后台处理失败，请查看应用日志并检查数据目录是否可写。':'请求失败（HTTP '+status+'）'}
-async function post(url,obj){let r;try{r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(obj||{})})}catch(e){return [false,{error:'无法连接 AnY 后台，请确认应用正在运行。'}]}let j;try{j=await r.json()}catch(e){return [false,{error:apiError(r.status)}]}if(!j||typeof j!=='object')return [false,{error:apiError(r.status)}];if(!r.ok)j.error=r.status===403?apiError(403):(j.error||apiError(r.status));return [r.ok,j]}
+async function post(url,obj){let r;try{r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(obj||{})})}catch(e){return [false,{error:'无法连接 AnY 后台，请确认应用正在运行。'}]}let j;try{j=await r.json()}catch(e){return [false,{error:apiError(r.status)}]}if(!j||typeof j!=='object')return [false,{error:apiError(r.status)}];if(!r.ok){const msg=typeof j.error==='string'?j.error:'';const stale=!msg||msg==='owner only'||msg==='origin not allowed'||msg.startsWith('这个接口只给网页上的用户用');j.error=r.status===403?(stale?apiError(403):msg):(msg||apiError(r.status));}return [r.ok,j]}
 function fallbackCopy(t){
   const active=document.activeElement,selection=getSelection();
   const ranges=selection?Array.from({length:selection.rangeCount},(_,i)=>selection.getRangeAt(i).cloneRange()):[];
