@@ -53,16 +53,23 @@ async function test() {
   const exited = once(app, 'exit');
   const base = 'http://127.0.0.1:' + port;
   let token;
+  let probe = 'no response';
   try {
-    for (let attempt = 0; attempt < 100 && app.exitCode === null; attempt++) {
-      const page = await fetch(base + '/', { signal: AbortSignal.timeout(500) }).catch(() => null);
+    const deadline = Date.now() + 70000;
+    while (Date.now() < deadline && app.exitCode === null) {
+      const page = await fetch(base + '/', { signal: AbortSignal.timeout(1500) }).catch(error => {
+        probe = error.cause?.code || error.name;
+        return null;
+      });
+      if (page) probe = 'HTTP ' + page.status;
       if (page?.ok) {
         token = /name="rt-token" content="([^"]+)"/.exec(await page.text())?.[1];
-        if (token) break;
+        if (token && token !== '__RT_TOKEN__') break;
+        token = undefined;
       }
       await delay(250);
     }
-    assert.ok(token, 'The installed app must start its core');
+    assert.ok(token, `The installed app must start its core (last probe: ${probe}; desktop exit: ${app.exitCode})`);
     const runtime = await (await fetch(base + '/api/server/runtime', { headers: { 'X-RT-Token': token } })).json();
     assert.equal(path.normalize(runtime.data).toLowerCase(), data.toLowerCase());
     assert.equal(path.normalize(runtime.install).toLowerCase(), core.toLowerCase());

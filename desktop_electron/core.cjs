@@ -59,12 +59,12 @@ function createCore(app) {
       signal: options.signal || AbortSignal.timeout(3000) });
   }
 
-  async function identity() {
+  async function identity({ starting = false } = {}) {
     let response;
     try {
       response = await request('/api/server/info', { signal: AbortSignal.timeout(750) });
     } catch (error) {
-      if (error.cause?.code === 'ECONNREFUSED') return null;
+      if (error.cause?.code === 'ECONNREFUSED' || (starting && error.name === 'TimeoutError')) return null;
       throw Error(`无法连接本机端口 ${port}，请检查是否被其他程序占用。`);
     }
     if (!response.ok) throw Error(`本机端口 ${port} 已被其他程序占用。`);
@@ -90,11 +90,12 @@ function createCore(app) {
         child.once('error', error => { childError = error; child = null; });
         child.once('exit', () => { child = null; });
       }
-      const deadline = Date.now() + 30000;
+      const deadline = Date.now() + 60000;
       while (!info && Date.now() < deadline) {
         if (childError) throw Error(`无法启动 AnY 本机核心。 ${childError.message}`);
         await delay(250);
-        info = await identity();
+        // The port can accept TCP before the core starts serving HTTP.
+        info = await identity({ starting: true });
       }
       if (!info) throw Error('AnY 本机核心启动超时。请查看日志后重试。');
     }

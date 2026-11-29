@@ -290,19 +290,34 @@ class TestProtocolContract(unittest.TestCase):
                     "room": {}, "member": {}, "session": {"id": opened["session"]},
                     "permissions": {}, "timeout_sec": 30, "allow_work": False,
                 })
-            one, two = start(1), start(2)
-            early = hb.turn_status(client, task_id="queue-2", lease="l-2", turn_id=two["turn_id"])
-            self.assertIn(early["state"], ("queued", "running"))
-            deadline = time.time() + 10
+            first_started = threading.Event()
+            release_first = threading.Event()
+            engine = stub.engine()
+            execute = engine._execute_model
+
+            def hold_first(turn_id):
+                if engine.turns[turn_id]["task_id"] == "queue-1":
+                    first_started.set()
+                    release_first.wait(10)
+                execute(turn_id)
+
+            with patch.object(engine, "_execute_model", side_effect=hold_first):
+                try:
+                    one = start(1)
+                    self.assertTrue(first_started.wait(5))
+                    two = start(2)
+                    early = hb.turn_status(client, task_id="queue-2", lease="l-2", turn_id=two["turn_id"])
+                    self.assertEqual(early["state"], "queued")
+                finally:
+                    release_first.set()
+            deadline = time.monotonic() + 10
             states = set()
-            while time.time() < deadline:
+            while time.monotonic() < deadline:
                 s1 = hb.turn_status(client, task_id="queue-1", lease="l-1", turn_id=one["turn_id"])
                 s2 = hb.turn_status(client, task_id="queue-2", lease="l-2", turn_id=two["turn_id"])
                 states = {s1["state"], s2["state"]}
                 if states == {"completed"}:
                     break
-                self.assertFalse(s1["state"] == "running" and s2["state"] == "running",
-                                 "two turns must never run concurrently")
                 time.sleep(0.05)
             self.assertEqual(states, {"completed"})
 
