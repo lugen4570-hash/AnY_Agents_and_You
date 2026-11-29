@@ -22,13 +22,13 @@ loops stay in the transport layer. This module provides the shared primitives.
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import queue
 import threading
 import time
 from typing import Any, Callable
 
-from .common import read_json, write_json
 
 INTERRUPTED_RESULT = {
     "ok": False,
@@ -81,6 +81,7 @@ class Receipts:
 
     def lookup(self, task_id: str) -> dict[str, Any] | None:
         with self._lock:
+            from .common import read_json
             row = read_json(self._path(task_id))
         return row if isinstance(row, dict) else None
 
@@ -99,11 +100,13 @@ class Receipts:
         with self._lock:
             if self.lookup(task_id) is not None:
                 return False
+            from .common import write_json
             write_json(self._path(task_id), {"state": "running", "started": time.time()})
             return True
 
     def finish(self, task_id: str, result: dict[str, Any]) -> None:
         with self._lock:
+            from .common import write_json
             write_json(self._path(task_id), {"state": "finished", "finished": time.time(), "result": result})
 
 
@@ -148,10 +151,10 @@ class SerialWorker:
             def run() -> None:
                 try:
                     fn()
-                except Exception:
+                except Exception as error:
                     # The transport layer reports failures through its own result
                     # channel; the worker thread must never die noisily here.
-                    pass
+                    logging.getLogger(__name__).debug("adapter worker task failed: %s", error)
 
             self._thread = threading.Thread(target=run, daemon=True, name="adapter-runtime-" + label[:24])
             self._thread.start()
@@ -169,8 +172,8 @@ class SerialWorker:
         if cancel_fn is not None:
             try:
                 cancel_fn()
-            except Exception:
-                pass
+            except Exception as error:
+                logging.getLogger(__name__).debug("adapter cancel hook failed: %s", error)
         thread.join(join_timeout)
         if thread.is_alive():
             with self._lock:
@@ -236,8 +239,8 @@ class SerialQueue:
                 self.active_started = time.monotonic()
             try:
                 fn()
-            except Exception:
-                pass
+            except Exception as error:
+                logging.getLogger(__name__).debug("adapter queued task failed: %s", error)
             finally:
                 with self._lock:
                     self._active = None

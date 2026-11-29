@@ -81,7 +81,7 @@ class Broker:
         try:
             os.makedirs(LOG_DIR, exist_ok=True)
             write_json(os.path.join(LOG_DIR, "member_roundtrips.json"), self.roundtrips)
-        except OSError:
+        except OSError:   # Expected: best-effort cleanup/probe; failure safely falls back.
             pass   # 证据写盘失败不影响任务闭环本身
 
     def _state(self, task: dict[str, Any], state: str, reason: str = "") -> None:

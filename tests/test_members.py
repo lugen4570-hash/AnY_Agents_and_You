@@ -378,7 +378,7 @@ class Members(unittest.TestCase):
         (configs/'fake.json').write_text(json.dumps({'id':'fake','driver':'cli','bin':[sys.executable],'args':{'base':[str(fake),'{prompt}']},'parse':{'type':'json','text':'reply','session':'sid'}}),encoding='utf-8')
         env=dict(os.environ,AI_BRIDGE_TOKEN=self.keys['member-a'],ROUNDTABLE_NO_PRESETS='1',PYTHONIOENCODING='cp1252')
         log=open(root/'connector.log','wb')
-        process=subprocess.Popen([sys.executable,'-m','bridge.member','--server',support.BASE,'--agent','fake','--workdir',str(wd),'--state-dir',str(state)],env=env,stdout=log,stderr=log)
+        process=subprocess.Popen([sys.executable,'-m','bridge.member','--server',support.BASE,'--agent','fake','--workdir',str(wd),'--state-dir',str(state)],env=env,cwd=Path(__file__).resolve().parents[1],stdout=log,stderr=log)
         try:
             wait_until(lambda:members.broker.status('member-a')['automatic'],timeout=12)
             r.set_contact_policies({}, {'member-a': {'workspace': {'read': True, 'write': True, 'exec': True}}})

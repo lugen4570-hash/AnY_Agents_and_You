@@ -369,7 +369,7 @@ class BridgeClient:
             detail = ""
             try:
                 detail = error.read(4096).decode("utf-8", "replace")
-            except (OSError, UnicodeError):
+            except (OSError, UnicodeError):   # Expected: best-effort cleanup/probe; failure safely falls back.
                 pass
             if error.code in (401, 403):
                 raise BridgeError("Harness 拒绝了通道密钥，请重新配对", error.code) from error
@@ -532,14 +532,14 @@ def verify_roundtrip(spec: Mapping[str, Any], *, timeout: float = 20.0, poll_int
             time.sleep(poll_interval)
         try:
             cancel_turn(client, task_id=task_id, lease=lease, turn_id=turn_id)
-        except BridgeError:
+        except BridgeError:   # Expected: best-effort cleanup/probe; failure safely falls back.
             pass
         raise BridgeError("验证任务超时，未收到完成结果")
     finally:
         if session:
             try:
                 close_session(client, session)
-            except BridgeError:
+            except BridgeError:   # Expected: best-effort cleanup/probe; failure safely falls back.
                 pass
 
 
@@ -568,7 +568,7 @@ def call_turn(pid: str, spec: Mapping[str, Any], prompt: str, session_id: str | 
     if session_id and session != session_id:
         try:
             close_session(client, session)
-        except BridgeError:
+        except BridgeError:   # Expected: best-effort cleanup/probe; failure safely falls back.
             pass
         return False, "%s 无法接续原会话，已保留原绑定。要新开请先重置会话接续。" % pid, session_id, []
     params = turn_params(pid, spec, prompt, session, mode, room, task_id=task_id, lease=lease, timeout_sec=total)
@@ -610,7 +610,7 @@ def call_turn(pid: str, spec: Mapping[str, Any], prompt: str, session_id: str | 
     if cancelled or time.monotonic() >= deadline:
         try:
             cancel_turn(client, task_id=task_id, lease=lease, turn_id=turn_id)
-        except BridgeError:
+        except BridgeError:   # Expected: best-effort cleanup/probe; failure safely falls back.
             pass
     if cancelled:
         return False, "%s 被你打断了" % pid, session, []

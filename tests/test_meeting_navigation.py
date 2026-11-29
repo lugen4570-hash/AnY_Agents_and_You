@@ -157,7 +157,7 @@ const ctx=vm.createContext({
   document:{
     documentElement:{style:rootStyle},
     body:{classList:makeClassList()},
-    createElement:tag=>({tag,type:'',className:'',textContent:'',disabled:false,onclick:null}),
+    createElement:tag=>({tag,type:'',className:'',textContent:'',disabled:false,onclick:null,setAttribute(k,v){this[k]=v}}),
     getElementById:id=>({cmenu,navResizer:resizer,rooms:roomsEl,roomList}[id]||null),
   },
   addEventListener:(k,fn)=>winEvents[k]=fn,

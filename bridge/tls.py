@@ -144,7 +144,7 @@ def ensure_tailscale_cert(domain: str, cert_dir: Path | None = None) -> tuple[st
             age = time.time() - crt_path.stat().st_mtime
             if age < _CERT_REFRESH_AGE_SECONDS:
                 return str(crt_path), str(key_path)
-        except OSError:
+        except OSError:   # Expected: best-effort cleanup/probe; failure safely falls back.
             pass
     try:
         target_dir.mkdir(parents=True, exist_ok=True)
@@ -165,6 +165,6 @@ def ensure_tailscale_cert(domain: str, cert_dir: Path | None = None) -> tuple[st
         for p in (tmp_crt, tmp_key):
             try:
                 p.unlink(missing_ok=True)
-            except OSError:
+            except OSError:   # Expected: best-effort cleanup/probe; failure safely falls back.
                 pass
     return (str(crt_path), str(key_path)) if _is_loadable(crt_path, key_path) else None

@@ -1374,7 +1374,7 @@ class ExclusiveServer(ThreadingHTTPServer):
                 cand = parts[1].replace("\r", "").replace("\n", "")
                 if cand:
                     path = cand
-        except OSError:
+        except OSError:   # Expected: best-effort cleanup/probe; failure safely falls back.
             pass
         location = base + path
         payload = (
@@ -1385,7 +1385,7 @@ class ExclusiveServer(ThreadingHTTPServer):
         ).encode("ascii")
         try:
             conn.sendall(payload)
-        except OSError:
+        except OSError:   # Expected: best-effort cleanup/probe; failure safely falls back.
             pass
 
     def process_request_thread(self, request, client_address):
