@@ -199,9 +199,16 @@ def _inspect_entry(entry, installed_names, specs, conn_cat, host_map, dismissed)
 
     # ---- 候选适配器（主模型）；level/via/options 只是它的兼容视图 ----
     standby_live = False
+    member_live = False
+    standby_roundtrip = False
     if host_id and (has_desktop or has_direct or mcp_installed):
         from . import members
-        standby_live = bool(spec and spec.get("enabled") and members.broker.status(pid)["automatic"])
+        member_status = members.broker.status(pid)
+        # mcp-standby 候选的就绪只看 standby 传输自己的心跳；
+        # connector 传输的心跳证明的是成员连接端那条路，不能借给待命候选。
+        member_live = bool(spec and spec.get("enabled") and member_status["automatic"])
+        standby_live = bool(member_live and member_status.get("standby"))
+        standby_roundtrip = bool(standby_live and member_status.get("roundtrip"))
 
     cands = []
     cli_drv = (cli_cfg or {}).get("driver")
@@ -224,7 +231,10 @@ def _inspect_entry(entry, installed_names, specs, conn_cat, host_map, dismissed)
             mcp_state = adapters.CONFIGURED
         else:
             mcp_state = adapters.INSTALLABLE
-        cands.append(adapters.candidate(adapters.MCP_STANDBY, mcp_state))
+        mcand = adapters.candidate(adapters.MCP_STANDBY, mcp_state)
+        if mcp_state == adapters.READY:
+            mcand["evidence"] = {"heartbeat": True, "worker_registered": True, "roundtrip": standby_roundtrip}
+        cands.append(mcand)
 
     if present and entry.get("discovery_only") and not (spec or {}).get("user"):
         cands = []
@@ -238,7 +248,7 @@ def _inspect_entry(entry, installed_names, specs, conn_cat, host_map, dismissed)
         connected = bool(spec and spec.get("enabled") and spec.get("driver") in ("claude", "codex", "acp", "cli")
                          and conn.get("state") == "ready")
     elif level == "mcp":
-        connected = standby_live
+        connected = member_live
     else:
         connected = False
 
@@ -694,7 +704,11 @@ def connect(pid, via=None, replace_key=False):
         if chosen == "mcp":
             config = agent_settings.view(pid)
             message = agent_settings.install_mcp(pid, replace_key, config["revision"])
-            result = {"ok":True,"id":pid,"via":"mcp","msg":message,"standby_prompt":"/any_standby",
+            # ok 只表示「配置写入」这一步成功；能自动回复要等真实待命心跳，
+            # 配置文件存在从来不是连接证据（设计文档：MCP 待命普通适配器化）。
+            result = {"ok":True,"id":pid,"via":"mcp","msg":message,"staged":True,
+                      "state":"awaiting_standby","ready":False,
+                      "standby_prompt":"/any_standby",
                       "standby_instruction":"请调用 any_standby，按会议室给出的会话接管参数连接。"}
         else:
             connection = connections.check(pid)

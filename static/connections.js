@@ -663,7 +663,7 @@ function updateConnectionEvidence(w) {
   const box = document.getElementById('connEvidence'); if (!box) return;
   let status = w.status || {state: 'unchecked', label: ['external','user'].includes(w.type) ? '等待生成连接配置' : '尚未验证'};
   const member = w.member || (agCat.members || {})[w.id];
-  if (member && member.standby) status = {state:'connected', label:'MCP 待命中', detail:'已在软件内开启待命模式（'+member.device+'）。在会话中 @ 它即可派发任务。执行端按会话选择；离线后需手动切回本机程序。'};
+  if (member && member.standby) status = {state:'connected', label:'MCP 待命中', detail:'已在软件内开启待命模式（'+member.device+'）。'+(member.roundtrip?'任务闭环已验证。':'尚未完成首次任务闭环；心跳只证明通道在线。')+'在会话中 @ 它即可派发任务。执行端按会话选择；离线后需手动切回本机程序。'};
   else if (w.type === 'external' && member && member.automatic) status = {state:'connected', label:'自动响应已连接', detail:'成员设备：'+member.device+'。被 @ 后会自动处理并回复原会话。'};
   else if (w.type === 'external' && status.state === 'connected') status = {...status, label:'消息通道已连接', detail:'可以手动参与；在该软件里输入 /any_standby 或开启成员连接端后，才能自动响应会议室任务。'};
   const address = document.getElementById('connEndpoint');

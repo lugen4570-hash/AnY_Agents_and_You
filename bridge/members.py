@@ -59,12 +59,30 @@ class Broker:
         saved = read_json(os.path.join(LOG_DIR, "member_tasks.json"))
         self.revocations = {row["id"]: row for row in saved if isinstance(row, dict) and row.get("id")
                             and row.get("state") in REVOCATION_STATES} if isinstance(saved, list) else {}
+        # 任务闭环证据：{pid: {transport: 首次完成时间}}。心跳只证明通道活着，
+        # 完成过真实任务才证明这条通道的执行链路真能跑通。
+        raw_roundtrips = read_json(os.path.join(LOG_DIR, "member_roundtrips.json"))
+        self.roundtrips: dict[str, dict[str, float]] = {
+            str(pid): {str(tr): float(ts) for tr, ts in rows.items() if isinstance(ts, (int, float))}
+            for pid, rows in raw_roundtrips.items() if isinstance(rows, dict)
+        } if isinstance(raw_roundtrips, dict) else {}
 
     def _journal(self) -> None:
         os.makedirs(LOG_DIR, exist_ok=True)
         rows = [{k: t[k] for k in ("id", "room", "member", "state", "created", "updated", "reason")}
                 for t in list(self.tasks.values())[-100:] if t["id"] not in self.revocations]
         write_json(os.path.join(LOG_DIR, "member_tasks.json"), rows + list(self.revocations.values()))
+
+    def _record_roundtrip(self, pid: str, transport: str) -> None:
+        rows = self.roundtrips.setdefault(pid, {})
+        if rows.get(transport):
+            return
+        rows[transport] = time.time()
+        try:
+            os.makedirs(LOG_DIR, exist_ok=True)
+            write_json(os.path.join(LOG_DIR, "member_roundtrips.json"), self.roundtrips)
+        except OSError:
+            pass   # 证据写盘失败不影响任务闭环本身
 
     def _state(self, task: dict[str, Any], state: str, reason: str = "") -> None:
         task.update(state=state, reason=reason, updated=time.time())
@@ -157,10 +175,12 @@ class Broker:
             live_worker = w if (w and digest == w["digest"] and time.time() - w["seen"] < ttl(pid)) else None
             transport = live_worker.get("transport", "connector") if live_worker else ""
             standby = bool(live_worker and transport == "standby")
+            roundtrip_at = (self.roundtrips.get(pid) or {}).get(transport, 0.0) if live_worker else 0.0
             return {"automatic": bool(live_worker), "standby": standby, "transport": transport,
                     "worker": live_worker["id"] if live_worker else "",
                     "device": live_worker["device"] if live_worker else "", "workdir": live_worker["workdir"] if live_worker else "",
                     "allow_work": bool(live_worker and live_worker["allow_work"]),
+                    "roundtrip": bool(roundtrip_at), "roundtrip_at": roundtrip_at or None,
                     "label": "MCP 待命中" if standby else ("自动响应已连接" if live_worker else "等待成员开启自动响应")}
 
     def _valid(self, task: dict[str, Any]) -> bool:
@@ -314,7 +334,8 @@ class Broker:
                     if task["state"] == "claimed" and task["worker"] != w["id"]:
                         continue
                     if task["state"] == "queued":
-                        task.update(worker=w["id"], lease=secrets.token_urlsafe(24))
+                        task.update(worker=w["id"], transport=w.get("transport", "connector"),
+                                    lease=secrets.token_urlsafe(24))
                         self._state(task, "claimed")
                     return {"task": dict(task["payload"], lease=task["lease"]), "settings_rev": conn_settings.rev()}
             with self.condition:
@@ -362,6 +383,7 @@ class Broker:
                 raise MemberError("任务已经停止，迟到的回复不会进入会话", 410)
             task["result"] = result
             self._state(task, "completed")
+            self._record_roundtrip(pid, str(task.get("transport") or "connector"))
         return {"ok": True, "duplicate": False}
 
     def progress(self, pid: str, key: str, data: dict[str, Any]) -> dict[str, Any]:

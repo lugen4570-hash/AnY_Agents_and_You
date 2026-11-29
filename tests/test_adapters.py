@@ -77,13 +77,22 @@ class CandidateMatrix(unittest.TestCase):
         self.assertFalse(item["connected"])
 
         from bridge import members
-        with patch.object(discovery, "_find_cli", return_value=None), \
-             patch.object(discovery, "_find_desktop", return_value="desk.exe"), \
-             patch.object(members.broker, "status", return_value={"automatic": True}):
+        with patch.object(discovery, "_find_cli", return_value=None),              patch.object(discovery, "_find_desktop", return_value="desk.exe"),              patch.object(members.broker, "status", return_value={"automatic": True, "standby": True, "roundtrip": True}):
             item2 = inspect(entry, specs=spec, host_map={"stb-host": {"installed": True}})
         self.assertEqual(item2["candidates"][0]["state"], adapters.READY)
+        self.assertEqual(item2["candidates"][0]["evidence"]["roundtrip"], True)
         self.assertTrue(item2["connected"])
 
+    def test_connector_heartbeat_does_not_mark_standby_candidate_ready(self):
+        """成员连接端（connector）的心跳不能借给 mcp-standby 候选当就绪证据。"""
+        entry = {"id": "stb", "desktop": {"detect": ["x"]}, "mcp": {"id": "stb-host"}}
+        spec = {"stb": {"enabled": True, "driver": "external"}}
+        from bridge import members
+        with patch.object(discovery, "_find_cli", return_value=None),              patch.object(discovery, "_find_desktop", return_value="desk.exe"),              patch.object(members.broker, "status", return_value={"automatic": True, "standby": False}):
+            item = inspect(entry, specs=spec, host_map={"stb-host": {"installed": True}})
+        self.assertNotEqual(item["candidates"][0]["state"], adapters.READY)
+        # 但联系人层面确实连着（经连接端），这是两回事
+        self.assertTrue(item["connected"])
     def test_cli_candidate_states_follow_verification_evidence(self):
         entry = {"id": "statetest", "cli": {"bin": ["statetest"]}}
         with patch.object(discovery, "_find_cli", return_value="st.exe"):

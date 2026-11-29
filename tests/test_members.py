@@ -8,7 +8,6 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -310,6 +309,43 @@ class Members(unittest.TestCase):
         self.assertFalse(result['isError'])
         wait_until(lambda:not r.busy_for())
         self.assertTrue(any(m['text']=='MCP reply' for m in r.messages))
+
+    def roundtrip_member(self, pid):
+        # 证据按设计要跨测试持久，所以验证用别的测试不碰的独立联系人。
+        registry.save_agent({'id':pid,'driver':'external','enabled':True})
+        self.keys[pid] = access.credential(pid)
+        return pid
+
+    def test_roundtrip_evidence_marks_verified_member_channel(self):
+        pid = self.roundtrip_member('member-rt-fresh')
+        r = self.room([pid])
+        self.connect(pid)
+        self.assertFalse(members.broker.status(pid).get('roundtrip'))
+        r.handle_message('你','@%s 请讨论' % pid)
+        a = self.receive(pid)
+        self.assertEqual(self.reply(pid,a,'完成')[0], 200)
+        wait_until(lambda:not r.busy_for())
+        st = members.broker.status(pid)
+        self.assertTrue(st['roundtrip'])
+        self.assertTrue(st['roundtrip_at'])
+        wait_until(lambda:not r.busy_for())
+
+    def test_roundtrip_evidence_survives_broker_restart(self):
+        pid = self.roundtrip_member('member-rt-persist')
+        r = self.room([pid])
+        self.connect(pid)
+        r.handle_message('你','@%s 请讨论' % pid)
+        a = self.receive(pid)
+        self.assertEqual(self.reply(pid,a,'完成')[0], 200)
+        wait_until(lambda:not r.busy_for())
+        journal = os.path.join(members.LOG_DIR, 'member_roundtrips.json')
+        wait_until(lambda:os.path.isfile(journal))
+        saved = json.loads(Path(journal).read_text(encoding='utf-8'))
+        self.assertIn(pid, saved)
+        self.assertIn('connector', saved[pid])
+        restarted = members.Broker()
+        self.assertTrue((restarted.roundtrips.get(pid) or {}).get('connector'))
+        wait_until(lambda:not r.busy_for())
 
     def test_board_is_scoped_to_task_and_permission(self):
         r=self.room(['member-a'])
