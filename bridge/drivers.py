@@ -616,6 +616,9 @@ def call(pid, prompt, session_id=None, images=(), mode=None, room=None):
             return broker.call(pid, prompt, session_id, mode, room)
         if driver == "cli":
             return call_cli(pid, spec, prompt, session_id, images, mode, room)
+        if driver == "bridge":
+            from . import harness_bridge
+            return harness_bridge.call_turn(pid, spec, prompt, session_id, mode, room)
         if driver == "http":
             if spec.get("http_protocol"):
                 from . import direct_model

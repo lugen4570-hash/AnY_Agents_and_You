@@ -542,7 +542,7 @@ class Handler(BaseHTTPRequestHandler):
         if data is None:
             return
         if path in {"/api/agents/config", "/api/agents/config/mcp", "/api/server/exit", "/api/server/stop", "/api/rooms/delete",
-                    "/api/devices/code", "/api/devices/link", "/api/devices/revoke"} and not self._is_host_owner():
+                    "/api/devices/code", "/api/devices/link", "/api/devices/revoke", "/api/discovery/trust"} and not self._is_host_owner():
             return self._json(403, {"error": "请在运行 AnY 的电脑上进行此操作"})
         if path == "/api/cloud/account":
             if not self._is_host_owner():
@@ -691,7 +691,12 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/discovery/scan":
             return self._json(200, discovery.scan())
         if path == "/api/discovery/connect":
+            if str(data.get("via") or "") == "bridge" and not self._is_host_owner():
+                return self._json(403, {"error": "桥接 Harness 的配对要在运行 AnY 的电脑上完成"})
             ok, res = discovery.connect(str(data.get("id") or ""), data.get("via"), data.get("replace_key") is True)
+            return self._json(200 if ok else 409, res)
+        if path == "/api/discovery/trust":
+            ok, res = discovery.trust_manifest(str(data.get("path") or ""))
             return self._json(200 if ok else 409, res)
         if path == "/api/discovery/prepare":
             try:

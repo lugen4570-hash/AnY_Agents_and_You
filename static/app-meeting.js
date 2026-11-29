@@ -170,7 +170,7 @@ function drawQuick(){          // 输入框上面那排 @：跟着这场会议�
     t.dispatchEvent(new Event('input',{bubbles:true}));t.focus();
   });
 }
-const AG_DRV={cli:'命令行程序',acp:'ACP 常驻协议',http:'网页服务',external:'在它自己的界面里',claude:'Claude Code 命令行',codex:'Codex 常驻服务'};
+const AG_DRV={cli:'命令行程序',acp:'ACP 常驻协议',http:'网页服务',bridge:'桥接 Harness 服务',external:'在它自己的界面里',claude:'Claude Code 命令行',codex:'Codex 常驻服务'};
 let agCat=null;
 function drawState(){
   drawRoomIdentity();

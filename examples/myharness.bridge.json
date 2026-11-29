@@ -1,0 +1,22 @@
+{
+  "protocol": "any-harness-bridge/1",
+  "id": "myharness",
+  "name": "My Harness",
+  "version": "0.1.0",
+  "label": "My Harness",
+  "color": "#7c5cff",
+  "transport": {
+    "type": "local-http",
+    "url": "http://127.0.0.1:39211"
+  },
+  "auth": {
+    "type": "pairing-token"
+  },
+  "capabilities": {
+    "submit_prompt": true,
+    "observe_turn": true,
+    "stream_progress": true,
+    "cancel_turn": true,
+    "resume_session": true
+  }
+}

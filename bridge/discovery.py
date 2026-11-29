@@ -14,6 +14,8 @@
 import glob
 import json
 import os
+import re
+import secrets
 import threading
 import time
 from typing import Any
@@ -252,6 +254,91 @@ def _inspect_entry(entry, installed_names, specs, conn_cat, host_map, dismissed)
     }
 
 
+def _scan_bridge_items(specs, conn_cat, dismissed):
+    """Discover any-harness-bridge/1 manifests. Scanning never executes or
+    contacts anything; pairing happens only after explicit trust."""
+    import hashlib
+
+    from . import harness_bridge
+    items = []
+    by_fp = {}
+    by_endpoint = {}
+    for pid, s in specs.items():
+        if s.get("driver") != "bridge":
+            continue
+        meta = s.get("bridge") or {}
+        if meta.get("fingerprint"):
+            by_fp[str(meta["fingerprint"])] = (pid, s)
+        if s.get("endpoint"):
+            by_endpoint[str(s["endpoint"])] = (pid, s)
+    for row in harness_bridge.scan_manifests():
+        if not row.get("valid"):
+            digest = hashlib.sha256(str(row.get("path") or "").encode()).hexdigest()[:10]
+            items.append({
+                "id": "invalid-manifest-" + digest,
+                "label": os.path.basename(str(row.get("path") or "manifest")),
+                "color": "#8a8f98",
+                "present": True,
+                "kind": "bridge",
+                "level": "unsupported",
+                "via": "none",
+                "options": [],
+                "exe": "", "desktop_path": "", "mcp_host": "", "mcp_installed": False,
+                "connected": False, "verified": False, "dismissed": False,
+                "reason": "Harness 清单无效：" + str(row.get("error") or ""),
+                "install_hint": "",
+            })
+            continue
+        manifest = row["manifest"]
+        fp = row["fingerprint"]
+        matched = by_fp.get(fp) or by_endpoint.get(manifest["transport"]["url"])
+        pid = matched[0] if matched else str(manifest.get("id") or "").strip()
+        if not pid:
+            pid = re.sub(r"[^a-z0-9_\-]+", "-", manifest["name"].lower()).strip("-")[:24] or "harness"
+        trusted = harness_bridge.is_trusted(fp)
+        conn = (conn_cat.get(pid) or {}) if matched else {}
+        connected = bool(matched and conn.get("state") == "ready")
+        caps = manifest["capabilities"]
+        missing = [key for key in ("submit_prompt", "observe_turn") if not caps.get(key)]
+        if connected:
+            reason = "已通过桥协议验证，可在会话中自动回复"
+        elif not trusted:
+            reason = "发现 any-harness-bridge/1 清单；确认信任后才能配对接入"
+        elif not matched:
+            reason = "清单已信任，可配对接入此 Harness"
+        elif missing:
+            reason = "Harness 未声明必要能力：" + "、".join(missing)
+        else:
+            reason = "已配对，等待连接验证"
+        items.append({
+            "id": pid,
+            "label": str(manifest.get("label") or manifest["name"]),
+            "color": str(manifest.get("color") or "#7c5cff"),
+            "present": True,
+            "kind": "bridge",
+            "level": "bridge",
+            "via": "bridge",
+            "options": ["bridge"],
+            "exe": "", "desktop_path": "", "mcp_host": "", "mcp_installed": False,
+            "connected": connected,
+            "verified": False,
+            "dismissed": pid in dismissed,
+            "reason": reason,
+            "install_hint": "",
+            "bridge": {
+                "fingerprint": fp,
+                "trusted": trusted,
+                "paired": bool(matched),
+                "name": manifest["name"],
+                "version": manifest["version"],
+                "endpoint": manifest["transport"]["url"],
+                "path": row["path"],
+                "capabilities": caps,
+            },
+        })
+    return items
+
+
 def scan():
     """立即扫描本机所有 Agent，更新缓存并返回完整状态。"""
     with _lock:
@@ -269,9 +356,11 @@ def scan():
         for entry in load_catalog():
             catalog_ids.add(entry["id"])
             items.append(_inspect_entry(entry, installed_names, specs, conn_cat, host_map, dismissed))
+        items.extend(_scan_bridge_items(specs, conn_cat, dismissed))
         # 用户自己在 agents.d 里加的自定义 Agent 也列进发现结果
+        listed = {x["id"] for x in items}
         for pid, s in specs.items():
-            if pid in catalog_ids or s.get("kind") == "user" or not s.get("user"):
+            if pid in catalog_ids or pid in listed or s.get("kind") == "user" or not s.get("user"):
                 continue
             conn = conn_cat.get(pid) or {}
             items.append({
@@ -324,7 +413,7 @@ def status():
         items = [dict(x) for x in _state["items"]]
         detected = [x for x in items if x.get("present")]
         pending = [x for x in detected if not x.get("dismissed") and not x.get("connected") and
-                   not x.get("mcp_configured") and x.get("level") in ("direct", "mcp")]
+                   not x.get("mcp_configured") and x.get("level") in ("direct", "mcp", "bridge")]
         return {
             "scanning": _state["scanning"],
             "last_scan": _state["last_scan"],
@@ -422,10 +511,108 @@ def prepare(pid, via=None):
     return {"id":pid, "via":chosen, "tab":"desktop" if chosen == "mcp" else "cli"}
 
 
+def trust_manifest(path):
+    """Owner explicitly trusts one manifest file; re-scan so the UI refreshes."""
+    from . import harness_bridge
+    try:
+        result = harness_bridge.trust_manifest(str(path or ""))
+    except (ValueError, OSError) as error:
+        return False, {"ok": False, "error": str(error), "discovery": status()}
+    scan()
+    return True, {"ok": True, "fingerprint": result["fingerprint"],
+                  "name": result["manifest"]["name"], "discovery": status()}
+
+
+def _unique_bridge_id(base, fingerprint):
+    base = (base or "harness")[:24]
+    pid = base
+    n = 2
+    while registry.get(pid):
+        row = registry.get(pid) or {}
+        meta = row.get("bridge") or {}
+        if row.get("driver") == "bridge" and meta.get("fingerprint") == fingerprint:
+            return pid
+        pid = (base[:20] + "-" + str(n))[:24]
+        n += 1
+    return pid
+
+
+def connect_bridge(fingerprint):
+    """Pair with a trusted bridge Harness and verify a real protocol roundtrip.
+
+    Pairing happens once per manifest fingerprint: the manifest is re-read and
+    its fingerprint re-checked, then bridge/hello + bridge/pair authenticate
+    this AnY instance to the Harness before the contact is saved.
+    """
+    from . import harness_bridge
+    try:
+        if not _state["items"]:
+            scan()
+        item = next((x for x in _state["items"]
+                     if x.get("level") == "bridge" and (x.get("bridge") or {}).get("fingerprint") == fingerprint), None)
+        if not item:
+            return False, {"ok": False, "error": "未找到此 Harness 清单，请重新扫描", "discovery": status()}
+        binfo = item["bridge"]
+        manifest, fp = harness_bridge.load_trusted_manifest(binfo["path"])
+        if fp != fingerprint:
+            raise harness_bridge.BridgeError("清单内容与扫描时不一致，请重新扫描并确认信任")
+        endpoint = manifest["transport"]["url"]
+        pid = _unique_bridge_id(item["id"], fp)
+        existing = registry.get(pid)
+        token = secrets.token_urlsafe(32)
+        client = harness_bridge.BridgeClient(endpoint)
+        hello = harness_bridge.hello(client)
+        caps = hello["capabilities"]
+        missing = [key for key in ("submit_prompt", "observe_turn") if not caps.get(key)]
+        if missing:
+            raise harness_bridge.BridgeError("Harness 未声明必要能力：" + "、".join(missing))
+        harness_bridge.pair(client, token=token, contact_id=pid,
+                            label=str(manifest.get("label") or manifest["name"]))
+        spec = {
+            "id": pid,
+            "label": str(manifest.get("label") or manifest["name"]),
+            "color": str(manifest.get("color") or "#7c5cff"),
+            "driver": "bridge",
+            "endpoint": endpoint,
+            "token": token,
+            "enabled": True,
+            "bridge": {
+                "protocol": harness_bridge.PROTOCOL,
+                "fingerprint": fp,
+                "name": manifest["name"],
+                "version": manifest["version"],
+                "capabilities": caps,
+                "manifest_path": binfo["path"],
+                "paired_at": time.time(),
+            },
+        }
+        if existing and existing.get("driver") == "bridge":
+            for key in ("models", "efforts", "model_efforts", "default", "default_join", "default_permissions"):
+                if existing.get(key) not in (None, "", [], {}):
+                    spec[key] = existing[key]
+        ok, error = registry.save_agent(spec)
+        if not ok:
+            raise harness_bridge.BridgeError(error or "保存联系人失败")
+        connection = connections.check(pid)
+        scan()
+        result = {"ok": connection.get("state") == "ready", "id": pid, "via": "bridge",
+                  "connection": connection, "msg": connection.get("detail") or connection.get("label"),
+                  "discovery": status()}
+        return result["ok"], result
+    except (ValueError, OSError) as error:
+        scan()
+        return False, {"ok": False, "error": str(error), "discovery": status()}
+
+
 def connect(pid, via=None, replace_key=False):
     """Compatibility route; preserve saved drivers, and use the transactional settings installer."""
     from . import agent_settings
     try:
+        if str(via or "") == "bridge":
+            item = next((x for x in (_state["items"] or []) if x["id"] == pid and x.get("level") == "bridge"), None)
+            fp = ((item or {}).get("bridge") or {}).get("fingerprint")
+            if fp:
+                return connect_bridge(fp)
         prepared = prepare(pid, via)
         pid, chosen = prepared["id"], prepared["via"]
         if chosen == "mcp":

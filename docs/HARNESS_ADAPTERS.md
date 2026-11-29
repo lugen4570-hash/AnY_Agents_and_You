@@ -399,6 +399,18 @@ events:
 
 `turn/start` 至少携带 task id、lease、room、member、prompt、mode、workdir、session binding、timeout 和 allow_work。`turn/completed` 至少携带 task id、lease、ok、text、session 信息和耗时。
 
+### 实现状态（2026-12 第一阶段）
+
+已落地的部分：
+
+- 线格式：JSON-RPC 2.0 over HTTP POST，单一 endpoint，仅本机回环地址；配对后 `session/*` 与 `turn/*` 必须带 `Authorization: Bearer` 通道密钥；
+- `bridge/harness_bridge.py`：manifest 校验器（schema、能力表、回环限制）、信任存储（按内容指纹，改动即失效）、协议校验器与客户端、连接验证（真实 roundtrip，不以 manifest 存在冒充就绪）、房间任务执行（open → start → status 轮询 → cancel，遵守 lease 与取消语义）；
+- manifest 扫描接入发现界面：未信任 / 已信任 / 已配对 / 已验证四态，信任必须在界面上显式确认，信任操作限定宿主机；
+- `driver = bridge` 联系人：配对成功后保存，`turn/start` 异步 + `turn/status` 增量事件（`turn/progress` 进会议室 live 状态）；
+- `examples/harness_bridge_stub.py` + `tests/test_harness_bridge.py`：参考实现与合同测试。
+
+尚未落地（仍按本文档长期方向推进）：AdapterRuntime/Channel/SessionBinding 对象模型重写、桌面原生会话接管（Claude mod 打样）、stream 推送式事件通道、远程 harness transport、SDK 包。当前 `turn/status` 轮询即真相来源；`bridge/heartbeat` 等通知事件保留在协议中但客户端暂不强依赖。
+
 ## 适配器优先级
 
 按可靠性排序，而不是按表面覆盖面排序：

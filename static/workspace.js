@@ -123,6 +123,7 @@ function contactChannelLabel(a){
   if(m.standby)return 'MCP 待命'+((m.device)?' · '+m.device:'');   // Claude/Codex 桌面端也能待命，不只 external
   if(a.driver==='external')return (m.automatic?'自动响应端':'外部接入')+((m.device||c.client)?' · '+(m.device||c.client):'');
   if(a.driver==='acp')return 'ACP 直连';
+  if(a.driver==='bridge')return '桥接 Harness';
   return a.driver==='http'?'HTTP 服务':'本机程序';
 }
 let contactListMarkup='';

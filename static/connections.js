@@ -982,11 +982,17 @@ function renderDiscoveryModal(disc) {
     const member = ((agCat || {}).members || {})[item.id] || {};
     const direct = item.level === 'direct';
     const desktop = item.level === 'mcp' || item.kind === 'desktop' || item.kind === 'both';
-    const label = member.standby ? 'MCP 待命中' : member.automatic ? '自动响应端在线' : direct && item.connected ? 'CLI 已验证' : item.mcp_installed ? 'MCP 已配置，等待待命' : '已检测，待配置';
+    const bridge = item.level === 'bridge';
+    const binfo = item.bridge || {};
+    const label = bridge
+      ? (item.connected ? '桥协议已验证接入' : !binfo.trusted ? '发现桥接 Harness，待信任' : !binfo.paired ? '清单已信任，待配对' : '已配对，待验证')
+      : member.standby ? 'MCP 待命中' : member.automatic ? '自动响应端在线' : direct && item.connected ? 'CLI 已验证' : item.mcp_installed ? 'MCP 已配置，等待待命' : '已检测，待配置';
     const actions = (direct ? '<button data-disc-config="'+esc(item.id)+'" data-via="'+esc(item.via)+'">配置 CLI</button>' : '')
       + (desktop && item.mcp_host ? '<button data-disc-config="'+esc(item.id)+'" data-via="mcp">配置桌面 / MCP</button>' : '')
+      + (bridge && !item.connected ? '<button data-disc-bridge="'+esc(item.id)+'" class="'+(binfo.trusted?'pri':'')+'">' + (binfo.trusted ? '配对接入' : '查看并信任') + '</button>' : '')
       + (item.level === 'unsupported' ? '<span class="hint">暂未适配自动接入</span>' : '');
-    return '<div class="disc-row agent-room-row"><div><b>'+esc(item.label)+'</b> <small>@'+esc(item.id)+'</small><p class="hint">'+esc(label)+'</p><small>'+esc(item.exe || item.desktop_path || '')+'</small></div><div class="btns">'+actions+'</div></div>';
+    const detail = bridge ? esc(binfo.endpoint || '') : esc(item.exe || item.desktop_path || '');
+    return '<div class="disc-row agent-room-row"><div><b>'+esc(item.label)+'</b> <small>@'+esc(item.id)+'</small>'+(bridge?' <small>any-harness-bridge/1</small>':'')+'<p class="hint">'+esc(label)+'</p><small>'+detail+'</small></div><div class="btns">'+actions+'</div></div>';
   }).join('');
   showModal('<div id="discoveryModal"><div class="connection-heading">'+(canBack?'<button type="button" class="modal-back" id="discBack">← 返回</button>':'')+'<span class="eyebrow">本机 Agent 自动发现</span><button id="discClose" aria-label="关闭">×</button></div><h3>在这台电脑上发现 '+detected.length+' 个 Agent</h3><p class="hint">CLI 走直连；桌面配置 MCP 后开启 /any_standby，以真实心跳保持接入。扫描只提供候选程序，所有修改均进入同一个 Agent 设置页。</p>'+rows+'<p id="discError" role="alert"></p><div class="btns"><button id="discRescan">重新扫描</button><button id="discManual">手动添加</button><button id="discDone" class="pri">完成</button></div></div>');
   const current = document.getElementById('discoveryModal');
@@ -1009,6 +1015,49 @@ function renderDiscoveryModal(disc) {
     } catch(error) { if(document.getElementById('discoveryModal')===current)document.getElementById('discError').textContent=error.message; }
     finally { button.disabled=false; }
   });
+  mbox.querySelectorAll('[data-disc-bridge]').forEach(button => button.onclick = () => {
+    const item = detected.find(row => row.id === button.dataset.discBridge);
+    if (item) renderBridgeTrustView(item, disc);
+  });
+}
+
+function renderBridgeTrustView(item, disc) {
+  const binfo = item.bridge || {};
+  const caps = binfo.capabilities || {};
+  const capNames = {submit_prompt:'提交任务', observe_turn:'观察进度', stream_progress:'流式进度', cancel_turn:'取消任务', resume_session:'恢复会话', native_session:'原生会话', set_model:'切换模型', set_effort:'切换思考档位', file_tools:'文件工具'};
+  const capList = Object.keys(capNames).filter(k => caps[k]).map(k => capNames[k]).join('、') || '未声明';
+  const trusted = !!binfo.trusted;
+  showModal('<div id="discoveryModal"><div class="connection-heading"><button type="button" class="modal-back" id="btBack">← 返回</button><span class="eyebrow">桥接 Harness 信任确认</span><button id="btClose" aria-label="关闭">×</button></div>'
+    + '<h3>' + esc(item.label) + ' <small>v' + esc(binfo.version || '') + '</small></h3>'
+    + '<p class="hint">这是一份 any-harness-bridge/1 清单。信任后 AnY 会与该机服务配对一次密钥，此后的任务、提示词与权限声明都经此通道发送。只信任你自己安装或开发的 Harness。</p>'
+    + '<div class="bridge-manifest"><p><b>服务地址</b> ' + esc(binfo.endpoint || '') + '</p>'
+    + '<p><b>声明能力</b> ' + esc(capList) + '</p>'
+    + '<p><b>清单文件</b> ' + esc(binfo.path || '') + '</p>'
+    + '<p><b>指纹</b> <code>' + esc((binfo.fingerprint || '').slice(0, 24)) + '…</code></p></div>'
+    + '<p class="hint">清单内容若被修改，信任自动失效，需要重新确认。</p>'
+    + '<p id="btError" role="alert"></p>'
+    + '<div class="btns"><button id="btCancel">取消</button><button id="btConfirm" class="pri">' + (trusted ? '配对接入' : '信任并配对接入') + '</button></div></div>');
+  document.getElementById('btClose').onclick = hideModal;
+  document.getElementById('btCancel').onclick = () => renderDiscoveryModal(disc);
+  document.getElementById('btBack').onclick = () => renderDiscoveryModal(disc);
+  const confirm = document.getElementById('btConfirm');
+  confirm.onclick = async () => {
+    confirm.disabled = true;
+    try {
+      if (!trusted) {
+        const [tok, tres] = await post('/api/discovery/trust', {path: binfo.path || ''});
+        if (!tok) throw Error((tres && tres.error) || '信任清单失败');
+      }
+      const [cok, cres] = await post('/api/discovery/connect', {id: item.id, via: 'bridge'});
+      if (!cok) throw Error((cres && (cres.error || cres.msg)) || '配对或连接验证失败');
+      await refreshContacts();
+      openDiscoveryModal(false);
+    } catch (error) {
+      const el = document.getElementById('btError');
+      if (el) el.textContent = error.message;
+      confirm.disabled = false;
+    }
+  };
 }
 
 async function openConnectionSettingsModal(contactId = '') {

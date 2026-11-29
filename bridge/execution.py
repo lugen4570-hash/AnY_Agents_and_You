@@ -18,7 +18,7 @@ HANDOFF_SECONDS = 300
 
 def binding(room: Any, pid: str) -> dict[str, Any]:
     spec = registry.get(pid) or {}
-    default = "member" if spec.get("driver") == "external" else "http" if spec.get("driver") == "http" else "cli"
+    default = "member" if spec.get("driver") == "external" else "http" if spec.get("driver") in ("http", "bridge") else "cli"
     row = getattr(room, "meta", {}).get("execution", {}).get(pid)
     if not row:
         return {"endpoint": default, "phase": "ready", "version": 0, "worker": ""}

@@ -29,7 +29,7 @@ def _path():
 
 
 def _signature(spec):
-    fields = {k: spec.get(k) for k in ("driver", "bin", "args", "endpoint", "token", "headers", "enabled", "prompt", "context")}
+    fields = {k: spec.get(k) for k in ("driver", "bin", "args", "endpoint", "token", "headers", "enabled", "prompt", "context", "bridge")}
     if spec.get("http_protocol"):
         fields["http_protocol"] = spec["http_protocol"]
         fields["default"] = spec["default"]
@@ -84,7 +84,7 @@ def status(pid):
     valid = evidence.get("signature") == _signature(spec)
     ready = valid and evidence.get("ok") is True
     return {"state": "ready" if ready else "failed" if valid else "unchecked", "has_key": bool(digest),
-            "label": ("模型可回复" if spec.get("http_protocol") else "回调已验证" if spec["driver"] == "http" else "程序可启动") if ready else "验证失败" if valid else "未验证",
+            "label": ("模型可回复" if spec.get("http_protocol") else "桥协议已验证" if spec["driver"] == "bridge" else "回调已验证" if spec["driver"] == "http" else "程序可启动") if ready else "验证失败" if valid else "未验证",
             "checked_at": evidence.get("checked_at") if valid else None, "detail": evidence.get("detail", "") if valid else ""}
 
 
@@ -167,6 +167,9 @@ def check(pid):
             # ACP 不能只看 --version：要真握手 + 开一个会话，才算「能连」
             from . import acp
             detail = acp.probe(spec)
+        elif spec["driver"] == "bridge":
+            from . import harness_bridge
+            detail = harness_bridge.verify_roundtrip(spec)
         else:
             detail = _local_check(spec)
         ok = True

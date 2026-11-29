@@ -1061,23 +1061,46 @@ const context = vm.createContext({
         fields: {heartbeat_interval: {label: '心跳间隔（秒）', min: 3, max: 120, default: 10}},
       })};
     }
-    return {ok: true, json: async () => ({pending_count: 1, detected: [{id: 'antigravity', label: 'Antigravity', level: 'mcp', via: 'mcp', options: ['mcp'], present: true, mcp_installed: true}]})};
+    return {ok: true, json: async () => ({pending_count: 2, detected: [
+      {id: 'antigravity', label: 'Antigravity', level: 'mcp', via: 'mcp', options: ['mcp'], present: true, mcp_installed: true},
+      {id: 'myharness', label: 'My Harness', level: 'bridge', via: 'bridge', options: ['bridge'], present: true,
+       bridge: {fingerprint: 'ab12cd34ef56ab12cd34ef56', trusted: false, paired: false, name: 'My Harness', version: '0.1.0',
+                endpoint: 'http://127.0.0.1:39211', path: 'C:/harnesses/myharness.json', capabilities: {submit_prompt: true, observe_turn: true}}},
+    ]})};
   },
   post: async (url, body) => { posted.push([url, body]); return [true, {}]; },
+  refreshContacts: async () => {},
+  openAgentSettings: () => {},
 });
 vm.runInContext(js, context);
 (async () => {
   assert.equal(modalHtml, "", "startup must not open Agent onboarding");
   await context.openDiscoveryModal();
-  assert.match(modalHtml, /发现 1 个 Agent/);
+  assert.match(modalHtml, /发现 2 个 Agent/);
   assert.match(modalHtml, /MCP 待命中/);
   assert.match(modalHtml, /\/any_standby/);
+  assert.match(modalHtml, /any-harness-bridge\/1/);
+  assert.match(modalHtml, /查看并信任/);
   await context.openConnectionSettingsModal('antigravity');
   assert.match(modalHtml, /联系人心跳与超时设置（@antigravity）/);
   await node('hbSave').onclick({currentTarget: node('hbSave')});
   assert.equal(posted[0][0], '/api/settings/connection');
   assert.equal(posted[0][1].id, 'antigravity');
   assert.equal(posted[0][1].contact.heartbeat_interval, 7);
+  posted.length = 0;
+  const bridgeItem = {id: 'myharness', label: 'My Harness', level: 'bridge',
+    bridge: {fingerprint: 'ab12cd34ef56ab12cd34ef56', trusted: false, paired: false, name: 'My Harness', version: '0.1.0',
+             endpoint: 'http://127.0.0.1:39211', path: 'C:/harnesses/myharness.json', capabilities: {submit_prompt: true, observe_turn: true}}};
+  context.renderBridgeTrustView(bridgeItem, {});
+  assert.match(modalHtml, /信任并配对接入/);
+  assert.match(modalHtml, /127\.0\.0\.1:39211/);
+  assert.match(modalHtml, /ab12cd34ef56ab12cd34/);
+  await node('btConfirm').onclick();
+  assert.equal(posted[0][0], '/api/discovery/trust');
+  assert.equal(posted[0][1].path, 'C:/harnesses/myharness.json');
+  assert.equal(posted[1][0], '/api/discovery/connect');
+  assert.equal(posted[1][1].id, 'myharness');
+  assert.equal(posted[1][1].via, 'bridge');
 })().catch(e => { console.error(e); process.exitCode = 1; });
 '''
         result = subprocess.run(['node', '-e', script], cwd=root, capture_output=True, text=True, timeout=15)

@@ -16,7 +16,7 @@ r"""参与者注册表：会议室里能有哪些 AI、每一个怎么叫。
 
 加载后 common.AIS 会被原地改成当前启用的 id 列表（别的模块 import 到的是同一个 list 对象，所以不用改 import）。
 """
-import glob, json, os, re, shutil, threading
+import copy, glob, json, os, re, shutil, threading
 from typing import Any
 
 from . import common, direct_model, pal
@@ -44,6 +44,7 @@ DRIVER_CAPS = {
     "acp": {"images": True, "native_compact": False, "handoff": False, "tools": False, "edits": True},
     "cli": {"images": False, "native_compact": False, "handoff": False, "tools": False, "edits": False},
     "http": {"images": False, "native_compact": False, "handoff": False, "tools": False, "edits": False},
+    "bridge": {"images": False, "native_compact": False, "handoff": False, "tools": False, "edits": False},
     # 会外参与者：会议室不叫它，它自己经 /api/post 或 MCP 进来发言（IDE 里的 agent 都是这种）
     "external": {"images": False, "native_compact": False, "handoff": False, "tools": False, "edits": False},
 }
@@ -181,7 +182,7 @@ def _norm(raw, idx=0):
         raise ValueError("id %r 是会议室自己用的名字" % pid)
     driver = str(raw.get("driver") or "cli").strip().lower()
     if driver not in DRIVER_CAPS:
-        raise ValueError("driver 只能是 claude / codex / acp / cli / http / external，给的是 %r" % driver)
+        raise ValueError("driver 只能是 claude / codex / acp / cli / http / bridge / external，给的是 %r" % driver)
     if raw.get("kind") == "user" and driver != "external":
         raise ValueError("用户联系人应使用 external 接入方式")
 
@@ -245,6 +246,7 @@ def _norm(raw, idx=0):
         "http_protocol": str(raw.get("http_protocol") or "").strip(),
         "token": str(raw.get("token") or ""),
         "headers": {str(k): str(v) for k, v in (raw.get("headers") or {}).items()} if isinstance(raw.get("headers"), dict) else {},
+        "bridge": copy.deepcopy(raw.get("bridge") or {}) if isinstance(raw.get("bridge"), dict) else {},
         "builtin": bool(raw.get("builtin")),
         "verified": bool(raw.get("verified", driver in ("claude", "codex"))),
         "user": False,                      # 是不是用户自己在界面上加的（load 里按来源标）
@@ -262,6 +264,16 @@ def _norm(raw, idx=0):
         spec["context"] = "delta"
     if driver == "http" and not spec["endpoint"]:
         raise ValueError("driver=http 得写 endpoint")
+    if driver == "bridge":
+        if not spec["endpoint"]:
+            raise ValueError("driver=bridge 得写 endpoint")
+        from . import harness_bridge
+        try:
+            spec["endpoint"] = harness_bridge.validate_endpoint(spec["endpoint"])
+        except ValueError as error:
+            raise ValueError(str(error)) from error
+        if spec["bridge"].get("protocol") not in (None, "", harness_bridge.PROTOCOL):
+            raise ValueError("bridge.protocol 必须是 " + harness_bridge.PROTOCOL)
     if spec["http_protocol"]:
         if driver != "http" or spec["http_protocol"] != direct_model.PROTOCOL:
             raise ValueError("不支持的模型直连协议")
@@ -290,7 +302,7 @@ def _norm(raw, idx=0):
         spec["enabled"] = ra is not False and (spec["cli_available"] or desktop_present)
     elif isinstance(ra, bool):
         spec["enabled"] = ra
-    elif driver == "http":
+    elif driver in ("http", "bridge"):
         spec["enabled"] = True
     elif driver == "external":
         spec["enabled"] = _detected(spec)     # 只有装了这个软件才出现
@@ -435,7 +447,8 @@ def public(spec):
             "source": spec["source"], "builtin": spec["builtin"],
             "verified": spec["verified"], "note": spec["note"], "user": spec["user"],
             "context": spec["context"], "default_join": spec.get("default_join"),
-            "default_permissions": dict(spec.get("default_permissions") or {})}
+            "default_permissions": dict(spec.get("default_permissions") or {}),
+            "bridge": {k: copy.deepcopy(v) for k, v in (spec.get("bridge") or {}).items() if k != "manifest_path"}}
 
 
 def catalog():

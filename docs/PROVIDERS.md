@@ -289,6 +289,79 @@ Codex 使用本机模型缓存提供各模型的思考强度。其他 Agent 的�
 
 ---
 
+## driver = bridge：any-harness-bridge/1 桥协议（推荐新 Harness 使用）
+
+`driver = http` 是"一问一答"的简单回调：会议室 POST 一整段话，你回一段文本。它够用，但表达不了取消、进度、会话恢复和能力声明。`any-harness-bridge/1` 是给认真做的 Harness 准备的小协议：异步任务、可取消、可观察进度、显式能力声明、配对密钥和清单信任。
+
+接入方式和别的 Harness 不同：**不用手填配置**。把一份 manifest 放到固定目录，AnY 的「接入」界面会自动发现它：
+
+- Windows：`%APPDATA%/AnY/harnesses/<name>.json`
+- macOS：`~/Library/Application Support/AnY/harnesses/<name>.json`
+- Linux：`~/.config/any/harnesses/<name>.json`
+
+```json
+{
+  "protocol": "any-harness-bridge/1",
+  "id": "myharness",
+  "name": "My Harness",
+  "version": "0.1.0",
+  "transport": { "type": "local-http", "url": "http://127.0.0.1:39211" },
+  "auth": { "type": "pairing-token" },
+  "capabilities": {
+    "submit_prompt": true,
+    "observe_turn": true,
+    "cancel_turn": true,
+    "resume_session": true,
+    "stream_progress": true
+  }
+}
+```
+
+安全约定（写 Harness 前必须知道）：
+
+1. v1 的 `transport.url` **只允许本机回环地址**；远程执行端请走成员连接端（`bridge/member.py`）。
+2. 扫描只读 manifest 文件，不执行它声明的任何东西、不主动联系服务地址。
+3. 用户必须在界面上**显式确认信任**这份 manifest；文件内容一旦被修改，信任自动失效，需重新确认。
+4. 配对时 AnY 调 `bridge/pair` 把一次性通道密钥交给 Harness；之后所有 `session/*` 和 `turn/*` 请求都带 `Authorization: Bearer <密钥>`，Harness 必须拒绝未配对或密钥错误的请求。
+5. `submit_prompt` 和 `observe_turn` 是必要能力，没声明就不能接入自动回复。
+
+### 线格式
+
+所有方法走同一个 endpoint，`POST` + JSON-RPC 2.0：
+
+```
+POST <transport.url>
+Content-Type: application/json
+Authorization: Bearer <配对密钥>
+
+{"jsonrpc":"2.0","id":"<uuid>","method":"turn/status","params":{...}}
+```
+
+成功回 `{"jsonrpc":"2.0","id":"<同一个 id>","result":{...}}`；失败回 `"error":{"code":…,"message":…}`。密钥错误用 HTTP 401/403。`id` 必须回显，否则 AnY 视为协议错误。
+
+### 方法与最小语义
+
+| 方法 | 何时被调 | 要点 |
+| --- | --- | --- |
+| `bridge/hello` | 配对前、每次连接验证 | 无需密钥；回 `protocol`/`name`/`version`/`adapter_api:1`/`capabilities` |
+| `bridge/capabilities` | 能力复查 | 回 `capabilities` 全量布尔表 |
+| `bridge/pair` | 用户确认信任后一次 | 收 `token` 存起来，回 `accepted:true` |
+| `session/open` | 每轮任务前 | 带 `session` 则恢复（回 `resumed:true`），否则新建并回新 id |
+| `session/close` | 验证结束 / 会话解绑 | 幂等 |
+| `turn/start` | 派活 | 必须返回 `accepted:true` 和 `turn_id`，**异步**执行，不要同步阻塞到做完 |
+| `turn/status` | AnY 轮询 | 回 `state`（`queued/running/completed/failed/cancelled`）、`cursor`、`events` 增量；完成时 `ok:true` + 非空 `text` |
+| `turn/cancel` | 用户打断 / 超时 | 尽快停止并进入 `cancelled`；已完成则如实回现状 |
+
+`turn/start` 的 params 携带：`task_id`、`lease`、`room`（id/title/goal/workdir）、`member`、`prompt`、`mode`（discuss/work）、`model`、`effort`、`permissions`、`timeout_sec`、`allow_work`、`session`、`images`。其中 `lease` 是本轮任务的租约：`turn/status`、`turn/cancel` 必须校验 `task_id + lease + turn_id` 三者匹配，不匹配要拒绝——重试、过期任务绝不能被当成新任务再执行一遍。
+
+`turn/status` 的 `events` 是增量事件流：`seq` 单调递增，调用方带 `cursor` 表示" seq 大于它的都给我"。`turn/progress` 事件的 `text` 会作为进行中状态显示在会议室里。事件类型见 `docs/HARNESS_ADAPTERS.md`。
+
+### 参考实现
+
+`examples/harness_bridge_stub.py` 是一个能跑的假 Harness（内存会话、回声回复、进度事件、取消和恢复都实现了），`examples/myharness.bridge.json` 是对应的 manifest 示例。合同测试 `tests/test_harness_bridge.py` 把整条线（hello → pair → open → start → status → cancel/close）钉死了——你的 Harness 能过这些语义，就能进会议室。
+
+---
+
 ## 会话 vs 没有会话
 
 - 能拿到会话 id、并且能续上（`args.resume` 里有 `{session}`）→ `context` 留默认的 `delta`，会议室每轮只递新消息，省 token。
