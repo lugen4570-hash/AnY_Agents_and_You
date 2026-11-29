@@ -212,45 +212,45 @@ if (stage) {
     discuss: {
       mode: 'tree',
       sources: ['你', '小林', '阿哲'],
-      targets: [{ name: 'Antigravity' }, { name: 'Codex' }, { name: 'Claude' }, { name: 'Kimi Code' }],
+      targets: [{ name: 'Harness 1' }, { name: 'Harness 2' }, { name: 'Harness 3' }],
       caption: '几个人一起提问，几位 Agent 在同一场会话里接上彼此的思路。',
-      active: ['antigravity', 'codex', 'claude', 'kimi'],
-      prompt: '@Claude 帮忙补充跨设备测试。',
+      active: [],
+      prompt: '@Harness 3 帮忙补充跨设备测试。',
       messages: [
-        ['你', '发起讨论', '@Antigravity 梳理登录流程，@Codex 看看哪里可以简化。先讨论。'],
+        ['你', '发起讨论', '@Harness 1 梳理登录流程，@Harness 2 看看哪里可以简化。先讨论。'],
         ['小林', '补充背景', '移动端登录走的还是旧入口，也得一起算进去。'],
-        ['Antigravity', '流程梳理', '登录和设备连接各有一套检查，我把入口整理到了看板。'],
-        ['Codex', '方案建议', '可以先把共用校验抽出来，让登录和设备连接各自调用。'],
+        ['Harness 1', '流程梳理', '登录和设备连接各有一套检查，我把入口整理到了看板。'],
+        ['Harness 2', '方案建议', '可以先把共用校验抽出来，让登录和设备连接各自调用。'],
       ],
     },
     debate: {
       mode: 'debate',
       sources: ['你'],
-      targets: [{ name: 'Claude' }, { name: 'Kimi Code' }, { name: 'Codex' }],
+      targets: [{ name: 'Harness 1' }, { name: 'Harness 2' }, { name: 'Harness 3' }],
       caption: '议题抛给几位 Agent，来回交锋几轮，再把共识收拢给你。',
-      active: ['claude', 'kimi', 'codex'],
+      active: [],
       prompt: '/debate 选择议题与参与者',
       messages: [
         ['你', '论道议题', '手机和电脑同时在线时，草稿该怎么保存？'],
-        ['Claude', '第 1 轮', '把草稿按设备保存，每台设备都可以继续上次的编辑。'],
-        ['Kimi Code', '第 2 轮', '同意。还要验证切回原设备时，能找回刚才粘贴的图片。'],
-        ['Codex', '第 3 轮', '补一条：两台设备同时编辑时，合并要按时间戳防冲突。'],
-        ['Claude', '共识', '草稿按设备保存，图片恢复和合并防冲突都加进回归检查。'],
+        ['Harness 1', '第 1 轮', '把草稿按设备保存，每台设备都可以继续上次的编辑。'],
+        ['Harness 2', '第 2 轮', '同意。还要验证切回原设备时，能找回刚才粘贴的图片。'],
+        ['Harness 3', '第 3 轮', '补一条：两台设备同时编辑时，合并要按时间戳防冲突。'],
+        ['Harness 1', '共识', '草稿按设备保存，图片恢复和合并防冲突都加进回归检查。'],
       ],
     },
     work: {
       mode: 'fanout',
       sources: ['你'],
-      targets: [{ name: 'Codex', role: '后端' }, { name: 'Claude', role: '前端' }, { name: 'Kimi Code', role: '对接' }],
+      targets: [{ name: 'Harness 1', role: '后端' }, { name: 'Harness 2', role: '前端' }, { name: 'Harness 3', role: '对接' }],
       caption: '按各自擅长分头干活，对接用户的把需求带回来，最后一步由你确认。',
-      active: ['codex', 'claude', 'kimi'],
+      active: [],
       prompt: '确认后继续…',
       messages: [
-        ['你', '发任务', '@Codex 查安装包能否启动，@Claude 核对官网下载，@Kimi Code 整理内测反馈。'],
-        ['Codex', '后端核查', '已装好并启动，可以创建会话，也能正常退出。'],
-        ['Claude', '前端核对', '安装版和便携版都能下载，校验值一致。'],
-        ['Kimi Code', '对接用户', '内测反馈整理成 3 条需求，已排进下周迭代。'],
-        ['系统', '等待确认', 'Codex 请求替换官网首页的工作台截图。'],
+        ['你', '发任务', '@Harness 1 查安装包能否启动，@Harness 2 核对官网下载，@Harness 3 整理内测反馈。'],
+        ['Harness 1', '后端核查', '已装好并启动，可以创建会话，也能正常退出。'],
+        ['Harness 2', '前端核对', '安装版和便携版都能下载，校验值一致。'],
+        ['Harness 3', '对接用户', '内测反馈整理成 3 条需求，已排进下周迭代。'],
+        ['系统', '等待确认', 'Harness 1 请求替换官网首页的工作台截图。'],
       ],
     },
   };
@@ -352,7 +352,11 @@ if (stage) {
       const limbs = [];
       const leaves = [];
       for (const group of groups) {
-        const limbY = group.reduce((sum, t) => sum + t.y, 0) / group.length;
+        let limbY = group.reduce((sum, t) => sum + t.y, 0) / group.length;
+        if (group.length === 1) {
+          // a lone leaf should still arc gently instead of running flat
+          limbY += hubY < group[0].y ? -9 : 9;
+        }
         const limb = bend(forkX, hubY, limbX, limbY, 0.5);
         limbs.push({ sec: limb, group, limbY });
         junctions.push([limbX, limbY]);
@@ -396,18 +400,23 @@ if (stage) {
       if (scene.mode === 'debate') {
         // one idea serpentines through every agent on the rail; once the volley settles,
         // each agent's voice converges on the middle seat and the consensus rides home
-        const top = targets[0];
-        const bottom = targets[targets.length - 1];
         const midIndex = Math.floor((targets.length - 1) / 2);
         const mid = targets[midIndex];
-        const rail = secLine(top.x, top.y, bottom.x, bottom.y);
-        wires.push(wireEl(composePath(fwd(rail)), 'signal-connector'));
+        // endpoints are staggered, so the rail zigzags seat to seat instead of
+        // running as one straight vertical line
+        const railSecs = [];
+        for (let i = 0; i < targets.length - 1; i++) {
+          railSecs.push(secLine(targets[i].x, targets[i].y, targets[i + 1].x, targets[i + 1].y));
+        }
+        wires.push(wireEl(composePath(fwd(...railSecs)), 'signal-connector'));
         for (const target of targets) junctions.push([target.x, target.y]);
 
-        const pieces = [...fwd(trunk, branches[0].sec)];
-        for (let sweep = 0; sweep < 3; sweep++) {
-          pieces.push({ sec: rail, rev: sweep % 2 === 1 });
-        }
+        const sweepDown = fwd(...railSecs);
+        const sweepUp = [...railSecs].reverse().map((sec) => ({ sec, rev: true }));
+        const pieces = [
+          ...fwd(trunk, branches[0].sec),
+          ...sweepDown, ...sweepUp, ...sweepDown,
+        ];
         assignments.push({
           bead: 0,
           path: composePath(pieces),
@@ -416,8 +425,8 @@ if (stage) {
         });
 
         const volleyEnd = 2700;
-        const gatherTop = secLine(top.x, top.y, mid.x, mid.y);
-        const gatherBottom = secLine(bottom.x, bottom.y, mid.x, mid.y);
+        const gatherTop = railSecs[0];
+        const gatherBottom = railSecs[railSecs.length - 1];
         assignments.push({
           bead: 1,
           path: composePath(fwd(gatherTop)),
@@ -426,7 +435,7 @@ if (stage) {
         });
         assignments.push({
           bead: 2,
-          path: composePath(fwd(gatherBottom)),
+          path: composePath([{ sec: gatherBottom, rev: true }]),
           delay: volleyEnd + 90,
           dur: 580,
         });
@@ -473,6 +482,9 @@ if (stage) {
   const colors = new Map(caps.map((chip) => [
     chip.textContent.trim(), chip.style.getPropertyValue('--dot'),
   ]));
+  colors.set('Harness 1', '#ba6044');
+  colors.set('Harness 2', '#168066');
+  colors.set('Harness 3', '#3468cf');
 
   function renderMessage([name, status, text]) {
     const row = document.createElement('div');
@@ -504,9 +516,6 @@ if (stage) {
     poster.dataset.scene = key;
     for (const button of scenariosButtons) {
       button.setAttribute('aria-pressed', String(button.dataset.scenario === key));
-    }
-    for (const chip of caps) {
-      chip.classList.toggle('is-active', active.includes(chip.dataset.agentCap));
     }
     feed.replaceChildren(...messages.map(renderMessage));
     prompt.textContent = nextPrompt;
