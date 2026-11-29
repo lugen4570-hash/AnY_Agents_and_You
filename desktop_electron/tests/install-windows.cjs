@@ -20,6 +20,10 @@ const profile = path.join(scratch, 'profile');
 const silent = ['/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'];
 const setupArgs = [...silent, '/NOCLOSEAPPLICATIONS', '/TASKS=', '/DIR=' + install];
 
+function canonical(file) {
+  return fs.realpathSync.native(file).toLowerCase();
+}
+
 function run(file, args) {
   try {
     execFileSync(file, args, { stdio: 'ignore', windowsHide: true, timeout: 120000 });
@@ -72,8 +76,8 @@ async function test() {
     }
     assert.ok(token, `The installed app must start its core (last probe: ${probe}; desktop exit: ${app.exitCode})`);
     const runtime = await (await fetch(base + '/api/server/runtime', { headers: { 'X-RT-Token': token } })).json();
-    assert.equal(path.normalize(runtime.data).toLowerCase(), data.toLowerCase());
-    assert.equal(path.normalize(runtime.install).toLowerCase(), core.toLowerCase());
+    assert.equal(canonical(runtime.data), canonical(data));
+    assert.equal(canonical(runtime.install), canonical(core));
     assert.notEqual(run(testInstaller, setupArgs), 0, 'Setup must block while the app is running');
     assert.notEqual(run(uninstall, silent), 0, 'Uninstall must block while the app is running');
     assert.equal(app.exitCode, null);
