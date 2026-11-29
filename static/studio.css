@@ -1,7 +1,7 @@
 /* T2 optical cockpit. Identity, attention and errors use separate colours. */
 :root {
  color-scheme: light dark;
- --bg:light-dark(#f5f8fb,#0d131b);--bar:light-dark(#fbfcfe,#151d27);--side:light-dark(#e6ecf2,#101720);
+ --bg:light-dark(#eef2f6,#0d131b);--bar:light-dark(#ffffff,#151d27);--side:light-dark(#e4eaf1,#101720);
  --fg:light-dark(#202b37,#e6eef6);--mut:light-dark(#4d5d6f,#a6b6c7);--faint:light-dark(#596b7e,#8e9bab);
  --line:light-dark(#b6c4d2,#354352);--soft:light-dark(#e5ecf3,#18222e);--hover:light-dark(#d9e4ee,#222f3d);
  --btn:light-dark(#25374a,#c0d5e4);--btn-fg:light-dark(#f7fbff,#0b0e13);
