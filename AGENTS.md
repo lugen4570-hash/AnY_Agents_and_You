@@ -19,6 +19,11 @@
 
 只提交本次工作相关文件；保留用户无关的未提交修改，不上传本机会议数据、凭据、临时测试目录或研究过程产物。
 
+## 测试与验证约定
+
+- Python 测试要按文件单独运行（如 `cd tests && python -m unittest test_members`）。多个测试模块在同一进程混跑会因为各模块启动时改写的 `LOG_DIR` 互相串扰，产生文件不存在之类的假失败。
+- `test_members` 中 `test_connector_subprocess_executes_in_its_own_folder_and_keeps_session` 在本机 Windows 环境干净 HEAD 上也会失败，属既有问题，不是回归；正式 Windows CI 通过。
+
 ## 产品定位与商业化方向（2026-11-22 明确）
 
 ### 1. 核心定位：做 Harness 的下沉市场
