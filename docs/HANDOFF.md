@@ -1,5 +1,12 @@
 # AnY 交接摘要
 
+## AnY 2.8.50 正式发布
+
+- Windows 发布用 Electron 桌面壳。Harness 串行回归测试改为先阻塞第一个任务，再验证第二个任务处于排队状态。桌面壳等待核心时允许短暂探测超时，打包核心直接把启动过程写入 `data/any.log`。Windows 安装测试现在用文件系统解析后的路径判断核心和数据目录，兼容 CI 临时目录的 8.3 短路径。
+- `v2.8.50` 对应源码 `188fb04edef09dc16c762301a448ccdc6ba71443`。重跑 Windows 任务后，659 项 Python 测试、Electron 窗口启动与重试、安装后启动核心、运行时安装与卸载保护、覆盖安装及卸载保留数据都通过。macOS Intel 和 Apple Silicon 两种构建、Linux CLI 安装也通过。[发布流水线](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/46287921583) · [Windows 验证](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/46287921583/job/141426011628)
+- GitHub Release 共 13 个附件。发布任务核验了各附件的上传大小和 SHA-256，另用公开下载核对安装包和清单。官网部署成功，首页、自动更新及下载清单已指向 2.8.50。官网实际下载的 Windows 安装包为 154773463 字节，SHA-256 为 `47094c2e266cdf2c2c3bdd1f8ffebb7e94bd951cc04a88a343b2391217fafb23`，与 GitHub 正式附件相同。[正式 Release](https://github.com/lugen4570-hash/AnY_Agents_and_You/releases/tag/v2.8.50) · [官网部署](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/46305484419)
+- 构建报告记录源码干净，Windows 可执行文件未签 Authenticode。Apple Silicon 包通过架构、签名和 DMG 内容检查，原生启动待单独验收。
+
 最近更新：2026-11-29。
 
 ## any-harness-bridge/1 第四五六阶段：发现重写、待命适配器化、Claude mod 打样（待发布）
