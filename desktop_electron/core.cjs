@@ -85,6 +85,7 @@ function createCore(app) {
         child = spawn(location.executable, location.args, {
           cwd: location.cwd, windowsHide: true, stdio: 'ignore',
           env: { ...process.env, ROUNDTABLE_NO_BROWSER: '1',
+            ...(app.isPackaged ? { ROUNDTABLE_CORE_BOOT_LOG: '1' } : {}),
             ROUNDTABLE_OWNER_LIFECYCLE: '1', ROUNDTABLE_LOG_DIR: location.data },
         });
         child.once('error', error => { childError = error; child = null; });

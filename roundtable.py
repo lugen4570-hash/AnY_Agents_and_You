@@ -28,10 +28,11 @@ def _attach_console():
 
 def ensure_stdio():
     """没控制台时（双击打包好的应用）：先接父控制台，接不上就把输出写进 data/any.log。"""
-    if sys.stdout is not None and sys.stderr is not None:
-        return
-    if _attach_console():
-        return
+    if os.environ.get("ROUNDTABLE_CORE_BOOT_LOG") != "1":
+        if sys.stdout is not None and sys.stderr is not None:
+            return
+        if _attach_console():
+            return
     if getattr(sys, "frozen", False):
         base = os.path.dirname(os.path.abspath(sys.executable))
     else:
@@ -76,7 +77,12 @@ def main():
         for s in registry.all_specs():
             print("%-12s %-8s %s" % (s["id"], s["driver"], "启用" if s["enabled"] else "没启用"))
         raise SystemExit(0)
+    trace_boot = os.environ.get("ROUNDTABLE_CORE_BOOT_LOG") == "1"
+    if trace_boot:
+        print("正在加载 AnY 核心。", flush=True)
     from bridge.web import main as run
+    if trace_boot:
+        print("AnY 核心已加载，正在启动本机服务。", flush=True)
     run()
 
 

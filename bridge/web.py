@@ -1579,6 +1579,8 @@ def main(*, headless: bool = False) -> None:
             show_startup_error("旧后台尚未退出，请稍后重新打开 AI Bridge。")
             return
     from .server_runtime import lock_data_directory, show_startup_error
+    if os.environ.get("ROUNDTABLE_CORE_BOOT_LOG") == "1":
+        print("AnY 本机端口已绑定：" + url, flush=True)
     try:
         lock = lock_data_directory()
     except OSError as error:
