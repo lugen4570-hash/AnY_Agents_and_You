@@ -226,15 +226,16 @@ if (stage) {
     debate: {
       mode: 'debate',
       sources: ['你'],
-      targets: [{ name: 'Claude' }, { name: 'Kimi Code' }],
+      targets: [{ name: 'Claude' }, { name: 'Kimi Code' }, { name: 'Codex' }],
       caption: '议题抛给几位 Agent，来回交锋几轮，再把共识收拢给你。',
-      active: ['claude', 'kimi'],
+      active: ['claude', 'kimi', 'codex'],
       prompt: '/debate 选择议题与参与者',
       messages: [
         ['你', '论道议题', '手机和电脑同时在线时，草稿该怎么保存？'],
         ['Claude', '第 1 轮', '把草稿按设备保存，每台设备都可以继续上次的编辑。'],
         ['Kimi Code', '第 2 轮', '同意。还要验证切回原设备时，能找回刚才粘贴的图片。'],
-        ['Claude', '共识', '草稿按设备保存，并把图片恢复加进回归检查。'],
+        ['Codex', '第 3 轮', '补一条：两台设备同时编辑时，合并要按时间戳防冲突。'],
+        ['Claude', '共识', '草稿按设备保存，图片恢复和合并防冲突都加进回归检查。'],
       ],
     },
     work: {
@@ -393,20 +394,48 @@ if (stage) {
       for (const branch of branches) wires.push(wireEl(composePath(fwd(branch.sec)), 'signal-line'));
 
       if (scene.mode === 'debate') {
-        // agents pass the idea back and forth on a vertical rail, then it comes home
-        const rail = secLine(targets[0].x, targets[0].y, targets[targets.length - 1].x, targets[targets.length - 1].y);
+        // one idea serpentines through every agent on the rail; once the volley settles,
+        // each agent's voice converges on the middle seat and the consensus rides home
+        const top = targets[0];
+        const bottom = targets[targets.length - 1];
+        const midIndex = Math.floor((targets.length - 1) / 2);
+        const mid = targets[midIndex];
+        const rail = secLine(top.x, top.y, bottom.x, bottom.y);
         wires.push(wireEl(composePath(fwd(rail)), 'signal-connector'));
+        for (const target of targets) junctions.push([target.x, target.y]);
+
         const pieces = [...fwd(trunk, branches[0].sec)];
-        const rounds = (targets.length - 1) * 2 + 1;
-        for (let step = 0; step < rounds; step++) {
-          pieces.push({ sec: rail, rev: step % 2 === 1 });
+        for (let sweep = 0; sweep < 3; sweep++) {
+          pieces.push({ sec: rail, rev: sweep % 2 === 1 });
         }
-        pieces.push({ sec: branches[branches.length - 1].sec, rev: true }, { sec: trunk, rev: true });
         assignments.push({
           bead: 0,
           path: composePath(pieces),
           delay: 0,
-          dur: 3400,
+          dur: 2700,
+        });
+
+        const volleyEnd = 2700;
+        const gatherTop = secLine(top.x, top.y, mid.x, mid.y);
+        const gatherBottom = secLine(bottom.x, bottom.y, mid.x, mid.y);
+        assignments.push({
+          bead: 1,
+          path: composePath(fwd(gatherTop)),
+          delay: volleyEnd,
+          dur: 580,
+        });
+        assignments.push({
+          bead: 2,
+          path: composePath(fwd(gatherBottom)),
+          delay: volleyEnd + 90,
+          dur: 580,
+        });
+        const midBranch = branches[midIndex];
+        assignments.push({
+          bead: 3,
+          path: composePath([{ sec: midBranch.sec, rev: true }, { sec: trunk, rev: true }]),
+          delay: volleyEnd + 620,
+          dur: 1150,
         });
       } else {
         // fanout: division of labor - one bead per specialist, the liaison reports back
@@ -510,9 +539,11 @@ if (stage) {
     transitions = [];
   }
 
+  let signalBusyUntil = 0;
   function playSignal() {
     if (motionPreference.matches || !stage.animate ||
         document.documentElement.hasAttribute('data-motion-paused') || !signalAssignments.length) return;
+    signalBusyUntil = performance.now() + Math.max(...signalAssignments.map((a) => a.delay + a.dur));
     for (const assignment of signalAssignments) {
       const bead = signalBeads[assignment.bead];
       const travel = bead?.querySelector('animateMotion');
@@ -590,12 +621,21 @@ if (stage) {
   }
   window.addEventListener('load', buildSignalPaths);
   playCut();
-  const pulseLoop = window.setInterval(() => {
-    if (document.hidden) return;
-    transitions = transitions.filter((animation) => animation.playState === 'running');
-    playSignal();
-  }, 3600);
-  window.addEventListener('beforeunload', () => window.clearInterval(pulseLoop), { once: true });
+  const scenePace = { debate: 6400, discuss: 3800, work: 3600 };
+  let pulseTimer = 0;
+  function schedulePulse() {
+    window.clearTimeout(pulseTimer);
+    const pace = scenePace[poster.dataset.scene] || 3600;
+    pulseTimer = window.setTimeout(() => {
+      if (!document.hidden && performance.now() >= signalBusyUntil) {
+        transitions = transitions.filter((animation) => animation.playState === 'running');
+        playSignal();
+      }
+      schedulePulse();
+    }, pace);
+  }
+  schedulePulse();
+  window.addEventListener('beforeunload', () => window.clearTimeout(pulseTimer), { once: true });
 }
 
 const nestedGroups = [...document.querySelectorAll('[data-nested-group]')];

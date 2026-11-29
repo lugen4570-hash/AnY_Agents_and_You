@@ -246,7 +246,8 @@ pre code { padding: 0; background: none; color: inherit; }
 }
 .signal-map svg { display: block; width: 100%; height: clamp(74px, 8vw, 115px); overflow: visible; }
 [data-scenario-mode="discuss"] .signal-map svg { height: clamp(120px, 13vw, 168px); }
-[data-scenario-mode="work"] .signal-map svg { height: clamp(92px, 10vw, 136px); }
+[data-scenario-mode="work"] .signal-map svg,
+[data-scenario-mode="debate"] .signal-map svg { height: clamp(92px, 10vw, 136px); }
 .signal-node { border: 1px solid var(--line); border-radius: 5px; background: var(--paper); padding: 4px 9px; font-size: 12px; font-weight: 700; }
 .signal-targets { display: grid; grid-auto-rows: 1fr; align-self: stretch; align-items: center; justify-items: start; color: var(--ai); }
 .signal-targets .signal-node { display: inline-flex; align-items: center; gap: 6px; }
