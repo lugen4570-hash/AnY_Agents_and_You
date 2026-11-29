@@ -160,7 +160,8 @@ pre code { padding: 0; background: none; color: inherit; }
   height: 92px;
   flex: none;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(228, 168, 50, 0.16) 0%, rgba(183, 208, 220, 0.08) 46%, rgba(7, 10, 15, 0.65) 72%, transparent 76%);
+  background:
+    radial-gradient(circle at 45% 36%, rgba(206, 224, 240, 0.34) 0%, rgba(128, 152, 180, 0.22) 32%, rgba(56, 72, 94, 0.16) 54%, rgba(13, 18, 26, 0.34) 68%, transparent 76%);
 }
 .rig-ring {
   position: absolute;
@@ -179,9 +180,9 @@ pre code { padding: 0; background: none; color: inherit; }
 .hero-emblem {
   position: relative;
   display: block;
-  width: 54px;
-  height: 54px;
-  filter: drop-shadow(0 6px 18px #070a0f);
+  width: 62px;
+  height: 62px;
+  filter: drop-shadow(0 5px 14px rgba(3, 5, 9, 0.55)) drop-shadow(0 0 22px rgba(183, 208, 220, 0.14));
 }
 .hero-eyebrow { margin: 0 0 0 16px; color: var(--ai-edge); font: 600 11.5px/1.5 var(--mono); letter-spacing: .18em; }
 .hero h1 { margin-bottom: 25px; font: 700 clamp(38px, 4.7vw, 68px)/1.08 var(--display); letter-spacing: -.02em; }
@@ -246,18 +247,20 @@ pre code { padding: 0; background: none; color: inherit; }
 .signal-map svg { display: block; width: 100%; height: clamp(74px, 8vw, 115px); overflow: visible; }
 .signal-node { border: 1px solid var(--line); border-radius: 5px; background: var(--paper); padding: 4px 9px; font-size: 12px; font-weight: 700; }
 .signal-targets { display: grid; grid-auto-rows: 1fr; align-self: stretch; align-items: center; justify-items: start; color: var(--ai); }
+.signal-targets .signal-node { display: inline-flex; align-items: center; gap: 6px; }
+.signal-targets .signal-node::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--dot, currentColor); box-shadow: 0 0 5px var(--dot, currentColor); }
 .signal-line {
   fill: none;
   stroke: url(#signal-gradient);
-  stroke-width: 1.6;
+  stroke-width: 1.9;
   stroke-linecap: round;
   stroke-linejoin: round;
   filter: drop-shadow(0 0 3px rgba(228, 168, 50, 0.24));
 }
 .signal-trunk {
   fill: none;
-  stroke: rgba(183, 208, 220, 0.72);
-  stroke-width: 1.6;
+  stroke: rgba(183, 208, 220, 0.78);
+  stroke-width: 1.9;
   stroke-linecap: round;
 }
 .signal-junction { fill: var(--ai); filter: drop-shadow(0 0 3px rgba(228, 168, 50, 0.8)); }
@@ -711,7 +714,7 @@ html:not(.has-js) .stage-tabs { display: none; }
   .brand-tagline { padding-inline-start: 0; border-inline-start: 0; font-size: 8px; letter-spacing: .09em; gap: 3px; }
   .brand-tagline i { font-size: 9px; }
   .hero-emblem-rig { width: 74px; height: 74px; }
-  .hero-emblem { width: 44px; height: 44px; }
+  .hero-emblem { width: 50px; height: 50px; }
   .topbar nav { gap: 9px; font-size: 13px; }
   .nav-cta { gap: 4px; padding: 5px 10px; font-size: 13px; }
   .hero { min-height: 0; padding-block: 38px 32px; }

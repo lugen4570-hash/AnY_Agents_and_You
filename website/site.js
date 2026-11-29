@@ -221,7 +221,7 @@ if (stage) {
       ],
     },
     debate: {
-      targets: ['论道共识'],
+      targets: ['Claude', 'Kimi Code'],
       caption: '围绕一个问题分轮发言，再收拢成共识。',
       active: ['claude', 'kimi'],
       prompt: '/debate 选择议题与参与者',
@@ -233,7 +233,7 @@ if (stage) {
       ],
     },
     work: {
-      targets: ['安装包', '官网下载'],
+      targets: ['Codex', 'Claude'],
       caption: '两位 Agent 并行核查，最后一步由你确认。',
       active: ['codex', 'claude'],
       prompt: '确认后继续…',
@@ -350,6 +350,7 @@ if (stage) {
     signalTargets.replaceChildren(...targets.map((target) => {
       const node = document.createElement('span');
       node.className = 'signal-node';
+      if (colors.has(target)) node.style.setProperty('--dot', colors.get(target));
       node.textContent = target;
       return node;
     }));
