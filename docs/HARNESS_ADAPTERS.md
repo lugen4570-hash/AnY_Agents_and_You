@@ -492,14 +492,16 @@ sensitive: false
 
 ## 渐进改造路径
 
-1. **抽 AdapterRuntime**：从成员连接端提取任务租约、心跳、幂等回复和回执逻辑；
-2. **引入 Channel**：执行端绑定逐步扩展到 channel id，旧 endpoint 字段保留兼容视图；
-3. **重写 discovery 输出**：从 direct / mcp / unsupported 升级为候选适配器和能力报告；
-4. **MCP 待命普通适配器化**：不再特殊，不再以配置文件存在判断连接成功；
-5. **Claude mod 打样**：验证桌面会话内主动提交 prompt、turn complete 回收、取消和串行任务；
-6. **Codex / ACP / CLI 纳入统一 Channel**；
-7. **发布 `any-harness-bridge/1`**：提供 Python / TypeScript SDK、最小示例、fake Harness 和 manifest 校验器；
-8. **生态化**：官方适配器签名更新，企业版支持私有适配器仓库和认证标识。
+落地状态（2026-12，各步均带合同/回归测试）：
+
+1. **抽 AdapterRuntime** ✅ 已完成——`bridge/adapter_runtime.py`，成员连接端与参考实现均已迁移；
+2. **引入 Channel** ✅ 已完成——`bridge/channels.py` 通道身份层，`drivers.call` 按 channel id 解析，endpoint 为派生兼容视图，存储零迁移；
+3. **重写 discovery 输出** ✅ 已完成——`bridge/adapters.py` 候选适配器 + 能力报告，兼容视图行为不变；
+4. **MCP 待命普通适配器化** ✅ 已完成——待命只是分数 35 的普通候选，配置存在不再冒充连接成功，任务闭环证据落地；
+5. **Claude mod 打样** ✅ 原型验证完成——`harness-mods/any-bridge/`，四个核心语义（提交/回收/取消/串行）与完整接管仪式端到端全部验证；**产品化剩余**：会话内 challenge 自取链路、发现界面接入、真机 Claude Code 加载验证；
+6. **Codex / ACP / CLI 纳入统一 Channel** ◐ 部分完成——派发解析已在第 2 步统一（acp/bridge/http/cli 均按 channel id 走路径族）；**剩余**：codex 桌面端的 mod 等价物（Claude mod 已打样，Codex 侧尚无对应原生形态）、多通道并存时的优先级编排（梯子已定义，运行时编排未做）；
+7. **发布 `any-harness-bridge/1`** ◐ 素材已在仓库内、未成包——协议校验器与客户端（`bridge/harness_bridge.py`）、执行侧运行时（`bridge/adapter_runtime.py`）、参考实现与 manifest 示例（`examples/`）都是 SDK 核心素材且带合同测试；**剩余**是整理成形：抽出独立 Python/TS 包、最小示例、发布流程，属于打包工作而非协议设计；
+8. **生态化** ○ 商务/基建范畴——官方签名更新通道、企业私有适配器仓库、CLA 与商标策略，不是代码会话能完成的项，按 AGENTS.md 商业化方向另行推进。
 
 ## 验收指标
 
