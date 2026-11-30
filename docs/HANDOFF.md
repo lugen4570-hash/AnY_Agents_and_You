@@ -3,6 +3,7 @@
 ## AnY 2.8.51 主线审查修复（待正式签名发布）
 
 - 联系人接入新增「加入其他 AnY 会议室」，可用目标主机地址或邀请链接打开浏览器访客页。个人设备链接可在生成时选择有效期，默认 30 天，可选 5 分钟至 90 天或永不过期。已有凭证沿用签发时的期限，恢复 Cookie 不会续期。设备列表显示到期时间或「永不过期」，任何链接都可随时撤销。
+- 含有效期菜单的最新 [Windows 测试构建](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/46400198453) 对应 `38434063ab1297e77115d15796062d0c70f801af`。Chrome 实测选择并签发 5 分钟和永久链接，Windows 672 项回归、Electron 启动与恢复、覆盖安装和卸载保留数据均通过。下载后独立核对了归档与五个产物的大小和 SHA-256，并用便携版签发永久凭证、验证资源并正常退出。测试安装包为 154794912 字节，SHA-256 为 `88b97a01a3744dfa1c351a5e0b42e8a3625a07a4b1826caebef821e1db4647af`。[最新测试产物与校验清单](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/46400198453/artifacts/15368999557)
 - 2026-11-30，用两个独立的本机 AnY 实例在 Chrome 验证了从联系人入口打开对方的会议室、兑换邀请并发言。[Windows 测试构建](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/46394401492) 对应干净源码 `d562a2ba12fa759d5bbf6054607c6a014f98837b`，671 项回归、Electron 启动与恢复、安装后启动、运行期间安装与卸载保护、覆盖安装及卸载保留数据均通过。
 - 下载 [Windows 测试产物](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/46394401492/artifacts/15366070437) 后独立核对了归档 SHA-256、五个产物的大小与哈希、三个 ZIP 的完整性及桌面包和成员包资源。便携版正常启动，提供更新后的前端资源，经本地 API 正常退出。实际通过安装测试的 `AnY-Setup-2.8.51-test.exe` 为 154791055 字节，SHA-256 为 `f06b7225f7a9cfd4cb164e0f82bbf1976f582a92af1186bb248712783bf01790`，构建报告和校验清单随同下载。
 - GitHub 正式 Release 和[官网更新清单](https://lugen4570-hash.github.io/AnY_Agents_and_You/update.json)仍指向 2.8.50。仓库缺少 `windows-release-signing` 环境，2.8.51 的正式签名、从 2.8.50 覆盖升级验证、Release 和官网更新待完成。
