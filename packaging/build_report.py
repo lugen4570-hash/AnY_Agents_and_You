@@ -18,10 +18,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--validation', type=Path, help='JSON describing the checks actually performed')
     parser.add_argument('--electron', action='store_true', help='Verify the Electron Windows layout')
+    parser.add_argument('--test-build', action='store_true', help='Report on the Windows test installer')
     args = parser.parse_args()
+    require_signature = os.environ.get('ANY_REQUIRE_SIGNATURE') == '1' or os.environ.get('COJAM_REQUIRE_SIGNATURE') == '1'
+    if args.test_build and require_signature:
+        parser.error('A test installer cannot be used for a signed release report')
     version = tomllib.loads((ROOT / 'pyproject.toml').read_text(encoding='utf-8'))['project']['version']
     dist = ROOT / 'dist'
-    names = [f'AnY-Setup-{version}.exe', f'AnY-Desktop-{version}-win64.zip',
+    suffix = '-test' if args.test_build else ''
+    installer = f'AnY-Setup-{version}{suffix}.exe'
+    names = [installer, f'AnY-Desktop-{version}-win64.zip',
              f'AnY-{version}-win64.zip', f'AnY-Member-{version}.zip', f'AnY-Portable-{version}.exe']
     mcp = f'AnY-MCP-{version}.zip'
     if (dist / mcp).is_file():
@@ -33,7 +39,7 @@ def main():
         paths = (['desktop_electron/dist/win-unpacked/AnY.exe',
                   'desktop_electron/dist/win-unpacked/resources/core/AnYCore.exe'] if args.electron
                  else ['dist/AnYDesktop.exe', 'dist/AnYCore/AnYCore.exe'])
-        paths.extend((f'dist/AnY-Setup-{version}.exe', f'dist/AnY-Portable-{version}.exe'))
+        paths.extend((f'dist/{installer}', f'dist/AnY-Portable-{version}.exe'))
         shell = shutil.which('pwsh') or 'powershell.exe'
         quoted_paths = ','.join(f"'{path}'" for path in paths)
         script = (
@@ -46,7 +52,7 @@ def main():
         rows = json.loads(subprocess.check_output(
             [shell, '-NoProfile', '-NonInteractive', '-Command', script], cwd=ROOT, text=True))
         signatures = {row['file']: {'status': row['status'], 'timestamped': row['timestamped']} for row in rows}
-        if (os.environ.get('ANY_REQUIRE_SIGNATURE') == '1' or os.environ.get('COJAM_REQUIRE_SIGNATURE') == '1') and any(
+        if require_signature and any(
                 row['status'] != 'Valid' or not row['timestamped'] for row in rows):
             raise RuntimeError('Required release signatures are missing or invalid')
     validation = json.loads(args.validation.read_text(encoding='utf-8')) if args.validation else {}

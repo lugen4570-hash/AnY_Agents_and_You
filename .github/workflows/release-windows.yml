@@ -70,12 +70,15 @@ jobs:
         id: meta
         env:
           SOURCE_TAG: ${{ inputs.source_tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
+          ANY_REQUIRE_SIGNATURE: ${{ inputs.require_signature && '1' || '0' }}
         run: |
           $ver = (python -c "from bridge.version import VERSION; print(VERSION)").Trim()
           if ($env:SOURCE_TAG -and $env:SOURCE_TAG -ne "v$ver") {
             throw "Git tag $env:SOURCE_TAG does not match bridge/version.py ($ver)"
           }
           "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          $installer = if ($env:ANY_REQUIRE_SIGNATURE -eq '1') { "AnY-Setup-$ver.exe" } else { "AnY-Setup-$ver-test.exe" }
+          "installer=$installer" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
       - name: Build Windows core and the Electron installer test build
         run: |
@@ -191,13 +194,15 @@ jobs:
             signed_installer_smoke = ($env:ANY_PRODUCTION_SMOKE -eq '1')
             signed_installer_previous_upgrade = ($env:ANY_PRODUCTION_SMOKE -eq '1')
           } | ConvertTo-Json | Set-Content -LiteralPath "$env:RUNNER_TEMP/any-validation.json" -Encoding utf8NoBOM
-          python packaging/build_report.py --electron --validation "$env:RUNNER_TEMP/any-validation.json"
+          $reportArgs = @('--electron', '--validation', "$env:RUNNER_TEMP/any-validation.json")
+          if ($env:ANY_PRODUCTION_SMOKE -ne '1') { $reportArgs += '--test-build' }
+          python packaging/build_report.py @reportArgs
 
       - uses: actions/upload-artifact@v4
         with:
           name: any-${{ steps.meta.outputs.version }}-windows
           path: |
-            dist/AnY-Setup-${{ steps.meta.outputs.version }}.exe
+            dist/${{ steps.meta.outputs.installer }}
             dist/AnY-Desktop-${{ steps.meta.outputs.version }}-win64.zip
             dist/AnY-${{ steps.meta.outputs.version }}-win64.zip
             dist/AnY-Member-${{ steps.meta.outputs.version }}.zip
