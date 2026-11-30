@@ -34,9 +34,17 @@ def main():
                   'desktop_electron/dist/win-unpacked/resources/core/AnYCore.exe'] if args.electron
                  else ['dist/AnYDesktop.exe', 'dist/AnYCore/AnYCore.exe'])
         paths.extend((f'dist/AnY-Setup-{version}.exe', f'dist/AnY-Portable-{version}.exe'))
-        script = '$rows=@(); foreach ($p in @(' + ','.join("'" + p + "'" for p in paths) + ')) {'
-        script += '$s=Get-AuthenticodeSignature -LiteralPath $p; $rows+=@{file=$p;status=[string]$s.Status;timestamped=[bool]$s.TimeStamperCertificate}};ConvertTo-Json -InputObject $rows -Compress'
-        rows = json.loads(subprocess.check_output(['powershell', '-NoProfile', '-Command', script], cwd=ROOT, text=True))
+        shell = shutil.which('pwsh') or 'powershell.exe'
+        quoted_paths = ','.join(f"'{path}'" for path in paths)
+        script = (
+            "$ErrorActionPreference='Stop'; "
+            f'$rows=foreach ($p in @({quoted_paths})) {{ '
+            '$s=Get-AuthenticodeSignature -LiteralPath $p; '
+            '@{file=$p;status=[string]$s.Status;timestamped=[bool]$s.TimeStamperCertificate} '
+            '}; ConvertTo-Json -InputObject @($rows) -Compress'
+        )
+        rows = json.loads(subprocess.check_output(
+            [shell, '-NoProfile', '-NonInteractive', '-Command', script], cwd=ROOT, text=True))
         signatures = {row['file']: {'status': row['status'], 'timestamped': row['timestamped']} for row in rows}
         if (os.environ.get('ANY_REQUIRE_SIGNATURE') == '1' or os.environ.get('COJAM_REQUIRE_SIGNATURE') == '1') and any(
                 row['status'] != 'Valid' or not row['timestamped'] for row in rows):
