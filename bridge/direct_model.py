@@ -3,6 +3,12 @@ import base64
 import json
 import os
 from urllib import error, parse, request
+from uuid import uuid4
+
+from . import credential_store
+from .common import get_logger
+
+logger = get_logger(__name__)
 
 PROTOCOL = "openai_chat"
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
@@ -54,6 +60,11 @@ def _windows_secret(data, protect):
 
 def key_from_config(raw):
     value = raw.get("token")
+    if not value and raw.get("token_ref"):
+        try:
+            value = credential_store.access("get", str(raw["token_ref"])).decode("ascii")
+        except UnicodeError:
+            raise ValueError("无法读取已保存的 API Key，请重新填写后保存") from None
     if not value and raw.get("token_dpapi") and os.name == "nt":
         try:
             value = _windows_secret(base64.b64decode(raw["token_dpapi"], validate=True), False).decode("ascii")
@@ -66,13 +77,23 @@ def key_from_config(raw):
 
 
 def stored_config(raw, key):
-    saved = dict(raw)
+    saved = {field: value for field, value in raw.items() if field not in {"token", "token_dpapi", "token_ref"}}
     if os.name == "nt":
         saved["token_dpapi"] = base64.b64encode(_windows_secret(key.encode("ascii"), True)).decode("ascii")
-        saved.pop("token", None)
     else:
-        saved["token"] = key  # The application's atomic JSON writer creates a private file.
+        reference = uuid4().hex
+        credential_store.access("store", reference, key.encode("ascii"))
+        saved["token_ref"] = reference
     return saved
+
+
+def discard_saved_key(raw):
+    if isinstance(raw, dict) and raw.get("http_protocol") == PROTOCOL and (reference := raw.get("token_ref")):
+        try:
+            credential_store.access("delete", str(reference))
+        except ValueError:
+            # A stale item in the vault is preferable to losing the live config.
+            logger.debug("Could not remove a retired model credential from the OS vault")
 
 
 class _NoRedirect(request.HTTPRedirectHandler):

@@ -1,18 +1,18 @@
 # AnY Windows 安装程序
 
-当前构建输出 `AnY-Setup-<版本>.exe`（Tauri 2 桌面入口）。官网公开下载版本以实际部署结果为准。安装程序基于 Inno Setup 6.7.4 构建，当前使用的编译器显示“Non-commercial use only”；如果项目将商业分发，需要先核对并满足 Inno Setup 的商业使用许可。
+当前 Windows 桌面版使用 Electron，Inno Setup 6 生成 `AnY-Setup-<版本>.exe`。安装目录内的 `AnY.exe` 启动 `resources\core\AnYCore.exe`，界面资源位于 `resources\ui`。官网提供的便携版是独立核心程序，可在浏览器中使用。商业分发前需满足所用 Inno Setup 版本的商业许可。
 
 安装程序默认安装到当前用户的 `%LOCALAPPDATA%\Programs\AnY`，无需管理员权限；创建开始菜单快捷方式，并默认提供桌面快捷方式。运行中的应用需要先退出。应用首次启动时在安装目录旁创建 `data` 文件夹。
 
 卸载器删除安装时登记的程序和快捷方式，不删除运行时生成的 `data`。因此卸载后安装目录可能保留会话数据。旧的便携 ZIP 或源码版若在其他目录保存数据，安装程序不会自动搬迁：需要用户确认原数据目录后再另行迁移，不应覆盖新安装中已有的数据。
 
-当前的安装程序和内部 EXE 均未签名；下载或运行时仍可能出现安全提示。正式签名流程见 `SIGNING.md`。
+正式发布要求安装程序、便携版、Electron 桌面入口和核心具备受信任的 Authenticode 签名与时间戳。既有的未签名版本和本地测试构建仍可能触发 Windows 安全提示。详见 [Windows 签名流程](SIGNING.md)。
 
 ## 构建与验证
 
-先运行 `build_exe.ps1`（单文件核心 `dist/AnY.exe` 及 `dist/AnYCore/` 目录核心）和 `build_desktop.ps1`（需要 Rust、MSVC 与 Windows SDK，产出 Tauri 壳 `dist/AnYDesktop.exe`），再运行 `python packaging/build_release.py` 生成便携版和 ZIP，并使用 Inno Setup 编译 `packaging/any-desktop.iss`，输出 `dist/AnY-Setup-<版本>.exe`。定义 `TEST_BUILD` 会生成独立 AppId（`{E49FBE28-CC82-4E08-B5CD-E48A2C894472}`）的测试安装包。验证并完成签名后用 `python packaging/build_report.py --validation <验证记录.json>` 生成最终哈希和报告；`ANY_REQUIRE_SIGNATURE=1`（兼容 `COJAM_REQUIRE_SIGNATURE=1`）时仍要求有效签名。
+运行 `build_exe.ps1` 生成单文件核心 `dist/AnY.exe`、目录核心 `dist/AnYCore/` 和成员连接端源码 ZIP。再运行 `build_electron.ps1` 组装 `desktop_electron/dist/win-unpacked/`，并用 `packaging/any-desktop.iss` 编译安装程序。`build_electron.ps1 -TestBuild` 生成使用独立 AppId 的 `AnY-Setup-<版本>-test.exe`。运行 `python packaging/build_release.py --electron` 生成便携版、桌面 ZIP、浏览器 ZIP 和成员 ZIP，最后用 `python packaging/build_report.py --electron --validation <验证记录.json>` 记录各产物的大小、SHA-256 和签名状态。正式 CI 会对签名后的最终安装包实际安装、启动、覆盖安装和卸载。
 
-安装器使用独占写句柄探测 `{app}\AnY.exe`、`{app}\AnYCore.exe` 及 `{app}\_internal\python3*.dll`，不再用重命名判断进程是否退出。`PrepareToInstall` 最多等待 8 秒，无占用才通过 `[InstallDelete]` 清理旧 `_internal`；`InitializeUninstall` 也拒绝运行中卸载，正常卸载才通过 `[UninstallDelete]` 清理 `_internal`。全过程不触碰 `data`。实际验收确认被中止的安装和卸载均保留全部运行库文件哈希。
+安装器用独占写句柄探测 Electron、`resources\core\AnYCore.exe` 和旧版本的核心文件。检测到程序占用时，安装或卸载会中止。覆盖安装可以清理旧核心和运行库，运行时生成的 `data` 保留。Windows Electron 版目前通过应用下载并校验更新，安装步骤由用户启动。
 
 ## 2.8.7 Tauri 壳验收（2026-11-19）
 

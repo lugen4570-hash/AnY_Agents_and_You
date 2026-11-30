@@ -33,7 +33,7 @@ def main():
         paths = (['desktop_electron/dist/win-unpacked/AnY.exe',
                   'desktop_electron/dist/win-unpacked/resources/core/AnYCore.exe'] if args.electron
                  else ['dist/AnYDesktop.exe', 'dist/AnYCore/AnYCore.exe'])
-        paths.append(f'dist/AnY-Setup-{version}.exe')
+        paths.extend((f'dist/AnY-Setup-{version}.exe', f'dist/AnY-Portable-{version}.exe'))
         script = '$rows=@(); foreach ($p in @(' + ','.join("'" + p + "'" for p in paths) + ')) {'
         script += '$s=Get-AuthenticodeSignature -LiteralPath $p; $rows+=@{file=$p;status=[string]$s.Status;timestamped=[bool]$s.TimeStamperCertificate}};ConvertTo-Json -InputObject $rows -Compress'
         rows = json.loads(subprocess.check_output(['powershell', '-NoProfile', '-Command', script], cwd=ROOT, text=True))

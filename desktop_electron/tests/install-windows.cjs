@@ -8,7 +8,15 @@ const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const testInstaller = path.resolve(process.argv[2] || '');
-assert.match(path.basename(testInstaller), /^AnY-Setup-\d+\.\d+\.\d+-test\.exe$/);
+const production = process.argv[3] === '--production';
+if (production) assert.equal(process.env.RUNNER_ENVIRONMENT, 'github-hosted', 'Production smoke tests require a disposable hosted runner');
+assert.match(path.basename(testInstaller), production ? /^AnY-Setup-\d+\.\d+\.\d+\.exe$/ : /^AnY-Setup-\d+\.\d+\.\d+-test\.exe$/);
+const previousInstaller = production ? path.resolve(process.argv[4] || '') : null;
+if (previousInstaller) {
+  assert.match(path.basename(previousInstaller), /^AnY-Setup-\d+\.\d+\.\d+\.exe$/);
+  assert.notEqual(path.basename(previousInstaller), path.basename(testInstaller));
+}
+const expectedVersion = path.basename(testInstaller).match(/\d+\.\d+\.\d+/)[0];
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'any-install-test-'));
 const install = path.join(scratch, 'application');
 const data = path.join(install, 'data');
@@ -37,7 +45,11 @@ function run(file, args) {
 async function test() {
   fs.mkdirSync(data, { recursive: true });
   fs.writeFileSync(sentinel, 'retain existing data');
-  fs.mkdirSync(path.join(install, '_internal'));
+  if (previousInstaller) {
+    assert.equal(run(previousInstaller, setupArgs), 0, 'The deployed version must install before the upgrade');
+    assert.ok(fs.existsSync(uninstall));
+  }
+  fs.mkdirSync(path.join(install, '_internal'), { recursive: true });
   assert.equal(run(testInstaller, setupArgs), 0);
   assert.equal(fs.existsSync(path.join(install, '_internal')), false);
   assert.ok(fs.existsSync(shell) && fs.existsSync(core));
@@ -81,7 +93,8 @@ async function test() {
     assert.notEqual(run(testInstaller, setupArgs), 0, 'Setup must block while the app is running');
     assert.notEqual(run(uninstall, silent), 0, 'Uninstall must block while the app is running');
     assert.equal(app.exitCode, null);
-    assert.equal((await fetch(base + '/api/server/info')).status, 200);
+    const info = await (await fetch(base + '/api/server/info')).json();
+    assert.equal(info.version, expectedVersion, 'The installed core must be the version under test');
   } finally {
     app.kill();
     await Promise.race([exited, delay(5000)]);

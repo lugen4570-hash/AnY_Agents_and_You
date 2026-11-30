@@ -4,6 +4,7 @@ import io
 import json
 from pathlib import Path
 import tempfile
+import threading
 import sys
 import unittest
 from unittest.mock import patch
@@ -112,6 +113,49 @@ class Updates(unittest.TestCase):
             self.assertEqual(old.read_bytes(),b'old')
             self.assertEqual(Path(result['path']).read_bytes(),b'installer')
             self.assertFalse(list(Path(tmp).glob('*.tmp')))
+
+    def test_delayed_check_cannot_restart_an_active_download(self):
+        manifest = self.manifest()
+        checking, release_check, download_started = (threading.Event() for _ in range(3))
+        result = []
+
+        def delayed_response(url):
+            checking.set()
+            if not release_check.wait(5):
+                raise TimeoutError()
+            return io.BytesIO(json.dumps(manifest).encode())
+
+        with patch.object(updater.pal, 'is_macos', return_value=False), \
+             patch.object(updater, 'STATE', {'state': 'available'}), \
+             patch.object(updater, 'RELEASE', updater.parse_manifest(manifest)), \
+             patch.object(updater, '_open', side_effect=delayed_response), \
+             patch.object(updater, '_download', side_effect=lambda *args: download_started.set()) as download:
+            checker = threading.Thread(target=lambda: result.append(updater.check()), daemon=True)
+            checker.start()
+            try:
+                self.assertTrue(checking.wait(5))
+                self.assertEqual(updater.start_download()['state'], 'downloading')
+                self.assertTrue(download_started.wait(5))
+            finally:
+                release_check.set()
+                checker.join(5)
+            self.assertEqual(result[0]['state'], 'downloading')
+            self.assertEqual(updater.start_download()['state'], 'downloading')
+            download.assert_called_once()
+
+    def test_check_keeps_verified_file_for_same_release_or_offline(self):
+        manifest = self.manifest()
+        release = updater.parse_manifest(manifest)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'installer.exe')
+            path.write_bytes(b'installer')
+            with patch.object(updater.pal, 'is_macos', return_value=False), \
+                 patch.object(updater, 'STATE', {'state': 'downloaded', 'path': str(path)}), \
+                 patch.object(updater, 'RELEASE', release), \
+                 patch.object(updater, '_open', side_effect=[io.BytesIO(json.dumps(manifest).encode()), OSError()]):
+                self.assertEqual(updater.check()['state'], 'downloaded')
+                self.assertEqual(updater.check()['path'], str(path))
+                self.assertEqual(updater.RELEASE['sha256'], release['sha256'])
 
     def test_corrupt_download_is_not_saved(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(updater,'_open',return_value=io.BytesIO(b'corrupt!!')):

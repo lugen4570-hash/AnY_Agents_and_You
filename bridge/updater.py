@@ -32,6 +32,8 @@ _CONTENT_RANGE_RE = re.compile(r'^bytes\s+(\d+)-(\d+)/(\d+)$')
 LOCK = threading.RLock()
 STATE: dict[str, Any] = {'state': 'idle', 'current': VERSION}
 RELEASE: dict[str, Any] | None = None
+CHECK_REVISION = 0
+_BUSY_STATES = ('downloading', 'installing')
 
 # Run out of process: the backend executable must exit before Inno Setup can
 # replace it. All variable values are passed through environment variables.
@@ -134,11 +136,13 @@ def parse_manifest(data, *, macos=False, macos_arch=None):
 
 
 def check():
-    global RELEASE
+    global RELEASE, CHECK_REVISION
     macos = pal.is_macos(sys.platform)
     with LOCK:
-        if STATE['state'] in ('downloading', 'installing'):
+        if STATE['state'] in _BUSY_STATES:
             return status()
+        CHECK_REVISION += 1
+        revision = CHECK_REVISION
     try:
         macos_arch = platform.machine() if macos and getattr(sys, 'frozen', False) else None
         manifest = MACOS_MANIFEST if macos else MANIFEST
@@ -153,6 +157,14 @@ def check():
         release = parse_manifest(json.loads(raw), macos=macos, macos_arch=macos_arch)
         available = version(release['version']) > version(VERSION)
         with LOCK:
+            if revision != CHECK_REVISION or STATE['state'] in _BUSY_STATES:
+                return status()
+            if (available and STATE['state'] == 'downloaded' and RELEASE
+                    and all(RELEASE[field] == release[field] for field in ('version', 'url', 'sha256', 'size'))
+                    and Path(STATE.get('path') or '').is_file()):
+                RELEASE = release
+                STATE.update(notes=release['notes'])
+                return status()
             RELEASE = release if available else None
             STATE.update(state='available' if available else 'current', current=VERSION,
                          latest=release['version'], notes=release['notes'], error='', path='', downloaded=0,
@@ -160,9 +172,11 @@ def check():
             return status()
     except Exception:
         with LOCK:
+            if revision != CHECK_REVISION or STATE['state'] in (*_BUSY_STATES, 'downloaded'):
+                return status()
             RELEASE = None
             STATE.update(state='error', current=VERSION, error='无法检查更新，请检查网络后重试', path='', speed=0)
-            return dict(STATE)
+            return status()
 
 
 def status():
@@ -171,14 +185,16 @@ def status():
 
 
 def start_download(directory=None, auto_install=False, busy=None, stop_backend=None):
+    global CHECK_REVISION
     with LOCK:
-        if STATE['state'] in ('downloading', 'installing'):
+        if STATE['state'] in _BUSY_STATES:
             return status()
         if not RELEASE:
             raise ValueError('请先检查可用更新')
         if auto_install and not can_install():
             raise ValueError('应用内安装仅支持已安装的 Windows 桌面版。')
         release = dict(RELEASE)
+        CHECK_REVISION += 1
         STATE.update(state='downloading', downloaded=0, speed=0, path='', error='')
     threading.Thread(target=_download, args=(release, directory, auto_install, busy, stop_backend), daemon=True).start()
     return status()
@@ -186,6 +202,7 @@ def start_download(directory=None, auto_install=False, busy=None, stop_backend=N
 
 def start_install(stop_backend=None):
     """Launch the verified installer for this installation, without force closing apps."""
+    global CHECK_REVISION
     if not can_install():
         raise ValueError('应用内安装仅支持 Windows 桌面版，请手动运行安装程序。')
     if stop_backend is None:
@@ -211,6 +228,7 @@ def start_install(stop_backend=None):
             proc = pal.launch_hidden_powershell(encoded, environment, popen=subprocess.Popen)
         except OSError as error:
             raise ValueError('无法启动安装程序，请手动运行已下载的安装包。') from error
+        CHECK_REVISION += 1
         STATE.update(state='installing', error='')
         try:
             stopped = stop_backend()
@@ -423,15 +441,19 @@ def _download(release, directory=None, auto_install=False, busy=None, stop_backe
                 continue
         else:
             raise ValueError('下载目录中已有太多同名文件')
-        with LOCK:
-            STATE.update(state='downloaded', path=str(path), speed=0, error='')
+        install_error = ''
         if auto_install:
             try:
                 if busy and busy():
                     raise ValueError('还有任务正在运行或排队，请等待完成后再更新。')
-                start_install(stop_backend)
             except ValueError as error:
-                with LOCK:
+                install_error = str(error)
+        with LOCK:
+            STATE.update(state='downloaded', path=str(path), speed=0, error=install_error)
+            if auto_install and not install_error:
+                try:
+                    start_install(stop_backend)
+                except ValueError as error:
                     STATE.update(state='downloaded', error=str(error))
     except Exception as error:
         logger.debug("Update download/install failed: %s", error)

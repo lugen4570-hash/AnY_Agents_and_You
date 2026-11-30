@@ -7,15 +7,25 @@ on:
         description: Optional existing release tag to rebuild
         required: false
         type: string
+      require_signature:
+        description: Build signed artifacts eligible for publishing
+        type: boolean
+        default: false
   workflow_call:
+    inputs:
+      require_signature:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
+  id-token: write
 
 jobs:
   build:
     runs-on: windows-latest
     timeout-minutes: 45
+    environment: ${{ inputs.require_signature && 'windows-release-signing' || 'windows-build' }}
     env:
       PYTHONUTF8: "1"
     defaults:
@@ -82,18 +92,105 @@ jobs:
           node desktop_electron/tests/install-windows.cjs "dist/AnY-Setup-$ver-test.exe"
           if ($LASTEXITCODE -ne 0) { throw 'Electron installer test failed' }
 
-      - name: Build and verify production artifacts
+      - name: Check official signing configuration
+        if: inputs.require_signature
+        env:
+          ANY_SIGN_ENDPOINT: ${{ vars.AZURE_ARTIFACT_SIGNING_ENDPOINT }}
+          ANY_SIGN_ACCOUNT: ${{ vars.AZURE_ARTIFACT_SIGNING_ACCOUNT }}
+          ANY_SIGN_PROFILE: ${{ vars.AZURE_ARTIFACT_SIGNING_PROFILE }}
+          ANY_SIGN_CLIENT: ${{ secrets.AZURE_CLIENT_ID }}
+          ANY_SIGN_TENANT: ${{ secrets.AZURE_TENANT_ID }}
+          ANY_SIGN_SUBSCRIPTION: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+        run: |
+          foreach ($name in @('ANY_SIGN_ENDPOINT', 'ANY_SIGN_ACCOUNT', 'ANY_SIGN_PROFILE', 'ANY_SIGN_CLIENT', 'ANY_SIGN_TENANT', 'ANY_SIGN_SUBSCRIPTION')) {
+            if (-not [Environment]::GetEnvironmentVariable($name)) { throw "Missing Windows release signing setting: $name" }
+          }
+
+      - name: Authenticate to the signing service
+        if: inputs.require_signature
+        uses: Azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Sign the portable core and installed executables
+        if: inputs.require_signature
+        uses: Azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          endpoint: ${{ vars.AZURE_ARTIFACT_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.AZURE_ARTIFACT_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.AZURE_ARTIFACT_SIGNING_PROFILE }}
+          files: |
+            ${{ github.workspace }}\dist\AnY.exe
+            ${{ github.workspace }}\desktop_electron\dist\win-unpacked\AnY.exe
+            ${{ github.workspace }}\desktop_electron\dist\win-unpacked\resources\core\AnYCore.exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+
+      - name: Build the production-layout installer
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path -LiteralPath $iscc)) { throw "Inno Setup 6 missing" }
           $ver = "${{ steps.meta.outputs.version }}"
           & $iscc /Q /DELECTRON_DESKTOP "/DMyAppVersion=$ver" packaging/any-desktop.iss
           if ($LASTEXITCODE -ne 0) { throw "Production ISCC failed" }
-          .\sign_exe.ps1 -ExePath "dist/AnY-Setup-$ver.exe"
-          if ($LASTEXITCODE -ne 0) { throw "Installer signing failed" }
+
+      - name: Sign the final installer
+        if: inputs.require_signature
+        uses: Azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          endpoint: ${{ vars.AZURE_ARTIFACT_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.AZURE_ARTIFACT_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.AZURE_ARTIFACT_SIGNING_PROFILE }}
+          files: ${{ github.workspace }}\dist\AnY-Setup-${{ steps.meta.outputs.version }}.exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+
+      - name: Verify the signed installer on the Windows runner
+        if: inputs.require_signature
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $version = '${{ steps.meta.outputs.version }}'
+          $previous = Get-Content website/update.json -Raw | ConvertFrom-Json
+          if ($previous.version -notmatch '^\d+\.\d+\.\d+$' -or [version]$previous.version -ge [version]$version) {
+            throw 'website/update.json must identify the deployed version used for the upgrade test'
+          }
+          $oldName = "AnY-Setup-$($previous.version).exe"
+          $oldUrl = "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/$oldName"
+          if ($previous.url -cne $oldUrl) { throw 'Unexpected previous installer URL' }
+          $previousDir = Join-Path $env:RUNNER_TEMP 'any-upgrade'
+          New-Item -ItemType Directory -Path $previousDir -Force | Out-Null
+          gh release download "v$($previous.version)" --repo $env:GITHUB_REPOSITORY --pattern $oldName --dir $previousDir --clobber
+          if ($LASTEXITCODE -ne 0) { throw 'Could not download the previous release installer' }
+          $oldInstaller = Join-Path $previousDir $oldName
+          $digest = (Get-FileHash -LiteralPath $oldInstaller -Algorithm SHA256).Hash
+          if ((Get-Item -LiteralPath $oldInstaller).Length -ne $previous.size -or $digest -ne $previous.sha256) {
+            throw 'Previous installer does not match website/update.json'
+          }
+          node desktop_electron/tests/install-windows.cjs "dist/AnY-Setup-$version.exe" --production $oldInstaller
+          if ($LASTEXITCODE -ne 0) { throw 'Signed installer upgrade test failed' }
+
+      - name: Assemble and verify release artifacts
+        env:
+          ANY_REQUIRE_SIGNATURE: ${{ inputs.require_signature && '1' || '0' }}
+          ANY_PRODUCTION_SMOKE: ${{ inputs.require_signature && '1' || '0' }}
+        run: |
           python packaging/build_release.py --electron
           if ($LASTEXITCODE -ne 0) { throw "Artifact assembly failed" }
-          '{"electron_window_smoke":true,"python_regression":true,"static_checks":true,"installer_data_retention":true,"running_install_and_uninstall_protection":true,"cli_managed_python":true}' | Set-Content -LiteralPath "$env:RUNNER_TEMP/any-validation.json" -Encoding utf8NoBOM
+          @{
+            electron_window_smoke = $true
+            python_regression = $true
+            static_checks = $true
+            installer_data_retention = $true
+            running_install_and_uninstall_protection = $true
+            cli_managed_python = $true
+            signed_installer_smoke = ($env:ANY_PRODUCTION_SMOKE -eq '1')
+            signed_installer_previous_upgrade = ($env:ANY_PRODUCTION_SMOKE -eq '1')
+          } | ConvertTo-Json | Set-Content -LiteralPath "$env:RUNNER_TEMP/any-validation.json" -Encoding utf8NoBOM
           python packaging/build_report.py --electron --validation "$env:RUNNER_TEMP/any-validation.json"
 
       - uses: actions/upload-artifact@v4

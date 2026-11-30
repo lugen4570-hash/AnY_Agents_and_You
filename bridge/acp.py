@@ -15,8 +15,8 @@ import threading
 import time
 from typing import Any
 
-from . import conn_settings, guard
-from .common import NO_WINDOW, PORT, get_logger, in_dir, kill_tree, resolve_cmd, timeout_for, timeout_text
+from . import agents, conn_settings, guard
+from .common import NO_WINDOW, get_logger, in_dir, kill_tree, resolve_cmd, timeout_for, timeout_text
 from .version import VERSION
 
 logger = get_logger(__name__)
@@ -324,13 +324,13 @@ class AcpProcess:
             self.active_mode = mode
             self.active_edits = []
             mcp_servers = []
-            if room is not None:
-                key = room.tool_key(self.pid) if hasattr(room, "tool_key") else ""
+            key = room.keys.get(self.pid) if room is not None else None
+            if key:
                 mcp_servers.append({
                     "name": "bridge",
                     "type": "http",
-                    "url": "http://127.0.0.1:%d/mcp" % PORT,
-                    "headers": [{"name": "Authorization", "value": "Bearer " + key}] if key else [],
+                    "url": agents.bridge_url("/mcp"),
+                    "headers": [{"name": "Authorization", "value": "Bearer " + key}],
                 })
             sid = self.ensure_session(wanted_sid, mcp_servers)
             mo_m, mo_e = room.effective_models(self.pid) if room is not None else ("", "")

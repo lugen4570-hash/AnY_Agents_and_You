@@ -1,10 +1,16 @@
 # Windows 代码签名
 
-AnY 使用 Authenticode 对 Windows EXE 签名；需要受信任的代码签名证书、可用的私钥以及 Windows SDK 的 `signtool.exe`。现有机器没有检测到可用证书或 SignTool，当前本地构建因此是**未签名测试版**。不应通过自签名证书声称通过了公开信任验证。
+AnY 使用 Authenticode 对 Windows 发布产物签名。正式工作流要求安装程序、便携版、Electron 入口和随包核心均有受信任签名及时间戳，并在 Windows 托管运行器上安装验证最终安装包。未配置签名身份时仍可执行本地或 CI 测试构建。
 
 ## 获取签名身份
 
-可向受信任的证书颁发机构申请代码签名证书，或在符合地区及身份验证条件时使用 Microsoft Azure Artifact Signing。证书可能收费、需要身份审核，私钥应按提供商要求保管。Azure Artifact Signing 的账户、身份和签名配置需要单独开通；本项目目前的脚本支持 Windows 当前用户证书存储中的证书指纹，云签名须另行接入。
+正式 CI 使用 Microsoft Azure Artifact Signing 的 Public Trust 证书配置。仓库的 `windows-release-signing` 环境需要以下设置。
+
+- 环境变量 `AZURE_ARTIFACT_SIGNING_ENDPOINT`、`AZURE_ARTIFACT_SIGNING_ACCOUNT` 和 `AZURE_ARTIFACT_SIGNING_PROFILE` 指向已完成身份验证的签名配置。
+- 环境密钥 `AZURE_CLIENT_ID`、`AZURE_TENANT_ID` 和 `AZURE_SUBSCRIPTION_ID` 用于 GitHub OIDC 登录。Microsoft Entra 中的联邦凭据绑定该 GitHub 环境，并给对应身份授予 `Artifact Signing Certificate Profile Signer`。将环境部署来源限于受保护的正式标签和获准的恢复分支。
+- 正式标签构建默认要求签名。从 Windows 手动重建以供恢复发布时，应选择 `require_signature`。发布校验会拒绝缺签、缺时间戳或未通过最终安装包烟测的产物。
+
+相关配置见 [Microsoft Artifact Signing 签名集成](https://learn.microsoft.com/en-us/azure/artifact-signing/how-to-signing-integrations) 和 [GitHub 到 Azure 的 OIDC 配置](https://learn.microsoft.com/en-us/azure/developer/github/connect-from-azure-openid-connect)。
 
 签名和时间戳可以帮助系统验证发布者和文件完整性，但不能保证新的下载不出现 SmartScreen 提示。微软说明见 <https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation>。
 
@@ -16,7 +22,9 @@ AnY 使用 Authenticode 对 Windows EXE 签名；需要受信任的代码签名�
 $env:ANY_SIGN_CERT_THUMBPRINT = '证书指纹'
 $env:ANY_REQUIRE_SIGNATURE = '1'
 ./build_exe.ps1
-python packaging/build_release.py
+./build_electron.ps1 -RequireSignature
+python packaging/build_release.py --electron
+python packaging/build_report.py --electron
 ```
 
 `sign_exe.ps1` 使用 SHA-256、RFC 3161 时间戳，随后验证签名、证书链和时间戳；可通过 `ANY_SIGN_TIMESTAMP_URL` 选择受信任的时间戳服务（兼容旧环境变量 `COJAM_*`）。设置 `ANY_REQUIRE_SIGNATURE=1` 后，构建和打包都会拒绝缺失或无效签名。不要把 PFX 文件、私钥、令牌或密码提交进仓库。只有签名完成且验证通过后才发布安装包。

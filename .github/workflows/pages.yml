@@ -99,6 +99,27 @@ jobs:
             throw "Portable executable does not match SHA256SUMS-$version.txt"
           }
 
+          $installerName = Split-Path -Leaf $installer
+          $siteUrl = 'https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}'
+          if ($manifest.url -cne "$siteUrl/downloads/$installerName") {
+            throw "Installer URL in update.json does not match the Pages artifact"
+          }
+          foreach ($page in @('index.html', 'download.html')) {
+            $path = "_site/$page"
+            $html = Get-Content -LiteralPath $path -Raw
+            $assets = if ($page -eq 'download.html') { @($installer, $portable) } else { @($installer) }
+            foreach ($asset in $assets) {
+              $name = Split-Path -Leaf $asset
+              $product = $name.Substring(0, $name.LastIndexOf('-'))
+              $link = [regex]('href="downloads/' + [regex]::Escape($product) + '-[^"/]+\.exe"')
+              if ($link.Matches($html).Count -ne 1) {
+                throw "Expected exactly one download link for $product in $page"
+              }
+              $html = $link.Replace($html, ('href="downloads/' + $name + '"'))
+            }
+            Set-Content -LiteralPath $path -Value $html -Encoding utf8NoBOM -NoNewline
+          }
+
           $macDmgManifest = @{}
           foreach ($arch in @('arm64', 'x86_64')) {
             $stableName = "AnY-macOS-$arch.dmg"

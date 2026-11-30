@@ -1221,7 +1221,7 @@ class Room:
         return True, ""
 
     # ---------- 干活模式：一步一步的改动记录、撤回 ----------
-    def record_step(self, ai, pre_tree, edits, t0, t1):
+    def record_step(self, ai, pre_tree, edits, t0, t1, *, raw_snapshot=True):
         """AI 跑完后，按它自己的操作记录生成这一步的改动清单（只有记录里出现的文件才算）。有改动就记一步、插系统消息。"""
         edits = [{"path": e} if isinstance(e, str) else e for e in edits or [] if isinstance(e, (str, dict))]
         ncmd = sum(1 for e in edits if e.get("op") == "command")
@@ -1254,8 +1254,9 @@ class Room:
                     ref = ws.save_checkpoint(wd, self.ref_name(), seq, pre_tree, files)
                 except Exception as e:
                     self.add_message("系统", "存档点引用没存上（%s），撤回仍可用，但 git gc 后可能失效" % e)
-                self.meta["steps"][str(seq)] = {"v": 2, "ai": ai, "pre_tree": pre_tree, "ref": ref, "files": files,
-                                                "outside": outside, "commands": ncmd, "undone": False, "time": now_str(), "t0": t0, "t1": t1}
+                step = {"v": 2, "raw_snapshot": raw_snapshot, "ai": ai, "pre_tree": pre_tree, "ref": ref, "files": files, "outside": outside,
+                        "commands": ncmd, "undone": False, "time": now_str(), "t0": t0, "t1": t1}
+                self.meta["steps"] = {**self.meta["steps"], str(seq): step}
                 self.save_meta()
         self.add_message("系统", ws.files_text(ai, files, outside, clash, ncmd), step=seq, not_for=ai)
         return seq
@@ -1359,27 +1360,14 @@ class Room:
             return None, None, "原任务的派发权限已变更" if context is None else error
         return failure, source, ""
 
-    def _retry_undo_plan(self, failure):
-        if not failure.get("undo_possible"):
-            return False, "这一步的改动无法完整撤回", None
-        ok, error, plan = self.undo_plan(failure["step"])
-        if not ok:
-            return False, error, None
-        try:
-            top, _ = ws.git_dirs(self.workdir())
-            claims = guard.listing()
-            for item in plan["items"]:
-                full = ws.full_of(top, item["path"])
-                if os.path.islink(full) or any(c["key"] == guard.key_of(full) or (c["dir"] and in_dir(full, c["shown"])) for c in claims):
-                    return False, "文件现在无法安全撤回：" + item["path"], None
-        except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired):
-            return False, "无法安全撤回这一步", None
-        return True, "", plan
-
     def retry_preview(self, message_id):
         with self.lock:
             failure, _, error = self._retry_candidate(message_id)
-            return self._retry_undo_plan(failure) if failure else (False, error, None)
+            if not failure:
+                return False, error, None
+            if not failure.get("undo_possible"):
+                return False, "这一步的改动无法完整撤回", None
+            return self.undo_preview(failure["step"])
 
     def retry_turn(self, message_id, action):
         with self.lock:
@@ -1390,47 +1378,40 @@ class Room:
                 return False, "未知的重试方式"
             ai = failure["ai"]
             if action == "undo":
-                ok, error, plan = self._retry_undo_plan(failure)
+                if not failure.get("undo_possible"):
+                    return False, "这一步的改动无法完整撤回"
+                ok, error = self.undo_step(failure["step"])
                 if not ok:
                     return False, error
-                owner = (self.id, "retry:%s" % message_id)
-                try:
-                    top, _ = ws.git_dirs(self.workdir())
-                    for item in plan["items"]:
-                        full = ws.full_of(top, item["path"])
-                        if os.path.islink(full) or not guard.touch(owner, full, self.title())[0]:
-                            return False, "文件现在无法安全撤回：" + item["path"]
-                    ok, error = self.undo_step(failure["step"])
-                    if not ok:
-                        return False, error
-                except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired):
-                    return False, "无法安全撤回这一步"
-                finally:
-                    guard.release_turn(owner)
             self.add_message("系统", "你让 %s 重试" % ai, source=source, retry_ai=ai)
             self.state["chain"] = 0
             context = access.DispatchContext.restore(failure["dispatch"]) if failure.get("dispatch") else self.dispatch_context(source, failure["mode"])
             self.enqueue(ai, user=True, source=source, dispatch=context)
             return True, ""
 
-    def undo_plan(self, seq):
-        """算出撤回这一步要动哪些文件（不动磁盘）。调用方持有 lock。返回 (ok, 错误, 计划)。
-        冲突检查：记录里每个文件现在的 sha256 必须等于这一步记下的"改后"；对不上整步拒绝。"""
+    def _undo_target(self, seq):
+        """调用方持有 lock，返回 (错误, 步骤, 仓库路径, 可撤回文件)。"""
         st = self.meta["steps"].get(str(seq))
         if not st:
-            return False, "没有这一步", None
+            return "没有这一步", None, None, None
         if st.get("undone"):
-            return False, "这一步已经撤回过了", None
+            return "这一步已经撤回过了", None, None, None
         if self.busy_for():
-            return False, "AI 还在回复，等它们说完再撤回", None
-        wd = self.workdir()
+            return "AI 还在回复，等它们说完再撤回", None, None, None
         try:
-            top, _ = ws.git_dirs(wd)
+            top, _ = ws.git_dirs(self.workdir())
+            paths = {f["path"]: ws.full_of(top, f["path"]) for f in st["files"] if not f.get("nb")}
         except Exception as e:
-            return False, "撤回出错：%s" % e, None
+            return "撤回出错：%s" % e, None, None, None
+        if not paths:
+            return "这一步的文件都撤不回（被 git 忽略或不在存档范围）", None, None, None
+        return "", st, top, paths
+
+    def _undo_plan(self, st, top, paths):
+        """核对存档、跨会议的改动和当前文件，生成撤回清单。"""
         # 别的 AI（这场会议的另一个，或别的会议里的）时间上重叠、改了同一个文件：这一步的"改前"是自己开工那一刻拍的，
         # 不含对方同时写进去的东西，撤回会把对方的改动一起抹掉。不管哪一步先记下，只要对方那步还没撤，就整步拒绝
-        mine = {f["path"] for f in st["files"] if not f.get("nb")}
+        mine = {os.path.normcase(path) for path in paths}
         shared, who_set = [], set()
         if st.get("t0") is not None:
             for who, o in steps_in_repo(top):
@@ -1438,7 +1419,7 @@ class Room:
                     continue
                 if o["t0"] < st["t1"] and st["t0"] < o["t1"]:
                     for f in o["files"]:
-                        if f["path"] in mine and f["path"] not in shared:
+                        if os.path.normcase(f["path"]) in mine and f["path"] not in shared:
                             shared.append(f["path"])
                             who_set.add(o["ai"] if who == self.id else "%s（会议「%s」）" % (o["ai"], room_title_of(who)))
         if shared:
@@ -1446,12 +1427,27 @@ class Room:
                 + "、".join(shared[:8]) + ("…" if len(shared) > 8 else ""), None
         legacy = st.get("v") != 2   # 旧版（整体快照差异）的步：改后用 git blob sha1 比
         try:
+            tree = st.get("pre_tree") or ((st["ref"] + "^{tree}") if st.get("ref") else None)
+            if not st.get("raw_snapshot"):
+                restores = [f["path"] for f in st["files"] if not f.get("nb") and f["pre"] is not None]
+                if restores and (not tree or ws.legacy_snapshot_converts(top, tree, restores)):
+                    return False, "旧存档无法确认文件的原始字节，请从文件差异中手动还原。", None
+            # 旧版会把 SHA-256 仓库中的已有文件误记为新增，删除前再核对原始存档。
+            deletions = [f["path"] for f in st["files"] if not f.get("nb") and f["pre"] is None]
+            if deletions:
+                if not tree:
+                    return False, "没有原始存档，无法确认哪些文件是这一步新增的", None
+                for path, oid in ws.tree_blobs(top, tree, deletions).items():
+                    if oid is not None:
+                        return False, "该文件在原始存档中已存在，不能按新增文件撤回：" + path, None
             items, conflicts = [], []
             for f in st["files"]:
-                full = ws.full_of(top, f["path"])
                 if f.get("nb"):
                     items.append({"path": f["path"], "act": "撤不回"})
                     continue
+                full = paths[f["path"]]
+                if os.path.islink(full):
+                    return False, "无法安全撤回符号链接：" + f["path"], None
                 if f["post"] is None:
                     ok = not os.path.lexists(full)
                 else:
@@ -1459,7 +1455,7 @@ class Room:
                     if os.path.isfile(full):
                         with open(full, "rb") as fh:
                             data = fh.read()
-                        ok = (ws.blob_sha(data) if legacy else ws.sha256_of(data)) == f["post"]
+                        ok = (ws.blob_sha(data, f["post"]) if legacy else ws.sha256_of(data)) == f["post"]
                 if not ok:
                     conflicts.append(f["path"])
                 items.append({"path": f["path"], "act": "删除" if f["pre"] is None else "还原"})
@@ -1467,34 +1463,40 @@ class Room:
             return False, "撤回出错：%s" % e, None
         if conflicts:
             return False, "这些文件在这一步之后又被改过（不是这个 AI 这一步的结果了），不能撤：" + "、".join(conflicts[:8]) + ("…" if len(conflicts) > 8 else ""), None
-        if not any(i["act"] != "撤不回" for i in items):
-            return False, "这一步的文件都撤不回（被 git 忽略或不在存档范围）", None
         return True, "", {"ai": st["ai"], "items": items, "outside": st.get("outside") or []}
 
     def undo_preview(self, seq):
         """给确认框用：返回 (ok, 错误, 清单)。"""
         with self.lock:
-            return self.undo_plan(seq)
+            error, st, top, paths = self._undo_target(seq)
+            if error:
+                return False, error, None
+            if blocked := guard.conflicting_path(paths.values()):
+                return False, "文件现在被占用，不能撤回：" + os.path.relpath(blocked, top), None
+            return self._undo_plan(st, top, paths)
 
     def undo_step(self, seq):
         """撤回某一步：只动这个 AI 这一步记录里的文件。返回 (ok, 错误)。"""
-        with self.lock:
-            ok, err, plan = self.undo_plan(seq)
+        with self.lock, ExitStack() as reservation:
+            error, st, top, paths = self._undo_target(seq)
+            if error:
+                return False, error
+            blocked = reservation.enter_context(guard.reserve_undo(paths.values(), self.id, self.title()))
+            if blocked:
+                return False, "文件现在被占用，不能撤回：" + os.path.relpath(blocked, top)
+            ok, err, _ = self._undo_plan(st, top, paths)
             if not ok:
                 return False, err
-            st = self.meta["steps"][str(seq)]
             ai = st["ai"]
-            wd = self.workdir()
             applied = []
             try:
-                top, _ = ws.git_dirs(wd)
                 todo = [f for f in st["files"] if not f.get("nb")]
                 olds = {}
                 for f in todo:
                     if f["pre"] is not None:
-                        olds[f["path"]] = ws.git(["cat-file", "blob", f["pre"]], wd)
+                        olds[f["path"]] = ws.git(["cat-file", "blob", f["pre"]], top)
                 for f in todo:
-                    full = ws.full_of(top, f["path"])
+                    full = paths[f["path"]]
                     existed = os.path.lexists(full)
                     backup = None
                     if existed:
@@ -1549,7 +1551,7 @@ class Room:
                     except Exception as rb_err:
                         logger.warning("Undo rollback failed for %s: %s", self.id, rb_err, exc_info=True)
                 return False, "撤回出错：%s" % e
-            st["undone"] = True
+            self.meta["steps"] = {**self.meta["steps"], str(seq): {**st, "undone": True}}
             self.save_meta()
             nb = len(st["files"]) - len(todo)
         self.add_message("系统", "已撤回 %s 的这一步（%d 个文件%s）" % (ai, len(todo), "，另有 %d 个撤不回" % nb if nb else ""))
@@ -1862,7 +1864,7 @@ class Room:
                             return
                         job_path = detached_jobs.spawn_job(
                             self, ai, prompt, sid, imgs, mode,
-                            upto=upto, ver=ver, pre_tree=pre, t0=t0, model_revision=model_revision, source=source,
+                            upto=upto, ver=ver, pre_tree=pre, raw_snapshot=pre is not None, t0=t0, model_revision=model_revision, source=source,
                             dispatch=context.stored(),
                         )
                     jstate, jdata = detached_jobs.wait_for_job(
@@ -2699,11 +2701,12 @@ def room_title_of(rid):
 def steps_in_repo(top):
     """同一个仓库里所有会议记下的步（读进内存的用内存里的，别的读 meeting.json）。返回 [(会议号, 步)]。"""
     out, seen = [], set()
-    for r in rooms.all():
+    # 已发布的 steps 映射和记录不再原地修改。调用者可能持有自己的 Room.lock，
+    # 这里也不拿 Rooms.lock，因为加载会议时会持有它检查其他会议是否空闲。
+    for r in rooms.loaded.copy().values():
         seen.add(r.id)
         if in_dir(r.workdir(), top):
-            with r.lock:
-                out += [(r.id, s) for s in r.meta["steps"].values()]
+            out += [(r.id, s) for s in r.meta["steps"].values()]
     for x in scan(MEET_DIR):
         if x["id"] in seen or not in_dir(x["workdir"], top):
             continue

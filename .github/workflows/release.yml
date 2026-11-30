@@ -12,6 +12,11 @@ permissions:
 jobs:
   windows:
     uses: ./.github/workflows/release-windows.yml
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      require_signature: true
 
   macos:
     uses: ./.github/workflows/build-macos.yml

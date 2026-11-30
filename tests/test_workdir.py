@@ -1,4 +1,7 @@
 import os, sys, tempfile, time, unittest, subprocess
+import threading
+from pathlib import Path
+from unittest import mock
 os.environ["ROUNDTABLE_LOG_DIR"] = tempfile.mkdtemp(prefix="rt_wd_")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from bridge import room as R, agents, common, web, workspace as ws
@@ -96,7 +99,6 @@ class T(unittest.TestCase):
         self.assertNotEqual(ws.snapshot_index(top), ws.snapshot_index(tempfile.mkdtemp()))   # 每个仓库一份
 
     def test_undo_step_rolls_back_on_partial_failure(self):
-        from unittest import mock
         d = tempfile.mkdtemp(prefix="rt_undo_")
         subprocess.run(["git", "init", "-q", d], check=True)
         subprocess.run(["git", "-C", d, "config", "user.email", "test@example.com"], check=True)
@@ -157,6 +159,154 @@ class T(unittest.TestCase):
             self.assertEqual(fh.read(), "created-once")
         with open(fa, encoding="utf-8") as fh:
             self.assertEqual(fh.read(), "a-v3")
+
+    def test_sha256_snapshot_restores_existing_files_and_rejects_old_misclassified_deletions(self):
+        with tempfile.TemporaryDirectory(prefix="rt_sha256_", ignore_cleanup_errors=True) as d:
+            ws.git(["init", "-q", "--object-format=sha256"], d)
+            old, new, unchanged = (Path(d, name) for name in ("old.txt", "new.txt", "unchanged.txt"))
+            old.write_bytes(b"before")
+            unchanged.write_bytes(b"same")
+            room = R.rooms.create("sha256 undo", "", d)
+            before = ws.snapshot_tree(d)
+            old.write_bytes(b"after")
+            new.write_bytes(b"added")
+            seq = room.record_step("claude", before, [str(old), str(new), str(unchanged)], 1, 2)
+            ok, error, plan = room.undo_preview(seq)
+            self.assertTrue(ok, error)
+            self.assertEqual(plan["items"], [{"path": "old.txt", "act": "还原"}, {"path": "new.txt", "act": "删除"}])
+            step = room.meta["steps"][str(seq)]
+            room.meta["steps"] = {str(seq): {**step, "files": [{**step["files"][0], "st": "A", "pre": None}]}}
+            ok, error = room.undo_step(seq)
+            self.assertFalse(ok)
+            self.assertIn("原始存档中已存在", error)
+            self.assertEqual(old.read_bytes(), b"after")
+            room.meta["steps"] = {str(seq): step}
+            self.assertEqual(room.undo_step(seq), (True, ""))
+            self.assertEqual(old.read_bytes(), b"before")
+            self.assertFalse(new.exists())
+            with self.assertRaisesRegex(RuntimeError, "无法读取 Git 存档"):
+                ws.tree_blobs(d, "f" * 64, ["missing.txt"])
+
+    def test_snapshot_preserves_worktree_bytes_even_when_git_normalizes_them(self):
+        with tempfile.TemporaryDirectory(prefix="rt_raw_", ignore_cleanup_errors=True) as d:
+            ws.git(["init", "-q"], d)
+            attrs, target = Path(d, ".gitattributes"), Path(d, "换行.txt")
+            attrs.write_bytes(b"*.txt text eol=crlf\n")
+            original = b"first\r\nsecond\r\n"
+            target.write_bytes(original)
+            ws.git(["add", "--", ".gitattributes", target.name], d)
+            old_tree = ws.git(["write-tree"], d).decode().strip()
+            self.assertEqual(ws.git(["cat-file", "blob", old_tree + ":" + target.name], d), b"first\nsecond\n")
+            room = R.rooms.create("raw snapshot undo", "", d)
+            before = ws.snapshot_tree(d)
+            self.assertEqual(ws.git(["cat-file", "blob", before + ":" + target.name], d), original)
+            self.assertEqual(ws.git(["write-tree"], d).decode().strip(), old_tree)
+            target.write_bytes(b"new line\n")
+            old_seq = room.record_step("claude", old_tree, [str(target)], 1, 2, raw_snapshot=False)
+            self.assertIn("旧存档", room.undo_preview(old_seq)[1])
+            seq = room.record_step("claude", before, [str(target)], 3, 4)
+            self.assertEqual(room.undo_step(seq), (True, ""))
+            self.assertEqual(target.read_bytes(), original)
+
+    def test_snapshot_excludes_tracked_and_untracked_local_app_data(self):
+        with tempfile.TemporaryDirectory(prefix="rt_snapshot_data_", ignore_cleanup_errors=True) as d:
+            ws.git(["init", "-q"], d)
+            data = Path(d, "custom data [app]")
+            agents_dir = data / "agents.d"
+            agents_dir.mkdir(parents=True)
+            tracked, untracked = agents_dir / "tracked.json", agents_dir / "local.json"
+            tracked.write_bytes(b"tracked fixture")
+            untracked.write_bytes(b"untracked fixture")
+            keep = Path(d, "work.txt")
+            keep.write_bytes(b"before")
+            ws.git(["add", "--", str(tracked), str(keep)], d)
+            ws.git(["commit", "-qm", "test"], d)
+            index = ws.git(["ls-files", "-z"], d)
+            room = R.rooms.create("snapshot data isolation", "", d)
+            with mock.patch.object(ws, "LOG_DIR", str(data)):
+                tree = ws.snapshot_tree(d)
+                self.assertEqual(ws.git(["ls-tree", "-r", "--name-only", tree], d), b"work.txt\n")
+                keep.write_bytes(b"after")
+                tracked.write_bytes(b"new fixture")
+                seq = room.record_step("claude", tree, [str(keep), str(tracked), str(untracked)], 1, 2)
+                step = room.meta["steps"][str(seq)]
+                self.assertEqual([f["path"] for f in step["files"]], ["work.txt"])
+                self.assertEqual(ws.git(["ls-tree", "-r", "--name-only", step["ref"]], d), b"work.txt\n")
+                self.assertNotIn(ws.git(["rev-parse", "HEAD"], d).strip(), ws.git(["rev-list", step["ref"]], d).splitlines())
+                self.assertEqual(ws.git(["ls-files", "-z"], d), index)
+                self.assertEqual(untracked.read_bytes(), b"untracked fixture")
+
+    def test_undo_respects_file_claims_and_keeps_paths_reserved_until_finished(self):
+        with tempfile.TemporaryDirectory(prefix="rt_guard_undo_", ignore_cleanup_errors=True) as d:
+            ws.git(["init", "-q"], d)
+            target = Path(d, "file.txt")
+            target.write_bytes(b"before")
+            first = R.rooms.create("undo guard", "", d)
+            other = R.rooms.create("writer", "", d)
+            owner = (other.id, "codex")
+            before = ws.snapshot_tree(d)
+            target.write_bytes(b"after")
+            seq = first.record_step("claude", before, [str(target)], 1, 2)
+            self.assertTrue(first.undo_preview(seq)[0])
+            try:
+                self.assertTrue(R.guard.touch(owner, str(target))[0])
+                self.assertFalse(first.undo_preview(seq)[0])
+                ok, error = first.undo_step(seq)
+                self.assertFalse(ok)
+                self.assertIn("被占用", error)
+                self.assertEqual(target.read_bytes(), b"after")
+            finally:
+                R.guard.release_turn(owner)
+
+            replace = os.replace
+            attempts = []
+
+            def try_edit_while_restoring(src, dst):
+                if dst == str(target):
+                    attempts.append(R.guard.touch(owner, str(target))[0])
+                return replace(src, dst)
+
+            try:
+                with mock.patch.object(R.os, "replace", side_effect=try_edit_while_restoring):
+                    self.assertEqual(first.undo_step(seq), (True, ""))
+                self.assertEqual(attempts, [False])
+                self.assertTrue(R.guard.touch(owner, str(target))[0])
+                self.assertEqual(target.read_bytes(), b"before")
+            finally:
+                R.guard.release_turn(owner)
+
+    def test_concurrent_undo_previews_in_the_same_repo_finish(self):
+        with tempfile.TemporaryDirectory(prefix="rt_concurrent_undo_", ignore_cleanup_errors=True) as d:
+            ws.git(["init", "-q"], d)
+            first = R.rooms.create("undo one", "", d)
+            second = R.rooms.create("undo two", "", d)
+            steps = []
+            for room, name in ((first, "first.txt"), (second, "second.txt")):
+                before = ws.snapshot_tree(d)
+                target = Path(d, name)
+                target.write_bytes(b"new")
+                steps.append(room.record_step("claude", before, [str(target)], 1, 2))
+            both_have_room_locks = threading.Barrier(2, timeout=10)
+            git_dirs = ws.git_dirs
+            results = {}
+
+            def synchronized_git_dirs(path):
+                result = git_dirs(path)
+                both_have_room_locks.wait()
+                return result
+
+            def preview(room, seq):
+                results[room.id] = room.undo_preview(seq)
+
+            with mock.patch.object(ws, "git_dirs", side_effect=synchronized_git_dirs):
+                workers = [threading.Thread(target=preview, args=(room, seq), daemon=True)
+                           for room, seq in zip((first, second), steps)]
+                for worker in workers:
+                    worker.start()
+                for worker in workers:
+                    worker.join(timeout=12)
+            self.assertEqual(set(results), {first.id, second.id}, "parallel previews did not finish")
+            self.assertTrue(all(result[0] for result in results.values()), results)
 
     def test_snapshot_skips_windows_reserved_and_unindexable_paths(self):
         d = tempfile.mkdtemp(prefix="rt_nul_")

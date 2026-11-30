@@ -4,9 +4,11 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import threading
 import time
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
+from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -14,7 +16,7 @@ if str(ROOT) not in sys.path:
 _BOOT_TMP = tempfile.mkdtemp(prefix="rt_acp_")
 os.environ["ROUNDTABLE_LOG_DIR"] = _BOOT_TMP
 
-from bridge import acp, common, drivers, guard, registry
+from bridge import acp, agents, common, drivers, guard, registry, web
 from bridge import room as R
 
 FAKE_ACP_SCRIPT = r'''# -*- coding: utf-8 -*-
@@ -138,9 +140,6 @@ class FakeAcpRoom:
     def effective_models(self, pid):
         return ("zhipu/glm-5.3", "high")
 
-    def tool_key(self, pid):
-        return ""
-
     def push_live(self, pid, payload):
         pass
 
@@ -194,6 +193,29 @@ class TestAcpDriver(unittest.TestCase):
         self.addCleanup(R.rooms.unload, r.id)
         self.assertTrue(r.set_participants([agent])[0])
         return r
+
+    def test_acp_can_call_room_mcp_on_the_active_bridge_port(self):
+        room = self.make_room("fakeacp")
+        with web.ExclusiveServer(("127.0.0.1", 0), web.Handler) as server:
+            worker = threading.Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            try:
+                with patch.object(agents, "PORT", server.server_address[1]):
+                    ok, text, _, _ = drivers.call("fakeacp", "测试桥接工具", None, (), "discuss", room)
+                self.assertTrue(ok, text)
+                session = next(c for c in self.calls() if c.get("method") == "session/new")
+                [bridge] = session["params"]["mcpServers"]
+                self.assertEqual(bridge["url"], "http://127.0.0.1:%d/mcp" % server.server_address[1])
+                call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "room_info"}}
+                headers = {h["name"]: h["value"] for h in bridge["headers"]}
+                request = Request(bridge["url"], json.dumps(call).encode(), headers)
+                with urlopen(request, timeout=5) as response:
+                    result = json.load(response)["result"]
+                self.assertFalse(result.get("isError"), result)
+                self.assertIn(room.title(), result["content"][0]["text"])
+            finally:
+                server.shutdown()
+                worker.join()
 
     # ---------- 配置下发 ----------
     def test_config_option_uses_declared_id_not_category_name(self):

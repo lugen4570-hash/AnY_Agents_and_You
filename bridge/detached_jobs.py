@@ -129,6 +129,7 @@ def spawn_job(
     ver: int,
     pre_tree: str | None,
     t0: float,
+    raw_snapshot: bool = False,
     model_revision: str = "",
     source: int | None = None,
     dispatch: dict[str, Any] | None = None,
@@ -160,6 +161,7 @@ def spawn_job(
         "upto": upto,
         "ver": ver,
         "pre_tree": pre_tree,
+        "raw_snapshot": raw_snapshot,
         "t0": t0,
         "model_revision": model_revision,
         "source_message": source,
@@ -301,17 +303,18 @@ def apply_job_result(room: Any, job_path: str, data: dict[str, Any], *, was_stop
     upto = int(data.get("upto", -1))
     ver = int(data.get("ver", 0))
     pre_tree = data.get("pre_tree")
+    raw_snapshot = data.get("raw_snapshot") is True
     t0 = float(data.get("t0") or time.time())
     t1 = float(data.get("finished_at") or time.time())
     source = data.get("source_message")
     if source in room.recalled:
         if pre_tree is not None:
-            room.record_step(ai, pre_tree, edits, t0, t1)
+            room.record_step(ai, pre_tree, edits, t0, t1, raw_snapshot=raw_snapshot)
         return True
     context = access.DispatchContext.restore(data["dispatch"]) if data.get("dispatch") else room.dispatch_context(source, mode)
     if context is None or access.can_dispatch(room, context, ai):
         if pre_tree is not None:
-            room.record_step(ai, pre_tree, edits, t0, t1)
+            room.record_step(ai, pre_tree, edits, t0, t1, raw_snapshot=raw_snapshot)
         return True
 
     from . import model_catalog
@@ -344,7 +347,7 @@ def apply_job_result(room: Any, job_path: str, data: dict[str, Any], *, was_stop
             with room.lock:
                 room.meta[ai + "_session"] = new_sid
                 room.save_meta()
-        step = room.record_step(ai, pre_tree, edits, t0, t1) if pre_tree is not None else None
+        step = room.record_step(ai, pre_tree, edits, t0, t1, raw_snapshot=raw_snapshot) if pre_tree is not None else None
         if was_stopped:
             room.add_message("系统", out or ("%s 被你打断了" % ai))
         else:
@@ -352,7 +355,7 @@ def apply_job_result(room: Any, job_path: str, data: dict[str, Any], *, was_stop
         return True
 
     if pre_tree is not None:
-        room.record_step(ai, pre_tree, edits, t0, t1)
+        room.record_step(ai, pre_tree, edits, t0, t1, raw_snapshot=raw_snapshot)
     return True
 
 

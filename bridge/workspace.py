@@ -16,8 +16,7 @@ STATUS_CN = {"M": "改", "A": "增", "D": "删", "T": "改"}
 MAX_LIST = 40
 DIFF_MAX_BYTES = 256 * 1024
 DIFF_MAX_LINES = 2000
-# 会议室自己天天在写的东西（在会议记录目录里），不进快照
-OWN_NAMES = ("meetings", "trash", "current.txt", "claims.json", "bridge_token.txt")
+_CONVERSION_ATTRIBUTES = ("text", "eol", "crlf", "working-tree-encoding", "ident", "filter")
 _WIN_RESERVED_NAMES = frozenset(
     {"con", "prn", "aux", "nul"}
     | {f"com{i}" for i in range(1, 10)}
@@ -123,11 +122,68 @@ def git_info(cwd, ttl=10):
     return info
 
 
+def _converted_paths(top, paths, *, tree=None):
+    if not paths:
+        return set()
+    args = ["check-attr", "-z", "--stdin", *_CONVERSION_ATTRIBUTES]
+    if tree:
+        args[1:1] = ["--source=" + tree]
+    data = git(args, top, input_data=b"\0".join(paths) + b"\0")
+    fields = data.split(b"\0")
+    return {path for path, value in zip(fields[0::3], fields[2::3]) if value not in (b"unspecified", b"unset")}
+
+
+def legacy_snapshot_converts(top, tree, rels):
+    """Detect older checkpoints whose original bytes Git may have normalized."""
+    paths = [path.encode("utf-8") for path in rels]
+    if not paths:
+        return False
+    if _converted_paths(top, paths):
+        return True
+    try:
+        return bool(_converted_paths(top, paths, tree=tree))
+    except RuntimeError:
+        # Older Git lacks check-attr --source. Fail closed when this tree has rules.
+        names = git(["ls-tree", "-r", "--name-only", "-z", tree], top).split(b"\0")
+        return any(path.rsplit(b"/", 1)[-1] == b".gitattributes" for path in names)
+
+
+def _raw_snapshot_blobs(top, env):
+    """Replace filtered blobs in the private index with the actual file bytes."""
+    entries = {}
+    for entry in git(["ls-files", "--stage", "-z"], top, env).split(b"\0"):
+        if not entry:
+            continue
+        header, path = entry.split(b"\t", 1)
+        mode, oid, stage = header.split()
+        if mode in (b"100644", b"100755") and stage == b"0":
+            entries[path] = (mode, oid)
+    paths = sorted(_converted_paths(top, list(entries)))
+    if not paths:
+        return
+    # Git's stdin reader accepts its C-style quoted filenames, avoiding Windows's
+    # argv length limit while preserving tabs, newlines, quotes and backslashes.
+    escaped = [b'"' + path.replace(b"\\", b"\\\\").replace(b'"', b'\\"')
+               .replace(b"\r", b"\\r").replace(b"\n", b"\\n") + b'"\n' for path in paths]
+    oids = git(["hash-object", "-w", "--no-filters", "--stdin-paths"], top, input_data=b"".join(escaped)).splitlines()
+    if len(oids) != len(paths):
+        raise RuntimeError("无法读取 Git 存档的原始文件内容")
+    updates = []
+    for path, oid in zip(paths, oids):
+        mode, filtered = entries[path]
+        if oid != filtered:
+            updates.append(mode + b" " + oid + b"\t" + path + b"\0")
+    if updates:
+        git(["update-index", "-z", "--index-info"], top, env, input_data=b"".join(updates))
+
+
 def snapshot_tree(cwd):
     """不碰用户的 index 和当前分支，把工作区现状（不含 .gitignore 忽略的、不含会议室自己的目录）拍成一棵 tree，返回 tree id。
     用一份私有 index 文件（首次从用户 index 复制，之后沿用，保住文件状态缓存，不用每次重算大文件）。"""
     with snap_lock:
         top, gd = git_dirs(cwd)
+        if in_dir(top, LOG_DIR):
+            raise ValueError("工作仓库与 AnY 数据目录重叠，请为 AnY 设置单独的数据目录")
         idx = snapshot_index(top)
         os.makedirs(LOG_DIR, exist_ok=True)
         env = {"GIT_INDEX_FILE": idx}
@@ -135,13 +191,8 @@ def snapshot_tree(cwd):
         # 会议室目录不在这个仓库里（工作文件夹换到别的盘时 relpath 会直接抛 ValueError）：不用排除，也不用算相对路径
         inside = in_dir(LOG_DIR, top)
         rel = os.path.relpath(os.path.realpath(LOG_DIR), os.path.realpath(top)).replace("\\", "/") if inside else ""
-        # 会议室目录已经被 .gitignore 忽略时不用再排除；点名排除被忽略的路径，git add 会报错退出
-        ignored = inside and git(["check-ignore", "-q", rel + "/"], cwd, check=False).returncode == 0
-        if inside and not ignored:
-            # 只排除会议室自己天天在写的：会议记录目录、current.txt、私有 index 之类；这个目录里别的文件照常算
-            for x in OWN_NAMES:
-                spec.append(":(exclude,top)%s/%s" % (rel, x))
-            spec.append(":(exclude,top,glob)%s/snapshot*.index*" % rel)
+        if rel:
+            spec.append(":(exclude,top,literal)" + rel)
         extra_excludes: list[str] = []
         reset_tried = False
         for _attempt in range(5):
@@ -152,6 +203,10 @@ def snapshot_tree(cwd):
                 elif git(["rev-parse", "--verify", "-q", "HEAD"], top, check=False).returncode == 0:
                     git(["read-tree", "HEAD"], top, env)
             try:
+                if rel:
+                    # The private index can contain already tracked data or old snapshots.
+                    git(["rm", "--cached", "-r", "-f", "--ignore-unmatch", "--",
+                         ":(top,literal)" + rel], top, env)
                 git(["add", "-A", "--"] + spec + extra_excludes, top, env)
                 break
             except RuntimeError as error:
@@ -172,15 +227,16 @@ def snapshot_tree(cwd):
                         logger.debug("Cleanup git snapshot index %s failed: %s", idx, rm_error)
                     continue
                 raise
+        else:
+            raise RuntimeError("Git 存档在排除不可索引路径后仍未完成")
+        _raw_snapshot_blobs(top, env)
         return git(["write-tree"], top, env).decode().strip()
 
 
 def save_checkpoint(cwd, ref_name, seq, pre_tree, files=()):
     """把"改前"的树包成一个提交，挂在 refs/roundtable/<会议>/<序号> 上，防止被 gc（撤回要从这里取原文件）。"""
-    head = git(["rev-parse", "--verify", "-q", "HEAD"], cwd, check=False)
-    parent = head.stdout.decode().strip() if head.returncode == 0 else None
     base = "refs/roundtable/%s/%d" % (ref_name, seq)
-    parents = ["-p", parent] if parent else []
+    parents = []  # Only retain the snapshot and recorded changes under the application ref.
     # 只保留可预览文件的改后 blob，不把整份工作区再做一份快照。
     blobs = sorted({f["post_blob"] for f in files if f.get("post_blob")})
     if blobs:
@@ -204,36 +260,48 @@ def purge_refs(ref_name, cwd):
     return n
 
 
-def blob_sha(data):
-    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+def blob_sha(data, oid=None):
+    digest = hashlib.sha256 if oid and len(oid) == 64 else hashlib.sha1
+    return digest(b"blob %d\0" % len(data) + data).hexdigest()
 
 
 def sha256_of(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def tree_blobs(cwd, tree, rels):
+def tree_blobs(cwd, tree, rels: list[str]) -> dict[str, str | None]:
     """某棵树里这些路径各自的 blob id（树里没有 = None）。一次 git cat-file --batch-check 搞定。"""
     if not rels:
         return {}
-    inp = "".join("%s:%s\n" % (tree, r) for r in rels).encode("utf-8")
+    queries = [tree, *("%s:%s" % (tree, rel) for rel in rels)]
+    if any("\n" in query or "\0" in query for query in queries):
+        raise ValueError("Git 存档查询包含不支持的路径")
+    encoded = [query.encode("utf-8") for query in queries]
+    inp = b"\n".join(encoded) + b"\n"
     r = subprocess.run(["git"] + GIT_C + ["cat-file", "--batch-check"], cwd=cwd, input=inp, capture_output=True,
                        env=dict(os.environ, **GIT_IDENT), timeout=120, **NO_WINDOW)
     if r.returncode != 0:
         raise RuntimeError("git cat-file 失败：" + r.stderr.decode("utf-8", "replace").strip()[:300])
-    lines = r.stdout.decode("utf-8", "replace").splitlines()
-    out = {}
-    for rel, ln in zip(rels, lines):
-        out[rel] = ln.split()[0] if re.match(r"^[0-9a-f]{40} blob \d+$", ln.strip()) else None
+    lines = r.stdout.split(b"\n")
+    tree_info = re.fullmatch(rb"([0-9a-f]{40}|[0-9a-f]{64}) tree [0-9]+", lines[0])
+    if tree_info is None or len(lines) != len(encoded) + 1 or lines[-1]:
+        raise RuntimeError("无法读取 Git 存档，不能判断文件是否已存在")
+    oid_size = len(tree_info[1])
+    out: dict[str, str | None] = {}
+    for rel, query, line in zip(rels, encoded[1:], lines[1:-1]):
+        if line == query + b" missing":
+            out[rel] = None
+            continue
+        blob = re.fullmatch(rb"([0-9a-f]+) blob [0-9]+", line)
+        if blob is None or len(blob[1]) != oid_size:
+            raise RuntimeError("无法读取 Git 存档中的文件：" + rel)
+        out[rel] = blob[1].decode("ascii")
     return out
 
 
 def snap_excluded(full):
-    """会议室自己的目录里不进快照的那些（meetings / current.txt / 私有 index 之类）：改了也无存档可还原。"""
-    if not in_dir(full, LOG_DIR):
-        return False
-    first = os.path.relpath(os.path.realpath(full), os.path.realpath(LOG_DIR)).split(os.sep)[0]
-    return first in OWN_NAMES or first.startswith("snapshot")
+    """AnY's local application data stays out of Git snapshots."""
+    return in_dir(full, LOG_DIR)
 
 
 def is_ignored(cwd, full):
@@ -261,6 +329,8 @@ def split_edits(edits, top, wd):
 
 def build_files(cwd, pre_tree, inside):
     """对 AI 记录里的每个文件：读"改前"（pre_tree 里的 blob）和"改后"（现在磁盘上的字节，存 sha256）。没变化的不算。"""
+    inside = [(rel, full) for rel, full in inside if not snap_excluded(full)
+              and (not os.path.lexists(full) or os.path.isfile(full))]
     blobs = tree_blobs(cwd, pre_tree, [r for r, _ in inside])
     files = []
     for rel, full in inside:
@@ -273,11 +343,11 @@ def build_files(cwd, pre_tree, inside):
             continue   # 目录之类，不算
         if data is None and pre is None:
             continue
-        if data is not None and pre is not None and blob_sha(data) == pre:
+        if data is not None and pre is not None and blob_sha(data, pre) == pre:
             continue   # 它碰了但内容没变
         nb = False
         if pre is None:   # 改前快照里没有它：新建的，或者是被 git 忽略 / 会议室自己目录里的 -> 还原不了
-            nb = snap_excluded(full) or is_ignored(cwd, full)
+            nb = is_ignored(cwd, full)
         record = {"path": rel, "st": "A" if pre is None else ("D" if data is None else "M"), "pre": pre,
                   "post": None if data is None else sha256_of(data), "nb": nb}
         if not nb and data is not None and len(data) <= DIFF_MAX_BYTES and b"\0" not in data:
@@ -312,7 +382,7 @@ def file_diff(cwd, entry, legacy=False):
                 content = fh.read(DIFF_MAX_BYTES + 1)
             if len(content) > DIFF_MAX_BYTES:
                 return "", "文件太大，无法预览"
-            if (blob_sha(content) if legacy else sha256_of(content)) != expected:
+            if (blob_sha(content, expected) if legacy else sha256_of(content)) != expected:
                 return "", "文件后来已变更，这一步的改后内容已不可用"
         if b"\0" in content:
             return "", "二进制文件无法显示文本差异"

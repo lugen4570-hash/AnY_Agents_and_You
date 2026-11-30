@@ -134,10 +134,14 @@ class LifecycleHeadless(unittest.TestCase):
                 }})
                 rid=post('/api/rooms/new',{'title':'busy-close','workdir':tmp,'participants':['slow-worker']})['id']
                 post(f'/api/r/{rid}/send',{'text':'@slow-worker run'})
-                for _ in range(100):
+                # Crucial shutdown assertions begin only after the real worker is ready.
+                deadline=time.monotonic()+20
+                while proc.poll() is None and time.monotonic()<deadline:
                     if pid_file.is_file():
-                        worker_pid=int(pid_file.read_text(encoding='utf-8').strip())
-                        break
+                        text=pid_file.read_text(encoding='utf-8').strip()
+                        if text.isdecimal():
+                            worker_pid=int(text)
+                            break
                     time.sleep(.05)
                 self.assertTrue(worker_pid>0 and detached_jobs.pid_alive(worker_pid),'detached worker did not start')
                 post('/api/ui/session',{'tab':'t'*32,'instance':'i'*32,'action':'close'})

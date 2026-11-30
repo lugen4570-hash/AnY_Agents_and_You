@@ -7,14 +7,20 @@ import unittest
 
 
 class DirectModelTests(unittest.TestCase):
-    def test_configure_verify_and_reply_with_compatible_service(self):
+    def run_isolated(self, script):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as root:
             result = subprocess.run(
-                [sys.executable, '-c', SCRIPT], cwd=Path(__file__).resolve().parents[1],
+                [sys.executable, '-c', script], cwd=Path(__file__).resolve().parents[1],
                 env=dict(os.environ, ROUNDTABLE_LOG_DIR=root), capture_output=True,
                 text=True, encoding='utf-8', errors='replace', timeout=45,
             )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_configure_verify_and_reply_with_compatible_service(self):
+        self.run_isolated(SCRIPT)
+
+    def test_secret_store_migration_update_and_cleanup(self):
+        self.run_isolated(VAULT_SCRIPT)
 
 
 SCRIPT = r'''
@@ -26,6 +32,14 @@ from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 from bridge import access, direct_model, registry, room as R, web
+
+if os.name != 'nt':
+    vault = {}
+    def fake_vault(op, ref, value=b''):
+        if op == 'store': vault[ref] = value
+        if op == 'delete': vault.pop(ref, None)
+        return vault[ref] if op == 'get' else b''
+    direct_model.credential_store.access = fake_vault
 
 key = 'test-only-model-key'
 seen = []
@@ -74,9 +88,8 @@ assert code == 200, added
 agent = next(agent for agent in added['agents'] if agent['id'] == spec['id'])
 assert agent['http_protocol'] == 'openai_chat' and key not in json.dumps(added), added
 config = Path(os.environ['ROUNDTABLE_LOG_DIR']) / 'agents.d' / 'direct-test.json'
-if os.name == 'nt':
-    assert key not in config.read_text(encoding='utf-8')
-else:
+assert key not in config.read_text(encoding='utf-8')
+if os.name != 'nt':
     assert config.stat().st_mode & 0o077 == 0
 registry.load()
 assert registry.get(spec['id'])['token'] == key
@@ -115,6 +128,49 @@ assert post('/api/agents/add', {'spec':dict(spec, endpoint='http://service.examp
 for server in (provider, app):
     server.shutdown()
     server.server_close()
+'''
+
+
+VAULT_SCRIPT = r'''
+import json, os
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+from bridge import direct_model, registry
+
+vault = {}
+def fake_vault(op, ref, value=b''):
+    if op == 'store':
+        vault[ref] = value
+    elif op == 'delete':
+        vault.pop(ref, None)
+    elif op == 'get':
+        return vault[ref]
+    return b''
+
+raw = {'id': 'vault-direct-test', 'driver': 'http', 'http_protocol': 'openai_chat',
+       'endpoint': 'https://provider.example/v1', 'token': 'test-old', 'default': ['example', '']}
+config = Path(os.environ['ROUNDTABLE_LOG_DIR']) / 'agents.d' / 'vault-direct-test.json'
+config.parent.mkdir(parents=True, exist_ok=True)
+config.write_text(json.dumps(raw), encoding='utf-8')
+with patch.object(direct_model, 'os', SimpleNamespace(name='posix')), \
+     patch.object(direct_model.credential_store, 'access', side_effect=fake_vault):
+    with patch.object(registry, 'write_json', side_effect=OSError('config is locked')):
+        registry.load()
+        assert 'test-old' in config.read_text(encoding='utf-8') and not vault
+    registry.load()
+    stored = json.loads(config.read_text(encoding='utf-8'))
+    first = stored['token_ref']
+    assert 'token' not in stored and vault[first] == b'test-old'
+    assert registry.get(raw['id'])['token'] == 'test-old'
+    with patch.object(direct_model.credential_store, 'access', side_effect=ValueError('vault unavailable')):
+        assert not registry.save_agent(dict(raw, token='test-unavailable'))[0]
+    assert json.loads(config.read_text(encoding='utf-8')) == stored and len(vault) == 1
+    assert registry.save_agent(dict(raw, token='test-new')) == (True, '')
+    second = json.loads(config.read_text(encoding='utf-8'))['token_ref']
+    assert second != first and vault == {second: b'test-new'}
+    assert registry.remove_agent(raw['id']) == (True, '')
+    assert not config.exists() and not vault
 '''
 
 

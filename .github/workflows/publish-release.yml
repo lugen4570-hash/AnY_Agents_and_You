@@ -88,6 +88,7 @@ jobs:
           ver=$(python -c "from bridge.version import VERSION; print(VERSION)")
           python - "$ver" "$(git rev-parse HEAD)" <<'PY'
           import json
+          from hashlib import file_digest
           import pathlib
           import sys
           ver, commit = sys.argv[1:]
@@ -95,6 +96,30 @@ jobs:
           data = json.loads(report.read_text(encoding="utf-8"))
           if data["version"] != ver or data["source_commit"] != commit:
               raise SystemExit("Windows artifact source does not match the release tag")
+          required_signatures = (
+              "desktop_electron/dist/win-unpacked/AnY.exe",
+              "desktop_electron/dist/win-unpacked/resources/core/AnYCore.exe",
+              f"dist/AnY-Setup-{ver}.exe",
+              f"dist/AnY-Portable-{ver}.exe",
+          )
+          signatures = data.get("signatures", {})
+          for name in required_signatures:
+              evidence = signatures.get(name, {})
+              if evidence.get("status") != "Valid" or evidence.get("timestamped") is not True:
+                  raise SystemExit(f"Windows release needs a trusted, timestamped signature: {name}")
+          validation = data.get("validation", {})
+          if (data.get("signed") is not True or validation.get("signed_installer_smoke") is not True
+                  or validation.get("signed_installer_previous_upgrade") is not True):
+              raise SystemExit("The signed Windows installer must pass its installation and previous-version upgrade smoke tests")
+          artifacts = {item['file']: item for item in data.get('artifacts', [])}
+          for name in (f"AnY-Setup-{ver}.exe", f"AnY-Portable-{ver}.exe", f"AnY-Desktop-{ver}-win64.zip",
+                       f"AnY-{ver}-win64.zip", f"AnY-Member-{ver}.zip"):
+              path = report.with_name(name)
+              with path.open('rb') as asset:
+                  digest = file_digest(asset, 'sha256').hexdigest()
+              recorded = artifacts.get(name, {})
+              if (recorded.get('bytes'), recorded.get('sha256')) != (path.stat().st_size, digest):
+                  raise SystemExit(f"Windows artifact differs from the verified build report: {name}")
           PY
           python packaging/build_macos_python.py --output-dir release-artifacts
           python packaging/build_mcp.py --output-dir release-artifacts

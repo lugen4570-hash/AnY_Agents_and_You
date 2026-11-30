@@ -311,7 +311,7 @@ def _norm(raw, idx=0):
     return spec
 
 
-def _read_file(path):
+def _read_file(path, *, migrate_key=False):
     with open(path, encoding="utf-8") as f:
         data = json.load(f)
     if isinstance(data, dict) and isinstance(data.get("agents"), list):
@@ -319,6 +319,15 @@ def _read_file(path):
     elif isinstance(data, list):
         out = data
     elif isinstance(data, dict) and data.get("id"):
+        if migrate_key and data.get("http_protocol") == direct_model.PROTOCOL and data.get("token"):
+            saved = direct_model.stored_config(data, direct_model.key_from_config(data))
+            try:
+                write_json(path, saved)
+            except Exception:
+                direct_model.discard_saved_key(saved)
+                raise
+            direct_model.discard_saved_key(data)
+            data = saved
         out = [data]
     else:
         raise ValueError("看不懂这个文件的结构（要 {\"agents\": [...]} 或 [ ... ] 或单个对象）")
@@ -379,7 +388,7 @@ def load():
         for where, files in _sources():
             for path in files:
                 try:
-                    for i, raw in enumerate(_read_file(path)):
+                    for i, raw in enumerate(_read_file(path, migrate_key=(where == "agents.d"))):
                         spec = _norm(agent_settings.overlay(raw, saved), len(specs))
                         spec["source"] = raw.get("source") or os.path.basename(path)
                         spec["user"] = (where == "agents.d")
@@ -490,29 +499,42 @@ def restore_preset(pid):
 
 def save_agent(raw):
     """把界面上填的一份配置存成 data/agents.d/<id>.json 并立刻生效。返回 (ok, 错误)。"""
-    try:
-        spec = _norm(raw, len(SPECS))
-        if spec.get("http_protocol") == direct_model.PROTOCOL:
-            raw = direct_model.stored_config(raw, spec["token"])
-    except Exception as e:
-        return False, str(e)
-    cur = SPECS.get(spec["id"])
-    if cur and cur["builtin"]:
-        return False, "%s 是内置的，不能改" % spec["id"]
-    d = os.path.join(LOG_DIR, "agents.d")
-    os.makedirs(d, exist_ok=True)
-    hidden = _hidden_ids()
-    if spec["id"] in hidden:      # 重新接入被删掉的预置联系人 = 解除隐藏
-        _set_hidden([x for x in hidden if x != spec["id"]])
-    write_json(os.path.join(d, spec["id"] + ".json"), raw)
-    load()
-    if spec["id"] not in SPECS:
-        return False, "存是存了，但没读出来"
-    return True, ""
+    with _locker():
+        try:
+            spec = _norm(raw, len(SPECS))
+            cur = SPECS.get(spec["id"])
+            if cur and cur["builtin"]:
+                return False, "%s 是内置的，不能改" % spec["id"]
+            d = os.path.join(LOG_DIR, "agents.d")
+            os.makedirs(d, exist_ok=True)
+            path = os.path.join(d, spec["id"] + ".json")
+            previous = read_json(path)
+            saved = direct_model.stored_config(raw, spec["token"]) if spec.get("http_protocol") == direct_model.PROTOCOL else raw
+            try:
+                write_json(path, saved)
+            except Exception:
+                if saved is not raw:
+                    direct_model.discard_saved_key(saved)
+                raise
+        except Exception as e:
+            return False, str(e)
+        direct_model.discard_saved_key(previous)
+        hidden = _hidden_ids()
+        if spec["id"] in hidden:      # 重新接入被删掉的预置联系人 = 解除隐藏
+            _set_hidden([x for x in hidden if x != spec["id"]])
+        load()
+        if spec["id"] not in SPECS:
+            return False, "存是存了，但没读出来"
+        return True, ""
 
 
 def remove_agent(pid):
     """删除联系人：自己加的删掉配置文件；预置的记进隐藏名单（恢复=重新接入或清空名单）；内置的不让删。"""
+    with _locker():
+        return _remove_agent(pid)
+
+
+def _remove_agent(pid):
     cur = SPECS.get(pid)
     if not cur:
         return False, "没有这个 AI"
@@ -520,6 +542,7 @@ def remove_agent(pid):
         return False, "内置的不能删"
     path = os.path.join(LOG_DIR, "agents.d", pid + ".json")
     if os.path.isfile(path):
+        previous = read_json(path)
         # Removing a user override must not reveal the same bundled contact again.
         hidden = _hidden_ids()
         bundled = os.path.isfile(os.path.join(PRESET_DIR, pid + ".json"))
@@ -531,6 +554,7 @@ def remove_agent(pid):
             if bundled and pid not in hidden:
                 _set_hidden(hidden)
             raise
+        direct_model.discard_saved_key(previous)
         load()
         return True, ""
     source = str(cur.get("source") or "")

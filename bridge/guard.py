@@ -10,6 +10,8 @@
 同一个"人"（同一场会议的同一个 AI）自己占的不挡自己。用户自己占（"你"）的谁都挡。
 这只管编辑工具：命令行写文件挡不住（规矩里说了不许绕），撤回清单也不记。"""
 import os, threading, time
+from contextlib import contextmanager
+from itertools import chain
 
 from .common import LOG_DIR, get_logger, norm, now_str, read_json, write_json
 
@@ -32,6 +34,7 @@ class FileGuard:
         self.lock = threading.Lock()
         self.path = path or os.path.join(LOG_DIR, "claims.json")
         self.items = {}      # 规范化路径 -> {key, shown, dir, room, room_title, ai, kind, since, last, until, reason}
+        self.undo_paths = {}
         self._load()
 
     # --- 存取 ---
@@ -64,7 +67,7 @@ class FileGuard:
 
     def _conflict(self, key, is_dir, who):
         """别人占着的、跟这个路径重叠的（同一个文件，或者有一方是包含另一方的文件夹）。"""
-        for it in self.items.values():
+        for it in chain(self.items.values(), self.undo_paths.values()):
             if (it["room"], it["ai"]) == who:
                 continue
             k = it["key"]
@@ -77,6 +80,33 @@ class FileGuard:
         return None
 
     # --- 用 ---
+    def _conflicting_path(self, paths):
+        return next((path for path in paths if self._conflict(self.key_of(path), False, None)), None)
+
+    def conflicting_path(self, paths):
+        with self.lock:
+            self._expire(time.time())
+            return self._conflicting_path(paths)
+
+    @contextmanager
+    def reserve_undo(self, paths, room, title):
+        """Check all paths and reserve them together until the undo finishes."""
+        with self.lock:
+            self._expire(time.time())
+            by_key = {self.key_of(path): path for path in paths}
+            blocked = next((path for key, path in by_key.items() if self._conflict(key, False, None)), None)
+            reserved = {} if blocked else {
+                key: {"key": key, "dir": False, "room": room, "room_title": title, "ai": "撤回操作", "kind": "undo"}
+                for key in by_key
+            }
+            self.undo_paths.update(reserved)
+        try:
+            yield blocked
+        finally:
+            with self.lock:
+                for key in reserved:
+                    del self.undo_paths[key]
+
     def touch(self, who, path, room_title=""):
         """编辑工具要改 path 之前来问。能改就（续）占上并返回 (True, None)；别人占着返回 (False, 占着的那条)。"""
         key = self.key_of(path)
@@ -171,6 +201,8 @@ class FileGuard:
 
 def block_text(path, hit):
     """挡下时给 AI 看的话。"""
+    if hit["kind"] == "undo":
+        return "文件护栏：%s 正在撤回，完成后再改。" % path
     how = "这一轮自动占着" if hit["kind"] == "auto" else "明着占着（%s%s）" % (
         "还有约 %d 分钟" % max(1, int((hit["until"] - time.time()) // 60)), "，原因：" + hit["reason"] if hit.get("reason") else "")
     if hit["ai"] == USER:
@@ -181,6 +213,8 @@ def block_text(path, hit):
 
 def block_note(ai, path, hit):
     """挡下时插进会议的一句系统消息（给人看）。"""
+    if hit["kind"] == "undo":
+        return "文件护栏挡下了 %s：%s 正在撤回" % (ai, path)
     how = "这一轮自动占着" if hit["kind"] == "auto" else "明着占着" + ("（%s）" % hit["reason"] if hit.get("reason") else "")
     return "文件护栏挡下了 %s：它想改 %s，这个文件正被 %s %s" % (ai, path, who_text(hit), how)
 
