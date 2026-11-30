@@ -151,7 +151,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
     def _device_cookie_header(self, token, expires_at):
-        remaining = max(0, expires_at - int(time.time()))
+        # Browser storage has its own limits even for a credential with no deadline.
+        remaining = 31536000 if expires_at is None else max(0, expires_at - int(time.time()))
         parts = ["any_device=" + token, "HttpOnly", "SameSite=Lax", "Path=/", "Max-Age=" + str(remaining)]
         if self._https():
             parts.append("Secure")
@@ -698,8 +699,12 @@ class Handler(BaseHTTPRequestHandler):
             base = self._base_url(data.get("base")) or self._default_remote_base()
             if not base:
                 return self._json(400, {"error": "请填写设备可以访问的地址"})
-            result = devices.create_link(str(data.get("label") or ""),
-                                         default_dispatch=data.get("default_dispatch") is True)
+            try:
+                result = devices.create_link(str(data.get("label") or ""),
+                                             default_dispatch=data.get("default_dispatch") is True,
+                                             ttl_seconds=data.get("ttl_seconds", devices.DEVICE_TTL))
+            except devices.DeviceError as error:
+                return self._json(error.code, {"error": str(error)})
             return self._json(200, {"ok": True, "id": result["device"]["id"],
                                     "expires_at": result["device"]["expires_at"],
                                     "url": base.rstrip("/") + "/enroll#device=" + quote(result["token"])})

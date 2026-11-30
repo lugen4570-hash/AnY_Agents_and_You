@@ -52,6 +52,11 @@ const CONNECTION_TYPES = {
   direct: ['API Key 直连', '用服务商提供的 API Key 直接参与文字讨论，无需安装命令行工具。', uiIcon('link')],
   user: ['用户接入', '生成邀请链接，让其他人以自己的身份加入指定会话。', uiIcon('user')]
 };
+const DEVICE_LINK_DURATIONS = [
+  ['300', '5 分钟'], ['900', '15 分钟'], ['3600', '1 小时'], ['86400', '24 小时'],
+  ['604800', '7 天'], ['1209600', '14 天'], ['2592000', '30 天'],
+  ['5184000', '60 天'], ['7776000', '90 天'], ['never', '永不过期'],
+];
 function stopConnectionWizard() {
   if (connectionWizard) { clearInterval(connectionWizard.timer); if (connectionWizard.controller) connectionWizard.controller.abort(); connectionWizard.token = ''; connectionWizard.form.serviceKey = ''; }
   connectionWizard = null;
@@ -171,7 +176,8 @@ function deviceCanManageLocally() {
 function deviceStatusText(device) {
   const seen = (device.last_seen || device.created || 0) * 1000;
   const online = device.online ? '在线' : (seen ? '最近在线 ' + new Date(seen).toLocaleString() : '尚未接入');
-  const expires = device.expires_at ? ' · 到期时间 ' + new Date(device.expires_at * 1000).toLocaleString() : '';
+  const expires = device.expires_at === null ? ' · 永不过期'
+    : device.expires_at ? ' · 到期时间 ' + new Date(device.expires_at * 1000).toLocaleString() : '';
   return (device.expired ? '凭证已过期' : online) + expires + ' · @' + device.id;
 }
 function renderOwnerDevicesList(box, devices, rooms, options) {
@@ -323,6 +329,7 @@ async function generateDeviceCode(w) {
   wizardError('');
   const nameInput = document.getElementById('connDeviceName');
   const baseSelect = document.getElementById('connDeviceBase');
+  const duration = document.getElementById('connDeviceDuration').value;
   if (nameInput) w.form.deviceName = nameInput.value;
   if (baseSelect) w.base = baseSelect.value === '__custom__'
     ? document.getElementById('connDeviceCustomBase').value.trim().replace(/\/+$/, '') : baseSelect.value;
@@ -334,13 +341,15 @@ async function generateDeviceCode(w) {
   try {
     const [ok, data] = await post('/api/devices/link', {
       label: connectionDeviceName(w.form.deviceName), base: w.base,
+      ttl_seconds: duration === 'never' ? null : Number(duration),
       default_dispatch: Boolean(document.getElementById('connDeviceDefaultDispatch')?.checked),
     });
     if (!ok) throw Error(data.error || '生成失败');
     const issue = connectionBaseWarning(w.base);
     const box = document.getElementById('connDeviceResult');
     box.innerHTML = '<div class="connection-evidence success"><b>✓ 个人设备链接已生成</b>'
-      + '<p>有效期至 ' + esc(new Date(data.expires_at * 1000).toLocaleString()) + '。到期前可重复使用，也可随时撤销。</p>'
+      + (data.expires_at === null ? '<p>此链接永不过期，可重复使用，也可随时撤销。</p>'
+        : '<p>有效期至 ' + esc(new Date(data.expires_at * 1000).toLocaleString()) + '。到期前可重复使用，也可随时撤销。</p>')
       + '<p id="connDeviceLinkStatus">请复制并妥善保存。持有链接的人可使用你的身份。</p></div>'
       + (isLoopbackHost(hostFromUrl(connectionBrowserOrigin()))
         ? '<p class="hint">链接里的地址和你在本机用的 ' + esc(new URL(connectionBrowserOrigin()).host) + ' 不同是正常的：本机入口只给这台电脑用，其他设备走局域网或 Tailscale 入口。</p>'
@@ -369,7 +378,14 @@ async function pollDeviceEnrollment(w, id) {
   try {
     const [ok, status] = await connectionGet('/api/devices');
     const device = ok && (status.devices || []).find(item => item.id === id);
-    if (device && device.last_seen && wizardCurrent(w)) {
+    if (!device || !wizardCurrent(w)) return;
+    if (device.expired) {
+      clearInterval(w.timer);
+      const message = document.getElementById('connDeviceLinkStatus');
+      if (message) message.textContent = '此链接已过期，请生成新链接。';
+      const copy = document.getElementById('connDeviceCopy');
+      if (copy) copy.disabled = true;
+    } else if (device.last_seen) {
       if (w.deviceCopied) {
         clearInterval(w.timer);
         try { await refreshContacts(); } finally { if (wizardCurrent(w)) connectionLeaveModal(); }
@@ -625,10 +641,12 @@ function renderConnectionSetup(w) {
     : CONNECTION_TYPES[w.type][0];
   let content = '<h3>' + title + '</h3>';
   if (w.type === 'mydevice') {
-    content += '<p class="hint">个人设备链接生成后 30 天有效，可在不同浏览器打开。该链接拥有你的完整权限，请妥善保管。</p>'
+    content += '<p class="hint">个人设备链接可在不同浏览器打开。持有链接的人可使用你的身份，请妥善保管。</p>'
       + '<label>设备名称<input id="connDeviceName" maxlength="40" placeholder="例如：我的 iPhone" value="' + esc(w.form.deviceName || '') + '"></label>'
       + '<label>接入地址<select id="connDeviceBase"></select></label><input id="connDeviceCustomBase" type="url" placeholder="https://example.ts.net" aria-label="自定义接入地址" hidden>'
       + '<p class="hint" id="connDeviceBaseHint"></p>'
+      + '<label>链接有效期<select id="connDeviceDuration">' + DEVICE_LINK_DURATIONS.map(([value, label]) =>
+        '<option value="' + value + '"' + (value === '2592000' ? ' selected' : '') + '>' + label + '</option>').join('') + '</select></label>'
       + '<label class="contact-pick"><input type="checkbox" id="connDeviceDefaultDispatch"><span>新建会话时默认允许这台设备派活和审批</span></label>'
       + '<button id="connDeviceCreate" class="pri">生成个人设备链接</button>'
       + '<div id="connDeviceResult"></div>'

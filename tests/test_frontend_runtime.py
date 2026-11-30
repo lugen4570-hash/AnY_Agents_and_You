@@ -747,13 +747,20 @@ const elements = {};
 function node(id) { return elements[id] ||= {value:'', hidden:false, innerHTML:'', textContent:'',
   classList:{toggle(){}}, querySelectorAll(){return []}}; }
 const context = vm.createContext({URL, uiIcon:()=>'', esc:s=>s,
-  location:{origin:'any-desktop://app'}, document:{getElementById:node,
+  location:{origin:'any-desktop://app'}, document:{getElementById:id=>id==='connEvidence'?null:node(id),
     querySelector:selector=>selector==='meta[name=any-browser-origin]' ? {content:'http://127.0.0.1:8765'} : null},
   fetch:async()=>({ok:true,json:async()=>({account:{},devices:[]})})});
 vm.runInContext(fs.readFileSync('static/connections.js','utf8'), context);
 (async()=>{
-  const w={base:'http://100.64.0.5:8767',info:{lan_url:'http://192.168.1.5:8766',tailscale_url:'http://100.64.0.5:8767'},form:{}};
-  await context.renderDeviceSetup(w);
+  const w={type:'mydevice',base:'http://100.64.0.5:8767',info:{lan_url:'http://192.168.1.5:8766',tailscale_url:'http://100.64.0.5:8767'},form:{}};
+  context.wizardFrame = (_wizard, html) => {
+    assert.match(html, /<option value="300">5 分钟<\/option>/);
+    assert.match(html, /<option value="2592000" selected>30 天<\/option>/);
+    assert.match(html, /<option value="7776000">90 天<\/option>/);
+    assert.match(html, /<option value="never">永不过期<\/option>/);
+  };
+  context.renderConnectionSetup(w);
+  assert.match(context.deviceStatusText({id:'phone',expires_at:null}), /永不过期/);
   const select=node('connDeviceBase'), custom=node('connDeviceCustomBase');
   assert.match(select.innerHTML, /自定义 HTTPS 地址/);
   assert.match(select.innerHTML, /http:\/\/127\.0\.0\.1:8765/);

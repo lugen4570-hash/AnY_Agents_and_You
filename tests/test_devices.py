@@ -222,6 +222,45 @@ class DeviceHTTP(unittest.TestCase):
             self.assertEqual(call("/api/rooms", token=token)[0], 403)
             self.assertNotIn(link["id"], devices.default_dispatch_ids())
 
+    def test_link_accepts_presets_and_permanent_credentials_are_revocable(self):
+        issued_at = 500000
+        base = {"base": "http://192.168.1.9:8766", "default_dispatch": True}
+        with patch.object(devices.time, "time", return_value=issued_at):
+            for ttl in (300, 60 * 86400):
+                status, body, _ = call("/api/devices/link", {**base, "ttl_seconds": ttl}, token=web.RT_TOKEN)
+                self.assertEqual(status, 200)
+                self.assertEqual(body_json(body)["expires_at"], issued_at + ttl)
+                if ttl == 300:
+                    short_token = body_json(body)["url"].split("#device=", 1)[1]
+            for invalid in (0, -1, 301, "300", True, [], 300.0):
+                status, _, _ = call("/api/devices/link", {**base, "ttl_seconds": invalid}, token=web.RT_TOKEN)
+                self.assertEqual(status, 400)
+            status, body, _ = call("/api/devices/link", {**base, "ttl_seconds": None}, token=web.RT_TOKEN)
+            self.assertEqual(status, 200)
+        link = body_json(body)
+        self.assertIsNone(link["expires_at"])
+        token = link["url"].split("#device=", 1)[1]
+        with patch.object(devices.time, "time", return_value=issued_at + 299):
+            status, _, headers = call("/api/devices/restore", {"token": short_token})
+            self.assertEqual(status, 200)
+            self.assertIn("Max-Age=1", headers["Set-Cookie"])
+        with patch.object(devices.time, "time", return_value=issued_at + 300):
+            self.assertEqual(call("/api/devices/restore", {"token": short_token})[0], 401)
+        with patch.object(devices.time, "time", return_value=issued_at + 3 * 365 * 86400):
+            status, _, headers = call("/api/devices/restore", {"token": token})
+            self.assertEqual(status, 200)
+            self.assertIn("Max-Age=31536000", headers["Set-Cookie"])
+            self.assertEqual(call("/api/rooms", token=token)[0], 200)
+            self.assertIn(link["id"], devices.default_dispatch_ids())
+            status, body, _ = call("/api/devices", token=token)
+            self.assertEqual(status, 200)
+            device = next(row for row in body_json(body)["devices"] if row["id"] == link["id"])
+            self.assertIsNone(device["expires_at"])
+            self.assertFalse(device["expired"])
+            self.assertEqual(call("/api/devices/revoke", {"id": link["id"]}, token=web.RT_TOKEN)[0], 200)
+            self.assertEqual(call("/api/devices/restore", {"token": token})[0], 401)
+            self.assertNotIn(link["id"], devices.default_dispatch_ids())
+
     def test_enroll_route_dedupes_by_client_id(self):
         ids = []
         for _ in range(2):

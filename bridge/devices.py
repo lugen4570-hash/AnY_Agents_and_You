@@ -10,6 +10,7 @@ from .common import LOG_DIR, read_json, write_json
 LOCK = threading.RLock()
 CODE_TTL = 600
 DEVICE_TTL = 30 * 24 * 60 * 60
+DEVICE_LINK_TTLS = {300, 900, 3600, 86400, 604800, 1209600, DEVICE_TTL, 5184000, 7776000}
 ONLINE_WRITE_INTERVAL = 30
 
 
@@ -52,12 +53,13 @@ def _codes():
 
 
 def _expires_at(row):
-    # Records predating expiration use their original issue date.
-    return int(row.get("expires_at") or (int(row.get("created") or 0) + DEVICE_TTL))
+    # A missing field predates expiration. Explicit null means no deadline.
+    return row.get("expires_at", int(row.get("created") or 0) + DEVICE_TTL)
 
 
 def _active(row, now):
-    return not row.get("revoked") and _expires_at(row) > now
+    deadline = _expires_at(row)
+    return not row.get("revoked") and (deadline is None or deadline > now)
 
 
 def public(row):
@@ -93,15 +95,18 @@ def create_code(label="新设备", ttl=CODE_TTL, default_dispatch=False):
         return {"id": record_id, "token": record_id + "." + secret, "expires": expires, "label": clean_label}
 
 
-def create_link(label="我的设备", default_dispatch=False):
+def create_link(label="我的设备", default_dispatch=False, *, ttl_seconds=DEVICE_TTL):
     """Create a revocable, reusable owner credential; plaintext is returned once."""
+    if ttl_seconds is not None and (type(ttl_seconds) is not int or ttl_seconds not in DEVICE_LINK_TTLS):
+        raise DeviceError(400, "请选择有效的设备链接期限")
     with LOCK:
         now = int(time.time())
         token = "dev_" + secrets.token_urlsafe(32)
         row = {"id": "dev_" + secrets.token_hex(12), "label": _clean(label, "我的设备"),
                "secret_hash": _digest(token), "account_id": account()["id"],
                "default_dispatch": bool(default_dispatch),
-               "created": now, "expires_at": now + DEVICE_TTL, "last_seen": 0, "revoked": False}
+               "created": now, "expires_at": None if ttl_seconds is None else now + ttl_seconds,
+               "last_seen": 0, "revoked": False}
         rows = _devices()
         rows.append(row)
         _save("devices.json", {"devices": rows})
@@ -188,7 +193,8 @@ def listing(current=""):
         out = []
         for row in sorted(rows, key=lambda item: item.get("created") or 0, reverse=True):
             item = public(row)
-            item["expired"] = item["expires_at"] <= now
+            deadline = item["expires_at"]
+            item["expired"] = deadline is not None and deadline <= now
             item["online"] = not item["expired"] and now - float(row.get("last_seen") or 0) <= 90
             item["current"] = str(row.get("id")) == str(current or "")
             out.append(item)
