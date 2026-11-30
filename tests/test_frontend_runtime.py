@@ -660,6 +660,42 @@ assert.equal(context.connectionInviteStatus({expires: 9999999999, guest_count: 0
         result = subprocess.run(['node', '-e', script], cwd=root, capture_output=True, text=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    @unittest.skipUnless(shutil.which('node'), 'Node is needed to execute the remote room form')
+    def test_join_remote_room_opens_target_without_sending_a_local_request(self):
+        root = Path(__file__).resolve().parents[1]
+        script = r'''
+const fs = require('fs'), vm = require('vm'), assert = require('assert/strict');
+const input = {value: ''}, form = {elements: {address: input}}, error = {textContent: ''}, opened = [];
+const context = vm.createContext({
+  uiIcon: () => '', URL, TypeError,
+  document: {getElementById: id => id === 'connJoinRoom' ? form : error},
+  window: {open: (...args) => opened.push(args)},
+});
+vm.runInContext(fs.readFileSync('static/connections.js', 'utf8'), context);
+context.wizardFrame = (_wizard, html) => assert.match(html, /加入其他 AnY 会议室/);
+context.renderJoinRemoteRoom({});
+for (const value of ['http://192.168.1.9:8766', 'https://host.example/join#invite=inv_abc.def']) {
+  input.value = value;
+  form.onsubmit({preventDefault() {}});
+  assert.equal(input.value, '');
+  assert.equal(error.textContent, '');
+}
+assert.deepEqual(opened, [
+  ['http://192.168.1.9:8766/join', '_blank', 'noopener,noreferrer'],
+  ['https://host.example/join#invite=inv_abc.def', '_blank', 'noopener,noreferrer'],
+]);
+assert.equal(context.remoteRoomUrl('https://host.example/#key=abc'), 'https://host.example/join#key=abc');
+for (const value of ['javascript:alert(1)', 'https://user@host.example/', 'https://host.example/enroll#device=dev_x',
+                     'https://host.example/join?invite=abc', 'https://host.example/#invite=']) {
+  input.value = value;
+  form.onsubmit({preventDefault() {}});
+  assert.ok(error.textContent);
+}
+assert.equal(opened.length, 2);
+'''
+        result = subprocess.run(['node', '-e', script], cwd=root, capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
 
 class LanInvite(unittest.TestCase):
     @unittest.skipUnless(shutil.which('node'), 'Node is needed to test reusable links')

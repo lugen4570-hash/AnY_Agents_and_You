@@ -4,7 +4,7 @@
 会议相关的接口都带会议号：/api/r/<会议号>/<动作>，每个浏览器标签页可以开着不同的会议，互不影响。
 管理员接口只认页面注入的 X-RT-Token；
 外部程序用 /api/post 或 /mcp；钩子用 /api/guard/*（带钥匙）。"""
-import hmac, io, json, mimetypes, os, re, secrets, socket, ssl, sys, threading, webbrowser
+import hmac, io, json, mimetypes, os, re, secrets, socket, ssl, sys, threading, time, webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from socketserver import TCPServer
 from subprocess import SubprocessError
@@ -100,7 +100,7 @@ class Handler(BaseHTTPRequestHandler):
         return data
 
     def _from_browser(self):
-        """管理员能力：进程内令牌，或请求头里的未撤销设备凭证。cookie 不在这里放行。"""
+        """管理员能力：进程内令牌，或请求头里的有效设备凭证。cookie 不在这里放行。"""
         tok = self.headers.get("X-RT-Token") or ""
         if not tok:
             return False
@@ -150,8 +150,9 @@ class Handler(BaseHTTPRequestHandler):
         return lan_url or ts_url or ""
 
 
-    def _device_cookie_header(self, token):
-        parts = ["any_device=" + token, "HttpOnly", "SameSite=Lax", "Path=/", "Max-Age=31536000"]
+    def _device_cookie_header(self, token, expires_at):
+        remaining = max(0, expires_at - int(time.time()))
+        parts = ["any_device=" + token, "HttpOnly", "SameSite=Lax", "Path=/", "Max-Age=" + str(remaining)]
         if self._https():
             parts.append("Secure")
         return "; ".join(parts)
@@ -468,7 +469,7 @@ class Handler(BaseHTTPRequestHandler):
             except devices.DeviceError as error:
                 return self._json(error.code, {"error": str(error)})
             return self._json(200, {"ok": True, "token": result["token"], "device": result["device"]},
-                              {"Set-Cookie": self._device_cookie_header(result["token"])})
+                              {"Set-Cookie": self._device_cookie_header(result["token"], result["device"]["expires_at"])})
         if path == "/api/devices/restore":
             data = self._read_json()
             if data is None:
@@ -476,8 +477,8 @@ class Handler(BaseHTTPRequestHandler):
             token = str(data.get("token") or "")
             device = devices.verify(token)
             if not device:
-                return self._json(401, {"error": "设备凭证无效或已撤销"})
-            return self._json(200, {"ok": True}, {"Set-Cookie": self._device_cookie_header(token)})
+                return self._json(401, {"error": "设备凭证无效、已过期或已撤销，请让主机生成新链接。"})
+            return self._json(200, {"ok": True}, {"Set-Cookie": self._device_cookie_header(token, device["expires_at"])})
         if path == "/api/invites/resolve-owner":
             if not self._from_browser():
                 return self._json(403, {"error": USER_ONLY_MSG})
@@ -700,6 +701,7 @@ class Handler(BaseHTTPRequestHandler):
             result = devices.create_link(str(data.get("label") or ""),
                                          default_dispatch=data.get("default_dispatch") is True)
             return self._json(200, {"ok": True, "id": result["device"]["id"],
+                                    "expires_at": result["device"]["expires_at"],
                                     "url": base.rstrip("/") + "/enroll#device=" + quote(result["token"])})
         if path == "/api/devices/config":
             device_id = str(data.get("id") or "")

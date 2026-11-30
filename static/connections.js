@@ -171,7 +171,8 @@ function deviceCanManageLocally() {
 function deviceStatusText(device) {
   const seen = (device.last_seen || device.created || 0) * 1000;
   const online = device.online ? '在线' : (seen ? '最近在线 ' + new Date(seen).toLocaleString() : '尚未接入');
-  return online + ' · @' + device.id;
+  const expires = device.expires_at ? ' · 到期时间 ' + new Date(device.expires_at * 1000).toLocaleString() : '';
+  return (device.expired ? '凭证已过期' : online) + expires + ' · @' + device.id;
 }
 function renderOwnerDevicesList(box, devices, rooms, options) {
   if (!box) return;
@@ -339,7 +340,8 @@ async function generateDeviceCode(w) {
     const issue = connectionBaseWarning(w.base);
     const box = document.getElementById('connDeviceResult');
     box.innerHTML = '<div class="connection-evidence success"><b>✓ 个人设备链接已生成</b>'
-      + '<p id="connDeviceLinkStatus">此链接可重复使用，直到你撤销设备。请复制并保存，只发给你信任的设备；持有链接的人可使用你的身份。</p></div>'
+      + '<p>有效期至 ' + esc(new Date(data.expires_at * 1000).toLocaleString()) + '。到期前可重复使用，也可随时撤销。</p>'
+      + '<p id="connDeviceLinkStatus">请复制并妥善保存。持有链接的人可使用你的身份。</p></div>'
       + (isLoopbackHost(hostFromUrl(connectionBrowserOrigin()))
         ? '<p class="hint">链接里的地址和你在本机用的 ' + esc(new URL(connectionBrowserOrigin()).host) + ' 不同是正常的：本机入口只给这台电脑用，其他设备走局域网或 Tailscale 入口。</p>'
         : '')
@@ -373,7 +375,7 @@ async function pollDeviceEnrollment(w, id) {
         try { await refreshContacts(); } finally { if (wizardCurrent(w)) connectionLeaveModal(); }
       } else {
         const message = document.getElementById('connDeviceLinkStatus');
-        if (message) message.textContent = '设备已接入。请复制并保存这个链接，以后可以在其他浏览器重复打开；关闭后不会再次显示。';
+        if (message) message.textContent = '设备已接入。请复制并保存这个链接，关闭后不会再次显示。';
       }
     }
   } catch (e) { /* Retry while the code remains valid. */ }
@@ -456,7 +458,7 @@ function connectionBack(w) {
     renderConnectionWizard();
     return;
   }
-  const previous = {harness:'entry', device:'harness', kind:w.device === 'remote' ? 'device' : 'harness', desktop:'kind'}[w.page];
+  const previous = {join:'entry', harness:'entry', device:'harness', kind:w.device === 'remote' ? 'device' : 'harness', desktop:'kind'}[w.page];
   if (w.step === 1 && previous) { w.page = previous; renderConnectionWizard(); }
   else connectionLeaveModal();
 }
@@ -471,7 +473,7 @@ function wizardFrame(w, content) {
   const scroll = w.renderedPage === pageKey ? document.getElementById('connBody')?.scrollTop || 0 : 0;
   w.renderedPage = pageKey;
   showModal('<div id="connectionWizard" data-flow="' + w.seq + '"><div class="connection-heading">' + (canBack ? '<button type="button" class="modal-back" id="connWizardBack">← 返回</button>' : '') + '<span class="eyebrow">' + (personal ? '个人设置' : '添加联系人 / 接入') + '</span><button id="connClose" aria-label="关闭接入引导">×</button></div>'
-    + (personal || w.type === 'user' ? '' : '<ol class="connection-steps">' + steps.map((s, i) => '<li class="' + (i + 1 === w.step ? 'active' : i + 1 < w.step ? 'done' : '') + '"><span>' + (i + 1) + '</span>' + s + '</li>').join('') + '</ol>')
+    + (personal || w.type === 'user' || w.page === 'join' ? '' : '<ol class="connection-steps">' + steps.map((s, i) => '<li class="' + (i + 1 === w.step ? 'active' : i + 1 < w.step ? 'done' : '') + '"><span>' + (i + 1) + '</span>' + s + '</li>').join('') + '</ol>')
     + '<div id="connBody" tabindex="0" aria-label="接入设置">' + content + '<p id="connError" role="alert"></p></div></div>');
   document.getElementById('connBody').scrollTop = scroll;
   if (canBack) document.getElementById('connWizardBack').onclick = () => connectionBack(w);
@@ -487,6 +489,34 @@ function connectionSetup(w, type, memberMode) {
   w.type = type; w.memberMode = memberMode; w.step = 2;
   if (type === 'user' || w.device !== 'remote') w.base = connectionDefaultBase(type === 'external' ? '' : type, w.info, connectionBrowserOrigin());
   renderConnectionWizard();
+}
+function remoteRoomUrl(value) {
+  const url = new URL(value.trim());
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search
+      || !['/', '/join'].includes(url.pathname) || (url.hash && !/^#(?:invite|key)=[^&]+$/.test(url.hash))) {
+    throw Error('请输入 AnY 服务地址或会议邀请链接。');
+  }
+  url.pathname = '/join';
+  return url.href;
+}
+function renderJoinRemoteRoom(w) {
+  wizardFrame(w, '<h3>加入其他 AnY 会议室</h3>'
+    + '<p class="hint">填写主机发来的邀请链接，或输入这台设备能访问的 AnY 地址，再在浏览器里输入接入密钥。</p>'
+    + '<form id="connJoinRoom"><label>邀请链接或 AnY 地址<input name="address" type="url" required autocomplete="off" spellcheck="false" placeholder="http://192.168.1.5:8766"></label>'
+    + '<div class="btns connection-actions"><button type="submit" class="pri">在浏览器中加入</button></div></form>');
+  const form = document.getElementById('connJoinRoom');
+  form.onsubmit = event => {
+    event.preventDefault();
+    const input = form.elements.address;
+    try {
+      const url = remoteRoomUrl(input.value);
+      window.open(url, '_blank', 'noopener,noreferrer');
+      input.value = '';
+      wizardError('');
+    } catch (error) {
+      wizardError(error instanceof TypeError ? '请输入以 http:// 或 https:// 开头的完整地址。' : error.message);
+    }
+  };
 }
 function renderConnectionDevice(w) {
   wizardFrame(w, '<h3>配置其他设备</h3><p class="hint">先在那台设备的浏览器里打开下方地址，确认能访问这台电脑上的 AnY。</p>'
@@ -505,7 +535,8 @@ function renderConnectionWizard() {
   const w = connectionWizard; if (!w) return;
   clearInterval(w.timer);
   if (w.step === 1) {
-    if (w.page === 'device') renderConnectionDevice(w);
+    if (w.page === 'join') renderJoinRemoteRoom(w);
+    else if (w.page === 'device') renderConnectionDevice(w);
     else if (w.page === 'desktop') renderDesktopHarness(w);
     else if (w.page === 'kind') {
       const remote = w.device === 'remote';
@@ -524,10 +555,11 @@ function renderConnectionWizard() {
         connectionGo(w, w.device === 'remote' ? 'device' : 'kind');
       });
     } else {
-      connectionChoices(w, '谁来加入 AnY 会话？', '选择要邀请的人或要接入的 Harness。', [
+      connectionChoices(w, '连接 AnY 会话', '邀请成员进入本机，或加入其他主机的会议室。', [
+        ['join', ['加入其他 AnY 会议室', '粘贴邀请链接或 AnY 地址。', uiIcon('link')]],
         ['user', CONNECTION_TYPES.user],
         ['harness', ['Harness 接入', '接入本机或其他设备上的 Harness。', uiIcon('terminal')]],
-      ], type => type === 'user' ? connectionSetup(w, 'user') : connectionGo(w, 'harness'));
+      ], type => type === 'user' ? connectionSetup(w, 'user') : connectionGo(w, type));
     }
   } else if (w.step === 2) renderConnectionSetup(w);
   else if (w.step === 3) renderConnectionAssignment(w);
@@ -593,7 +625,7 @@ function renderConnectionSetup(w) {
     : CONNECTION_TYPES[w.type][0];
   let content = '<h3>' + title + '</h3>';
   if (w.type === 'mydevice') {
-    content += '<p class="hint">生成可重复使用的个人设备链接，保存后可在不同浏览器打开。该链接拥有你的完整权限，请妥善保管。</p>'
+    content += '<p class="hint">个人设备链接生成后 30 天有效，可在不同浏览器打开。该链接拥有你的完整权限，请妥善保管。</p>'
       + '<label>设备名称<input id="connDeviceName" maxlength="40" placeholder="例如：我的 iPhone" value="' + esc(w.form.deviceName || '') + '"></label>'
       + '<label>接入地址<select id="connDeviceBase"></select></label><input id="connDeviceCustomBase" type="url" placeholder="https://example.ts.net" aria-label="自定义接入地址" hidden>'
       + '<p class="hint" id="connDeviceBaseHint"></p>'

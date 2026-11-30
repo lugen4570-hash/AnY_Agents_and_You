@@ -79,11 +79,35 @@ class DeviceCredentials(unittest.TestCase):
             link = devices.create_link('iPhone')
         token, device = link['token'], link['device']
         self.assertNotIn(token, Path(DATA, 'devices.json').read_text(encoding='utf-8'))
-        with patch.object(devices.time, 'time', return_value=100000 + 86400 * 60):
-            self.assertEqual(devices.verify(token)['id'], device['id'])
+        with patch.object(devices.time, 'time', return_value=100000 + 86400 * 29):
             self.assertEqual(devices.verify(token)['id'], device['id'])
         devices.revoke(device['id'])
         self.assertIsNone(devices.verify(token))
+
+    def test_legacy_credentials_expire_and_reenrollment_resets_deadline(self):
+        with patch.object(devices.time, "time", return_value=100000):
+            code = devices.create_code(default_dispatch=True)
+            enrolled = devices.enroll(code["token"], client_id="old-phone")
+        path = Path(DATA, "devices.json")
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        del saved["devices"][0]["expires_at"]
+        path.write_text(json.dumps(saved), encoding="utf-8")
+        device_id = enrolled["device"]["id"]
+        deadline = 100000 + 30 * 86400
+        with patch.object(devices.time, "time", return_value=deadline - 1):
+            self.assertEqual(devices.verify(enrolled["token"])["expires_at"], deadline)
+            self.assertTrue(devices.active(device_id))
+            self.assertEqual(devices.default_dispatch_ids(), [device_id])
+        with patch.object(devices.time, "time", return_value=deadline):
+            self.assertIsNone(devices.verify(enrolled["token"]))
+            self.assertFalse(devices.active(device_id))
+            self.assertEqual(devices.default_dispatch_ids(), [])
+            self.assertTrue(devices.listing()[0]["expired"])
+            code = devices.create_code()
+            renewed = devices.enroll(code["token"], client_id="old-phone")
+            self.assertEqual(renewed["device"]["id"], device_id)
+            self.assertEqual(renewed["device"]["expires_at"], deadline + 30 * 86400)
+            self.assertIsNotNone(devices.verify(renewed["token"]))
 
     def test_code_is_one_time_and_creates_a_device(self):
         code = devices.create_code("我的手机")
@@ -172,6 +196,31 @@ class DeviceHTTP(unittest.TestCase):
         status, body, headers = call("/api/devices/enroll", {"code": code, "label": label})
         self.assertEqual(status, 200)
         return body_json(body)["token"], body_json(body)["device"], headers
+
+    def test_reusable_link_and_cookie_expire_at_the_original_deadline(self):
+        issued_at = 400000
+        deadline = issued_at + 30 * 86400
+        remote = {"Host": "192.168.1.9"}
+        with patch.object(devices.time, "time", return_value=issued_at):
+            status, body, _ = call("/api/devices/link", {
+                "label": "限时设备", "base": "http://192.168.1.9:8766", "default_dispatch": True,
+            }, token=web.RT_TOKEN)
+            self.assertEqual(status, 200)
+        link = body_json(body)
+        token = link["url"].split("#device=", 1)[1]
+        self.assertEqual(link["expires_at"], deadline)
+        cookie = {"Cookie": "any_device=" + token, **remote}
+        with patch.object(devices.time, "time", return_value=deadline - 10):
+            status, _, headers = call("/api/devices/restore", {"token": token})
+            self.assertEqual(status, 200)
+            self.assertIn("Max-Age=10", headers["Set-Cookie"])
+            self.assertEqual(injected_token(page(cookie)), token)
+            self.assertEqual(call("/api/rooms", token=token)[0], 200)
+        with patch.object(devices.time, "time", return_value=deadline):
+            self.assertEqual(call("/api/devices/restore", {"token": token})[0], 401)
+            self.assertEqual(injected_token(page(cookie)), "")
+            self.assertEqual(call("/api/rooms", token=token)[0], 403)
+            self.assertNotIn(link["id"], devices.default_dispatch_ids())
 
     def test_enroll_route_dedupes_by_client_id(self):
         ids = []
