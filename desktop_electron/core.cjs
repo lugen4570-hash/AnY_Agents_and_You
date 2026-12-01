@@ -2,6 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
+const { net } = require('electron');
 
 function locateCore(app) {
   const root = path.resolve(__dirname, '..');
@@ -55,7 +56,8 @@ function createCore(app) {
     if (url.origin !== origin || !route.startsWith('/')) throw Error('AnY 本机请求地址无效。');
     const headers = new Headers(options.headers);
     if (token) headers.set('X-RT-Token', token);
-    return fetch(url, { ...options, headers, redirect: 'error',
+    // Keep loopback response streaming off Node's Undici HTTP parser.
+    return net.fetch(url.href, { ...options, headers, redirect: 'error', cache: 'no-store', credentials: 'omit',
       signal: options.signal || AbortSignal.timeout(3000) });
   }
 
@@ -64,7 +66,7 @@ function createCore(app) {
     try {
       response = await request('/api/server/info', { signal: AbortSignal.timeout(750) });
     } catch (error) {
-      if (error.cause?.code === 'ECONNREFUSED' || (starting && error.name === 'TimeoutError')) return null;
+      if (error.message === 'net::ERR_CONNECTION_REFUSED' || (starting && error.name === 'TimeoutError')) return null;
       throw Error(`无法连接本机端口 ${port}，请检查是否被其他程序占用。`);
     }
     if (!response.ok) throw Error(`本机端口 ${port} 已被其他程序占用。`);

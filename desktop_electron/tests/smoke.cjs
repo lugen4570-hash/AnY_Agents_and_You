@@ -68,6 +68,20 @@ async function run() {
     const room = await evaluate(`post('/api/rooms/new', {title:'Electron history test', participants:[]}).then(([ok,result])=>ok && result.id)`);
     assert.ok(room);
     const route = `/api/r/${encodeURIComponent(room)}`;
+    const attachment = await evaluate(`(async () => {
+      const bytes = new Uint8Array(512 * 1024).fill(0x5a);
+      const upload = await fetch(${JSON.stringify(route + '/upload?name=stream-test.bin')}, {
+        method: 'POST', body: bytes,
+      });
+      if (!upload.ok) throw Error('Attachment upload failed: ' + upload.status);
+      const { url } = await upload.json();
+      const download = await fetch(url, { headers: { Range: 'bytes=0-262143' } });
+      await new Promise(resolve => setTimeout(resolve, 150));
+      const received = new Uint8Array(await download.arrayBuffer());
+      return [download.status, download.headers.get('Content-Range'), received.length,
+        received.every(byte => byte === 0x5a)];
+    })()`);
+    assert.deepEqual(attachment, [206, 'bytes 0-262143/524288', 262144, true]);
     const message = 'Previous meeting message from Electron smoke test.';
     assert.equal(await evaluate(`post(${JSON.stringify(route + '/send')}, {text:${JSON.stringify(message)}}).then(([ok])=>ok)`), true);
     const sandbox = await evaluate(`
