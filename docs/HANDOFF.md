@@ -1,14 +1,16 @@
 # AnY 交接摘要
 
-## AnY 2.8.51 主线审查修复（待正式签名发布）
+## AnY 2.8.51 Windows 官网更新
 
+- 2026-12-01，Windows 安装版和便携版已切换为 2.8.51 未签名版。安装包沿用正式安装 ID，Windows 托管运行器通过了从线上 2.8.50 覆盖升级、启动、运行期间安装与卸载保护，以及卸载保留数据检查。GitHub 预发布上传后逐件核对了大小与 SHA-256，Pages 重新下载并校验后部署。[覆盖升级验证](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/46575408102) · [Windows 下载附件](https://github.com/lugen4570-hash/AnY_Agents_and_You/releases/tag/v2.8.51-unsigned-windows) · [官网部署](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/46575840768)
 - 2026-12-01，Electron 主进程改用 Chromium 网络栈向本机核心转发请求，避开 Node 内置 Undici 在响应读取暂停时遇到连接关闭所触发的断言。在干净基线叠加本次改动后，用 Windows Electron 45.5.0 跑通了端口占用重试、附件上传和延迟读取分段下载、核心重连及关闭窗口烟测。`test_workdir` 单独运行 13 项测试和 Ruff F401 检查均通过。
 - [本次 Windows 候选构建](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/46561421757/attempts/2) 对应 `c0ddb05a2b6f47016df884f165d42f6b0ccb5329`。首轮成员连接子进程在 `tests/test_members.py:383` 等待注册超时，同提交重跑后 672 项 Python 测试、Electron 烟测、安装后启动、运行保护、覆盖安装及卸载数据保留均通过。CI 生成并上传了构建报告和 SHA-256 清单。本机下载归档超时，独立校验待完成。[候选产物和校验清单](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/46561421757/artifacts/15446129705)
 - 联系人接入新增「加入其他 AnY 会议室」，可用目标主机地址或邀请链接打开浏览器访客页。个人设备链接可在生成时选择有效期，默认 30 天，可选 5 分钟至 90 天或永不过期。已有凭证沿用签发时的期限，恢复 Cookie 不会续期。设备列表显示到期时间或「永不过期」，任何链接都可随时撤销。
 - 含有效期菜单的 [Windows 测试构建](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/46400198453) 对应 `38434063ab1297e77115d15796062d0c70f801af`。Chrome 实测选择并签发 5 分钟和永久链接，Windows 672 项回归、Electron 启动与恢复、覆盖安装和卸载保留数据均通过。下载后独立核对了归档与五个产物的大小和 SHA-256，并用便携版签发永久凭证、验证资源并正常退出。测试安装包为 154794912 字节，SHA-256 为 `88b97a01a3744dfa1c351a5e0b42e8a3625a07a4b1826caebef821e1db4647af`。[该次测试产物与校验清单](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/46400198453/artifacts/15368999557)
 - 2026-11-30，用两个独立的本机 AnY 实例在 Chrome 验证了从联系人入口打开对方的会议室、兑换邀请并发言。[Windows 测试构建](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/46394401492) 对应干净源码 `d562a2ba12fa759d5bbf6054607c6a014f98837b`，671 项回归、Electron 启动与恢复、安装后启动、运行期间安装与卸载保护、覆盖安装及卸载保留数据均通过。
 - 下载 [Windows 测试产物](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/46394401492/artifacts/15366070437) 后独立核对了归档 SHA-256、五个产物的大小与哈希、三个 ZIP 的完整性及桌面包和成员包资源。便携版正常启动，提供更新后的前端资源，经本地 API 正常退出。实际通过安装测试的 `AnY-Setup-2.8.51-test.exe` 为 154791055 字节，SHA-256 为 `f06b7225f7a9cfd4cb164e0f82bbf1976f582a92af1186bb248712783bf01790`，构建报告和校验清单随同下载。
-- GitHub 正式 Release 和[官网更新清单](https://lugen4570-hash.github.io/AnY_Agents_and_You/update.json)仍指向 2.8.50。仓库缺少 `windows-release-signing` 环境，2.8.51 的正式签名、从 2.8.50 覆盖升级验证、Release 和官网更新待完成。
+- 官网 Windows 更新清单、首页及下载页已检查为 2.8.51。macOS 两个架构、macOS 源码包和 MCP 下载沿用 2.8.50，CLI 使用现有独立发布版本。GitHub 最新正式 Release 为 2.8.50。Windows 签名暂缓，后续签名版本的升级检查从官网实际发布的 Windows 附件读取上一版。
+- 从官网完整下载 Windows 安装版和便携版，两者大小与 SHA-256 均与 GitHub 附件一致。安装版为 154794903 字节，SHA-256 为 `ca8b5a41462b3cb36f7ecfa0aa71a20fc3e89eef8d4993e3dda4f5bf5cb3120b`。便携版为 13656068 字节，SHA-256 为 `fa480bd6ca530c599f5f147ffee9b76707045b6ddcab51e208c1846b838c22d2`。
 - Git 撤回识别 SHA-1 和 SHA-256 存档，删除前复核原始存档。普通撤回和撤回后重试共用文件护栏，执行期间占住目标路径。跨房间读取步骤时使用已发布的记录，避免互等房间锁。
 - ACP 将实际监听端口和该 Agent 的房间密钥交给会话。Windows 本地验证了普通房间和成员连接端的 MCP `room_info` 调用。Pages 从已核验的附件生成首页和下载页的 Windows 静态链接，dry-run 验证了版本更新及过期清单拒绝。
 - 新快照以磁盘原始字节保留经过 Git 属性转换的文件，并排除 AnY 数据目录。无法确认原始字节的旧存档会阻止撤回。旧 Git 引用和既有备份仍按原样保留。更新检查会丢弃过时的响应，并保留同一版本已经校验完成的下载。
