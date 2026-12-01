@@ -150,41 +150,16 @@ pre code { padding: 0; background: none; color: inherit; }
 .hero-brand-row {
   display: flex;
   align-items: center;
+  gap: 12px;
   margin-bottom: 26px;
 }
-.hero-emblem-rig {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 92px;
-  height: 92px;
-  flex: none;
-  border-radius: 50%;
-  background:
-    radial-gradient(circle at 45% 36%, rgba(206, 224, 240, 0.34) 0%, rgba(128, 152, 180, 0.22) 32%, rgba(56, 72, 94, 0.16) 54%, rgba(13, 18, 26, 0.34) 68%, transparent 76%);
-}
-.rig-ring {
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  pointer-events: none;
-}
-.rig-ring-outer {
-  border: 1.5px solid rgba(228, 168, 50, 0.82);
-  box-shadow: 0 0 12px rgba(228, 168, 50, 0.28), inset 0 0 8px rgba(228, 168, 50, 0.12);
-}
-.rig-ring-inner {
-  inset: 8px;
-  border: 1px dashed rgba(192, 213, 228, 0.72);
-}
 .hero-emblem {
-  position: relative;
   display: block;
-  width: 62px;
-  height: 62px;
-  filter: drop-shadow(0 5px 14px rgba(3, 5, 9, 0.55)) drop-shadow(0 0 22px rgba(183, 208, 220, 0.14));
+  width: 40px;
+  height: 40px;
+  flex: none;
 }
-.hero-eyebrow { margin: 0 0 0 16px; color: var(--ai-edge); font: 600 11.5px/1.5 var(--mono); letter-spacing: .18em; }
+.hero-eyebrow { margin: 0; color: var(--muted); font: 500 12.5px/1.5 var(--font); letter-spacing: .12em; white-space: nowrap; }
 .hero h1 { margin-bottom: 25px; font: 700 clamp(38px, 4.7vw, 68px)/1.08 var(--display); letter-spacing: -.02em; }
 .hero h1 span { display: inline-block; }
 .hero h1 span:last-child { color: var(--focus); }
@@ -646,10 +621,6 @@ html:not(.has-js) .stage-tabs { display: none; }
 .footer-base { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 24px; padding-block: 16px 22px; border-top: 1px solid rgba(183, 208, 220, 0.1); color: #7f90a2; font: 500 12px/1.5 var(--mono); }
 
 @media (prefers-reduced-motion: no-preference) {
-  .rig-ring-inner { animation: rig-spin 42s linear reverse infinite; }
-  .hero-emblem {
-    animation: emblem-glow 6.5s ease-in-out infinite;
-  }
   .hero h1 span, .hero-copy .lead, .hero-actions { animation: rise-in .68s both; }
   .hero h1 span { animation-delay: .1s; }
   .hero h1 span:last-child { animation-delay: .21s; }
@@ -686,13 +657,6 @@ html:not(.has-js) .stage-tabs { display: none; }
   .reveal-on-scroll { opacity: 0; transform: translateY(18px); transition: opacity .65s cubic-bezier(.22, 1, .36, 1), transform .65s cubic-bezier(.22, 1, .36, 1); }
   .reveal-on-scroll.is-visible { opacity: 1; transform: none; }
 
-  @keyframes rig-spin {
-    to { transform: rotate(360deg); }
-  }
-  @keyframes emblem-glow {
-    0%, 100% { filter: drop-shadow(0 10px 28px #0b0e13) drop-shadow(0 0 18px rgba(228, 168, 50, 0.14)); }
-    50% { filter: drop-shadow(0 16px 32px #0b0e13) drop-shadow(0 0 26px rgba(183, 208, 220, 0.22)); }
-  }
   @keyframes optics-sweep {
     0%, 58% { transform: translateX(-65%); }
     100% { transform: translateX(75%); }
@@ -731,8 +695,9 @@ html:not(.has-js) .stage-tabs { display: none; }
   .brand-ink { width: 80px; }
   .brand-tagline { padding-inline-start: 0; border-inline-start: 0; font-size: 8px; letter-spacing: .09em; gap: 3px; }
   .brand-tagline i { font-size: 9px; }
-  .hero-emblem-rig { width: 74px; height: 74px; }
-  .hero-emblem { width: 50px; height: 50px; }
+  .hero-brand-row { gap: 10px; margin-bottom: 20px; }
+  .hero-emblem { width: 32px; height: 32px; }
+  .hero-eyebrow { font-size: 12px; letter-spacing: .1em; }
   .topbar nav { gap: 9px; font-size: 13px; }
   .nav-cta { gap: 4px; padding: 5px 10px; font-size: 13px; }
   .hero { min-height: 0; padding-block: 38px 32px; }
@@ -777,9 +742,6 @@ html:not(.has-js) .stage-tabs { display: none; }
   -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 10%, #000 90%, transparent 100%);
   mask-image: linear-gradient(180deg, transparent 0%, #000 10%, #000 90%, transparent 100%);
 }
-:root[data-motion-paused] .rig-ring-outer,
-:root[data-motion-paused] .rig-ring-inner,
-:root[data-motion-paused] .hero-emblem,
 :root[data-motion-paused] .stage-optics::after,
 :root[data-motion-paused] .stage-input span::after,
 :root[data-motion-paused] .cap-chip.is-active i {
@@ -807,6 +769,5 @@ html:not(.has-js) .stage-tabs { display: none; }
 .signal-motion-toggle[aria-pressed="false"] .signal-pause { display: none; }
 .signal-motion-toggle[aria-pressed="false"] .signal-play { display: inline; }
 @media(prefers-reduced-motion: reduce) {
-  .rig-ring-outer, .rig-ring-inner { animation: none; }
   .signal-motion-toggle { display: none; }
 }
