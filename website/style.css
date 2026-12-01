@@ -147,13 +147,6 @@ pre code { padding: 0; background: none; color: inherit; }
   background: radial-gradient(ellipse at 38% 52%, rgba(7, 10, 15, 0.88) 42%, rgba(7, 10, 15, 0.45) 72%, transparent 100%);
   pointer-events: none;
 }
-.hero-brand-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 26px;
-}
-.hero-eyebrow { margin: 0; color: var(--muted); font: 500 12.5px/1.5 var(--font); letter-spacing: .12em; white-space: nowrap; }
 .hero h1 { margin-bottom: 25px; font: 700 clamp(38px, 4.7vw, 68px)/1.08 var(--display); letter-spacing: -.02em; }
 .hero h1 span { display: inline-block; }
 .hero h1 span:last-child { color: var(--focus); }
@@ -689,8 +682,6 @@ html:not(.has-js) .stage-tabs { display: none; }
   .brand-ink { width: 80px; }
   .brand-tagline { padding-inline-start: 0; border-inline-start: 0; font-size: 8px; letter-spacing: .09em; gap: 3px; }
   .brand-tagline i { font-size: 9px; }
-  .hero-brand-row { gap: 10px; margin-bottom: 20px; }
-  .hero-eyebrow { font-size: 12px; letter-spacing: .1em; }
   .topbar nav { gap: 9px; font-size: 13px; }
   .nav-cta { gap: 4px; padding: 5px 10px; font-size: 13px; }
   .hero { min-height: 0; padding-block: 38px 32px; }
