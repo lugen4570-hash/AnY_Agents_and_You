@@ -165,9 +165,13 @@ jobs:
           $oldName = "AnY-Setup-$($previous.version).exe"
           $oldUrl = "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/$oldName"
           if ($previous.url -cne $oldUrl) { throw 'Unexpected previous installer URL' }
+          $oldTag = if ($previous.windows_release) { $previous.windows_release } else { "v$($previous.version)" }
+          if ($oldTag -cnotin @("v$($previous.version)", "v$($previous.version)-unsigned-windows")) {
+            throw 'Unexpected previous Windows release tag'
+          }
           $previousDir = Join-Path $env:RUNNER_TEMP 'any-upgrade'
           New-Item -ItemType Directory -Path $previousDir -Force | Out-Null
-          gh release download "v$($previous.version)" --repo $env:GITHUB_REPOSITORY --pattern $oldName --dir $previousDir --clobber
+          gh release download $oldTag --repo $env:GITHUB_REPOSITORY --pattern $oldName --dir $previousDir --clobber
           if ($LASTEXITCODE -ne 0) { throw 'Could not download the previous release installer' }
           $oldInstaller = Join-Path $previousDir $oldName
           $digest = (Get-FileHash -LiteralPath $oldInstaller -Algorithm SHA256).Hash

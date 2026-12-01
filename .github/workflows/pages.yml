@@ -56,9 +56,15 @@ jobs:
 
           $manifest = Get-Content website/update.json -Raw | ConvertFrom-Json
           $version = $manifest.version
-          $releaseJson = gh release view "v$version" --repo "${{ github.repository }}" --json tagName,assets 2>$null
+          $windowsTag = if ($manifest.windows_release) { $manifest.windows_release } else { "v$version" }
+          $companionVersion = if ($manifest.companion_version) { $manifest.companion_version } else { $version }
+          $companionTag = "v$companionVersion"
+          if ($windowsTag -cnotin @("v$version", "v$version-unsigned-windows") -or $companionVersion -notmatch '^\d+\.\d+\.\d+$') {
+            throw 'Unexpected download release metadata'
+          }
+          $releaseJson = gh release view $windowsTag --repo "${{ github.repository }}" --json tagName,assets 2>$null
           if ($LASTEXITCODE -ne 0 -or -not $releaseJson) {
-            throw "Release v$version is unavailable; aborting Pages deployment to preserve the live site."
+            throw "Release $windowsTag is unavailable; aborting Pages deployment to preserve the live site."
           }
           $release = $releaseJson | ConvertFrom-Json
           $releaseAssets = @{}
@@ -66,7 +72,7 @@ jobs:
             $releaseAssets[$asset.name] = $asset
           }
 
-          gh release download "v$version" --repo "${{ github.repository }}" `
+          gh release download $windowsTag --repo "${{ github.repository }}" `
             --pattern "AnY-Setup-$version.exe" --pattern "AnY-Portable-$version.exe" `
             --dir _site/downloads --clobber
           if ($LASTEXITCODE -ne 0) { throw "Release downloads failed for v$version" }
@@ -82,20 +88,23 @@ jobs:
           }
 
           $checksumMap = @{}
-          if ($releaseAssets.ContainsKey("SHA256SUMS-$version.txt")) {
-            $sumsDir = Join-Path $env:RUNNER_TEMP "any-sums"
-            New-Item -ItemType Directory -Force -Path $sumsDir | Out-Null
-            gh release download "v$version" --repo "${{ github.repository }}" `
-              --pattern "SHA256SUMS-$version.txt" --dir $sumsDir --clobber
-            if ($LASTEXITCODE -ne 0) { throw "Failed to download SHA256SUMS-$version.txt" }
-            foreach ($line in Get-Content (Join-Path $sumsDir "SHA256SUMS-$version.txt")) {
-              if ($line -match '^([0-9a-fA-F]{64})\s+(.+)$') {
-                $checksumMap[$Matches[2].Trim()] = $Matches[1].ToLowerInvariant()
-              }
+          $sumsDir = Join-Path $env:RUNNER_TEMP "any-sums"
+          New-Item -ItemType Directory -Force -Path $sumsDir | Out-Null
+          $checksumReleases = @(@{ tag = $windowsTag; version = $version })
+          if ($companionTag -ne $windowsTag) {
+            $checksumReleases += @{ tag = $companionTag; version = $companionVersion }
+          }
+          foreach ($source in $checksumReleases) {
+            $sumsName = "SHA256SUMS-$($source.version).txt"
+            gh release download $source.tag --repo "${{ github.repository }}" `
+              --pattern $sumsName --dir $sumsDir --clobber
+            if ($LASTEXITCODE -ne 0) { throw "Failed to download $sumsName from $($source.tag)" }
+            foreach ($line in Get-Content (Join-Path $sumsDir $sumsName)) {
+              if ($line -match '^([0-9a-fA-F]{64})\s+(.+)$') { $checksumMap[$Matches[2].Trim()] = $Matches[1].ToLowerInvariant() }
             }
           }
           $portableHash = (Get-FileHash $portable -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($checksumMap.ContainsKey("AnY-Portable-$version.exe") -and $checksumMap["AnY-Portable-$version.exe"] -ne $portableHash) {
+          if ($checksumMap["AnY-Portable-$version.exe"] -ne $portableHash) {
             throw "Portable executable does not match SHA256SUMS-$version.txt"
           }
 
@@ -124,8 +133,8 @@ jobs:
           foreach ($arch in @('arm64', 'x86_64')) {
             $stableName = "AnY-macOS-$arch.dmg"
             $dest = "_site/downloads/$stableName"
-            $verName = "AnY-$version-macOS-$arch.dmg"
-            gh release download "v$version" --repo "${{ github.repository }}" --pattern $verName --dir _site/downloads
+            $verName = "AnY-$companionVersion-macOS-$arch.dmg"
+            gh release download $companionTag --repo "${{ github.repository }}" --pattern $verName --dir _site/downloads
             if ($LASTEXITCODE -ne 0) { throw "Failed to download $verName" }
             $srcDmg = "_site/downloads/$verName"
             $digest = (Get-FileHash -LiteralPath $srcDmg -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -137,7 +146,7 @@ jobs:
             $dmgSize = (Get-Item -LiteralPath $dest).Length
             @{
               app = 'AnY'
-              version = $version
+              version = $companionVersion
               url = "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/$stableName"
               sha256 = $digest
               size = $dmgSize
@@ -165,9 +174,9 @@ jobs:
           } elseif ($cliMeta -and $cliMeta.version -eq $cliVersion) {
             $cliCommit = git rev-parse HEAD
           } else {
-            git fetch --no-tags --depth=1 origin tag "v$version"
-            if ($LASTEXITCODE -ne 0) { throw "Could not fetch release source tag v$version" }
-            $cliCommit = git rev-parse --verify "refs/tags/v$version^{commit}"
+            git fetch --no-tags --depth=1 origin tag $companionTag
+            if ($LASTEXITCODE -ne 0) { throw "Could not fetch release source tag $companionTag" }
+            $cliCommit = git rev-parse --verify "refs/tags/$companionTag^{commit}"
           }
           if ($LASTEXITCODE -ne 0) { throw "CLI source commit resolution failed" }
           $cliArchive = "_site/cli/any-cli-$cliCommit.tar.gz"
@@ -184,23 +193,23 @@ jobs:
             notes = $cliNotes
           } | ConvertTo-Json | Set-Content _site/cli/current.json -Encoding utf8NoBOM
 
-          $macName = "AnY-$version-macOS-Python.zip"
-          gh release download "v$version" --repo "${{ github.repository }}" --pattern $macName --dir _site/downloads
+          $macName = "AnY-$companionVersion-macOS-Python.zip"
+          gh release download $companionTag --repo "${{ github.repository }}" --pattern $macName --dir _site/downloads
           if ($LASTEXITCODE -ne 0) { throw "macOS source bundle download failed" }
           $macArchive = Get-Item -LiteralPath "_site/downloads/$macName"
           $macHash = (Get-FileHash -LiteralPath $macArchive.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($checksumMap[$macName] -ne $macHash) { throw 'macOS source bundle checksum mismatch' }
           @{
             app = 'AnY'
-            version = $version
+            version = $companionVersion
             url = "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/$($macArchive.Name)"
             sha256 = $macHash
             size = $macArchive.Length
           } | ConvertTo-Json | Set-Content _site/macos-update.json -Encoding utf8NoBOM
           Copy-Item -LiteralPath $macArchive.FullName -Destination _site/downloads/AnY-macOS-Python.zip
 
-          $mcpName = "AnY-MCP-$version.zip"
-          gh release download "v$version" --repo "${{ github.repository }}" --pattern $mcpName --dir _site/downloads
+          $mcpName = "AnY-MCP-$companionVersion.zip"
+          gh release download $companionTag --repo "${{ github.repository }}" --pattern $mcpName --dir _site/downloads
           if ($LASTEXITCODE -ne 0) { throw "MCP bundle download failed" }
           $mcpArchive = Get-Item -LiteralPath "_site/downloads/$mcpName"
           $mcpHash = (Get-FileHash -LiteralPath $mcpArchive.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -210,11 +219,11 @@ jobs:
 
           @{
             version = $version
-            release_tag = "v$version"
+            release_tag = $windowsTag
             mcp = @{
               filename = "AnY-MCP.zip"
               url = "downloads/AnY-MCP.zip"
-              release_url = $releaseAssets[$mcpName].url
+              release_url = "https://github.com/${{ github.repository }}/releases/download/$companionTag/$mcpName"
               sha256 = $mcpHash
               size = $mcpArchive.Length
             }
