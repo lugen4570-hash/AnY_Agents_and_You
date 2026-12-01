@@ -1,0 +1,105 @@
+name: Publish unsigned Windows website build
+
+on:
+  workflow_dispatch:
+    inputs:
+      windows_run:
+        description: Successful unsigned Windows build run ID
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: any-*-windows
+          merge-multiple: true
+          path: ${{ runner.temp }}/candidate
+          run-id: ${{ inputs.windows_run }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Verify source, build installer and test upgrade
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WINDOWS_RUN: ${{ inputs.windows_run }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Select-String '^VERSION = "(.*)"' bridge/version.py).Matches[0].Groups[1].Value
+          $candidate = Join-Path $env:RUNNER_TEMP 'candidate'
+          $report = Get-Content "$candidate/build-report-$version.json" -Raw | ConvertFrom-Json
+          $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:WINDOWS_RUN" | ConvertFrom-Json
+          if ($LASTEXITCODE -or $run.conclusion -ne 'success' -or $run.head_sha -ne $report.source_commit -or
+              $report.version -ne $version -or $report.source_dirty -or $report.signed -or
+              -not $report.validation.electron_window_smoke -or -not $report.validation.installer_data_retention) {
+            throw 'Windows candidate report does not match a verified unsigned build'
+          }
+          git diff --quiet $report.source_commit HEAD -- . ':(exclude)docs/HANDOFF.md' ':(exclude).github/workflows/publish-windows-preview.yml'
+          if ($LASTEXITCODE) { throw 'Build source differs from the current product source' }
+          $zip = "AnY-Desktop-$version-win64.zip"
+          $portable = "AnY-Portable-$version.exe"
+          foreach ($name in @($zip, $portable)) {
+            $entry = $report.artifacts | Where-Object file -CEQ $name
+            $file = Join-Path $candidate $name
+            if (-not $entry -or (Get-Item $file).Length -ne $entry.bytes -or
+                (Get-FileHash $file -Algorithm SHA256).Hash -ne $entry.sha256) { throw "Candidate checksum mismatch: $name" }
+          }
+          Expand-Archive -LiteralPath "$candidate/$zip" -DestinationPath desktop_electron/dist/win-unpacked
+          foreach ($extra in @('README.txt', 'LICENSE', '连接其他会议室.bat')) {
+            Remove-Item -LiteralPath "desktop_electron/dist/win-unpacked/$extra"
+          }
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          & $iscc /Q /DELECTRON_DESKTOP "/DMyAppVersion=$version" packaging/any-desktop.iss
+          if ($LASTEXITCODE) { throw 'Production-layout installer build failed' }
+          $stable = Get-Content website/update.json -Raw | ConvertFrom-Json
+          $previous = "AnY-Setup-$($stable.version).exe"
+          gh release download "v$($stable.version)" --pattern $previous --dir $candidate
+          if ($LASTEXITCODE -or (Get-Item "$candidate/$previous").Length -ne $stable.size -or
+              (Get-FileHash "$candidate/$previous" -Algorithm SHA256).Hash -ne $stable.sha256) { throw 'Previous installer checksum mismatch' }
+          $setup = "AnY-Setup-$version.exe"
+          node desktop_electron/tests/install-windows.cjs "dist/$setup" --production "$candidate/$previous"
+          if ($LASTEXITCODE) { throw 'Unsigned production-layout upgrade test failed' }
+          Copy-Item -LiteralPath "dist/$setup" -Destination $candidate
+          @($setup, $portable) | ForEach-Object {
+            "$( (Get-FileHash "$candidate/$_" -Algorithm SHA256).Hash.ToLowerInvariant() )  $_"
+          } | Set-Content "$candidate/SHA256SUMS-$version.txt" -Encoding utf8NoBOM
+      - name: Publish verified website packages
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Select-String '^VERSION = "(.*)"' bridge/version.py).Matches[0].Groups[1].Value
+          $candidate = Join-Path $env:RUNNER_TEMP 'candidate'
+          $report = Get-Content "$candidate/build-report-$version.json" -Raw | ConvertFrom-Json
+          $tag = "v$version-unsigned-windows"
+          $names = @("AnY-Setup-$version.exe", "AnY-Portable-$version.exe", "SHA256SUMS-$version.txt")
+          $paths = @($names | ForEach-Object { Join-Path $candidate $_ })
+          gh release create $tag --target $report.source_commit --draft --prerelease --latest=false `
+            --title "AnY $version Windows (unsigned)" --notes '未签名 Windows 版本。已验证覆盖安装和数据保留。' @paths
+          if ($LASTEXITCODE) { throw 'Draft upload failed' }
+          $releases = gh api "repos/$env:GITHUB_REPOSITORY/releases" | ConvertFrom-Json
+          $release = $releases | Where-Object tag_name -CEQ $tag
+          if ($LASTEXITCODE -or -not $release.draft) { throw 'Could not verify draft release' }
+          foreach ($name in $names) {
+            $local = Join-Path $candidate $name
+            $remote = $release.assets | Where-Object name -CEQ $name
+            $hash = (Get-FileHash $local -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($remote.size -ne (Get-Item $local).Length -or $remote.digest -cne "sha256:$hash") {
+              throw "Uploaded release asset mismatch: $name"
+            }
+          }
+          gh release edit $tag --draft=false --latest=false
+          if ($LASTEXITCODE) { throw 'Could not publish verified website packages' }
