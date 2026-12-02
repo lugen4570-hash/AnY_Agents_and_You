@@ -325,6 +325,8 @@ class DeviceHTTP(unittest.TestCase):
     def test_root_routing_uses_credentials(self):
         owner = page()
         self.assertEqual(injected_token(owner), web.RT_TOKEN)
+        self.assertIn('data-workspace-script src="/static/app-core.js"', owner)
+        self.assertNotIn('workspace-bootstrap.js', owner)
         remote = page({"Host": "192.168.1.9"})
         self.assertIn("联系人接入密钥", remote)
         self.assertEqual(injected_token(remote), "")
@@ -334,6 +336,9 @@ class DeviceHTTP(unittest.TestCase):
         forwarded = page({"Host": "192.168.1.9", "X-Forwarded-For": "1.2.3.4",
                           "Cookie": "any_device=" + token})
         self.assertEqual(injected_token(forwarded), token)
+        self.assertIn('src="/static/workspace-bootstrap.js" defer', forwarded)
+        self.assertIn('type="application/x-any-workspace" data-src="/static/app-core.js"', forwarded)
+        self.assertNotIn('data-workspace-script src=', forwarded)
         revoked = call("/api/devices/revoke", {"id": device["id"]}, token=web.RT_TOKEN)
         self.assertEqual(revoked[0], 200)
         after = page({"Host": "192.168.1.9", "Cookie": "any_device=" + token})

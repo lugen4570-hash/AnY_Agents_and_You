@@ -1316,39 +1316,45 @@ assert.equal(counts.pollRooms, 2);
 
 class FrontendModularStructure(unittest.TestCase):
     @unittest.skipUnless(shutil.which('node'), 'Node is needed to test workspace script recovery')
-    def test_workspace_retries_a_failed_script_download_once(self):
+    def test_workspace_loads_dependencies_in_order_and_retries_the_failed_script(self):
         root = Path(__file__).resolve().parents[1]
         script = r'''
 const fs = require('fs'), vm = require('vm'), assert = require('assert/strict');
 const source = fs.readFileSync('static/workspace-bootstrap.js', 'utf8');
-const stored = new Map();
 let reloads = 0;
-function load(failedAsset) {
-  const listeners = {}, feed = { innerHTML: '' }, button = {};
+const files = ['/static/workspace.js', '/static/app-core.js', '/static/app-runtime.js'];
+async function load(failCount) {
+  let start;
+  const requests = [], feed = { innerHTML: '' }, button = {};
   vm.runInNewContext(source, {
-    addEventListener(type, handler) { listeners[type] = handler; },
-    document: { getElementById(id) { return id === 'feed' ? feed : button; } },
-    sessionStorage: { getItem: key => stored.get(key), setItem: (key, value) => stored.set(key, value),
-      removeItem: key => stored.delete(key) },
+    addEventListener(type, handler) { assert.equal(type, 'DOMContentLoaded'); start = handler; },
+    document: {
+      querySelectorAll() { return files.map(src => ({ dataset: { src } })); },
+      createElement() { return { remove() {} }; },
+      getElementById(id) { return id === 'feed' ? feed : button; },
+      head: { append(script) {
+        requests.push(script.src);
+        if (script.src === files[1] && failCount-- > 0) script.onerror();
+        else script.onload();
+      } }
+    },
+    setTimeout(fn) { fn(); },
     location: { reload() { reloads++; } }
   });
-  if (failedAsset) listeners.error({ target: { tagName: failedAsset, getAttribute: () => '/static/app-core.js' } });
-  listeners.DOMContentLoaded();
-  return { feed, button };
+  await start();
+  return { requests, feed, button };
 }
-assert.equal(load('IMG').feed.innerHTML, '');
-assert.equal(reloads, 0);
-assert.match(load('SCRIPT').feed.innerHTML, /AnY 页面加载不完整/);
-assert.equal(reloads, 1);
-const failedAgain = load('SCRIPT');
-assert.equal(reloads, 1);
-failedAgain.button.onclick();
-assert.equal(reloads, 2);
-load('SCRIPT');
-assert.equal(reloads, 3);
-load();
-load('SCRIPT');
-assert.equal(reloads, 4);
+(async () => {
+  const recovered = await load(1);
+  assert.deepEqual(recovered.requests, [files[0], files[1], files[1], files[2]]);
+  assert.equal(recovered.feed.innerHTML, '');
+  const unavailable = await load(5);
+  assert.deepEqual(unavailable.requests, [files[0], files[1], files[1], files[1]]);
+  assert.match(unavailable.feed.innerHTML, /AnY 页面加载不完整/);
+  assert.equal(reloads, 0);
+  unavailable.button.onclick();
+  assert.equal(reloads, 1);
+})().catch(error => { console.error(error); process.exitCode = 1; });
 '''
         result = subprocess.run(['node', '-e', script], cwd=root, capture_output=True, text=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -1368,7 +1374,6 @@ assert.equal(reloads, 4);
             self.assertTrue((root / 'static' / name).is_file(), href)
         scripts = re.findall(r'<script([^>]*)>([\s\S]*?)</script>', html)
         expected_scripts = [
-            '/static/workspace-bootstrap.js',
             '/static/theme-start.js',
             '/static/workspace.js',
             '/static/qrcode.min.js',
