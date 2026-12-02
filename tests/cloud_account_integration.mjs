@@ -3,7 +3,7 @@
  */
 import { strict as assert } from 'node:assert';
 import { spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { createServer as createTCPServer } from 'node:net';
@@ -20,6 +20,12 @@ const db = new PGlite();
 const processes = [];
 const testKey = randomUUID() + randomUUID();
 const store = new Map();
+const mail = new Map();
+const grants = new Map();
+const linkedUser = randomUUID();
+const linkedEmail = 'linked@example.test';
+const otp = '12345678';
+const challengeFor = verifier => createHash('sha256').update(verifier).digest('base64url');
 const notifications = [];
 let gateway;
 
@@ -58,15 +64,42 @@ function reply(res, payload, code = 200) {
 const queries = {
   any_cloud_login: ['p_provider', 'p_subject', 'p_install', 'p_label'],
   any_cloud_device: ['p_action', 'p_token', 'p_data'],
+  any_cloud_device_pair: ['p_action', 'p_token', 'p_data'],
   any_cloud_qr: ['p_action', 'p_data'],
   any_cloud_sms_reserve: ['p_phone'],
 };
 try {
   await db.exec('create role anon; create role authenticated; create role service_role;');
   await db.exec(await readFile('supabase/migrations/202611240001_any_cloud.sql', 'utf8'));
-  assert.equal((await db.query("select has_function_privilege('anon', 'public.any_cloud_device(text,text,jsonb)', 'execute') as allowed")).rows[0].allowed, false);
+  await db.exec(await readFile('supabase/migrations/20261130131514_any_cloud_supabase_identity.sql', 'utf8'));
+  await db.exec(await readFile('supabase/migrations/20261202000100_any_cloud_device_pairing.sql', 'utf8'));
+  for (const role of ['anon', 'authenticated']) {
+    for (const fn of ['public.any_cloud_device(text,text,jsonb)', 'public.any_cloud_login(text,text,uuid,text)',
+      'public.any_cloud_device_pair(text,text,jsonb)']) {
+      assert.equal((await db.query('select has_function_privilege($1, $2, \'execute\') as allowed', [role, fn])).rows[0].allowed, false);
+    }
+  }
   gateway = createServer(async (req, res) => {
     try {
+      const url = new URL(req.url, 'http://127.0.0.1');
+      if (req.method === 'GET' && /^\/pair-device\.(html|css|js)$/.test(url.pathname)) {
+        const type = url.pathname.split('.').at(-1);
+        const content = await readFile('website' + url.pathname, 'utf8');
+        return res.writeHead(200, { 'Content-Type': { html: 'text/html; charset=utf-8', css: 'text/css', js: 'text/javascript' }[type] })
+          .end(content.replace('https://vyqpldzqagrcmcebrlye.supabase.co/functions/v1/any-cloud', edge)
+            .replace('https://vyqpldzqagrcmcebrlye.supabase.co', new URL(edge).origin));
+      }
+      if (req.method === 'GET' && url.pathname === '/auth/v1/authorize') {
+        const redirect = new URL(url.searchParams.get('redirect_to'));
+        const provider = url.searchParams.get('provider');
+        assert.ok(['google', 'azure', 'github'].includes(provider));
+        assert.equal(url.searchParams.get('code_challenge_method'), 's256');
+        assert.equal(url.searchParams.get('scopes'), provider === 'azure' ? 'email' : null);
+        const code = randomUUID();
+        grants.set(code, { challenge: url.searchParams.get('code_challenge'), provider });
+        redirect.searchParams.set('code', code);
+        return res.writeHead(302, { Location: redirect.href }).end();
+      }
       const data = await body(req);
       const name = req.url.split('/').at(-1);
       if (req.url.startsWith('/rest/v1/rpc/') && queries[name]) {
@@ -76,13 +109,35 @@ try {
         const { rows } = await db.query('select public.' + name + '(' + keys.map((_, i) => '$' + (i + 1)).join(',') + ') as value', args);
         return reply(res, rows[0].value);
       }
+      if (url.pathname.startsWith('/auth/v1/') && req.headers.apikey !== 'local-anon') return reply(res, {}, 403);
       if (req.url === '/auth/v1/otp') {
+        if (data.email) {
+          assert.equal(typeof data.create_user, 'boolean');
+          if (mail.has(data.email)) return reply(res, { code: 'over_email_send_rate_limit' }, 429);
+          mail.set(data.email, { expires: Date.now() + 60000 });
+          return reply(res, {});
+        }
         if (!store.has(data.phone)) store.set(data.phone, randomUUID());
         return reply(res, {});
       }
       if (req.url === '/auth/v1/verify') {
+        if (data.type === 'email') {
+          const message = mail.get(data.email);
+          if (data.token !== otp || !message || message.expires <= Date.now()) return reply(res, { code: 'otp_expired' }, 403);
+          mail.delete(data.email);
+          const id = data.email === linkedEmail ? linkedUser : randomUUID();
+          return reply(res, { access_token: 'supabase-access', refresh_token: 'supabase-refresh', user: { id, email: linkedEmail } });
+        }
         if (data.token !== '123456' || !store.has(data.phone)) return reply(res, {}, 400);
         return reply(res, { user: { id: store.get(data.phone) } });
+      }
+      if (req.url === '/auth/v1/token?grant_type=pkce') {
+        const grant = grants.get(data.auth_code);
+        if (!grant || challengeFor(data.code_verifier) !== grant.challenge) return reply(res, { code: 'bad_code_verifier' }, 400);
+        grants.delete(data.auth_code);
+        return reply(res, { access_token: 'supabase-access', refresh_token: 'supabase-refresh', user: {
+          id: linkedUser, email: grant.provider + '@different.test', app_metadata: { provider: grant.provider },
+        } });
       }
       if (req.url === '/realtime/v1/api/broadcast') {
         notifications.push(...data.messages);
@@ -97,26 +152,39 @@ try {
   await new Promise(resolve => gateway.once('listening', resolve));
   const edgePort = await availablePort();
   const edge = 'http://127.0.0.1:' + edgePort + '/any-cloud';
+  const pairPage = 'http://127.0.0.1:' + gateway.address().port + '/pair-device.html';
   start(deno, ['run', '--allow-net', '--allow-env', 'supabase/functions/any-cloud/index.ts'], {
     SUPABASE_URL: 'http://127.0.0.1:' + gateway.address().port,
     SUPABASE_SERVICE_ROLE_KEY: 'local-service', SUPABASE_ANON_KEY: 'local-anon',
+    ANY_CLOUD_SUPABASE_AUTH_ENABLED: '1',
+    ANY_CLOUD_PAIR_PAGE: pairPage,
     ANY_TEST_KEY: testKey, ANY_TEST_FIXTURES: '1', ANY_TEST_SMS_ENABLED: '1', ANY_TEST_PORT: String(edgePort),
   });
   await waitFor(edge);
 
-  async function client(name) {
+  async function client(name, cloud = true) {
     const port = await availablePort();
     const dataDir = resolve(root, name);
     await mkdir(dataDir);
-    start(process.env.ANY_CLOUD_TEST_PYTHON || 'python', ['roundtable.py'], {
+    // Capture the system-browser handoff without changing the production launcher.
+    const core = `
+import os, runpy, webbrowser
+from pathlib import Path
+def open_browser(url):
+    Path(os.environ['ROUNDTABLE_LOG_DIR'], 'opened-url').write_text(url, encoding='utf-8')
+    return True
+webbrowser.open = open_browser
+runpy.run_path('roundtable.py', run_name='__main__')
+`;
+    start(process.env.ANY_CLOUD_TEST_PYTHON || 'python', ['-c', core], {
       PYTHONUTF8: '1', ROUNDTABLE_PORT: String(port), ROUNDTABLE_LOG_DIR: dataDir,
-      ROUNDTABLE_NO_BROWSER: '1', ANY_TEST_CLOUD_URL: edge, ANY_TEST_CLOUD_KEY: testKey,
+      ROUNDTABLE_NO_BROWSER: '1', ANY_TEST_CLOUD_URL: cloud ? edge : '', ANY_TEST_CLOUD_KEY: cloud ? testKey : '',
     });
     const base = 'http://127.0.0.1:' + port;
     const html = await (await waitFor(base)).text();
     const token = html.match(/name="rt-token" content="([^"]+)"/)[1];
     return {
-      base, dataDir,
+      base, dataDir, token,
       async call(action, data = {}) {
         return await (await fetch(base + '/api/cloud/account', {
           method: 'POST', headers: { 'Content-Type': 'application/json', 'X-RT-Token': token },
@@ -207,6 +275,171 @@ try {
   assert.equal((await second.call('sms_verify', { ...consent, phone, code: '123456' })).account, a.account);
   console.log('Cloud E2E passed: QR confirmation, two clients, preference conflict/recovery, cap, revocation, isolation and SMS binding');
 
+  const offline = await client('offline', false);
+  assert.deepEqual(await offline.call('capabilities'), { enabled: false });
+  assert.equal((await fetch(offline.base + '/api/rooms', { headers: { 'X-RT-Token': offline.token } })).status, 200);
+  for (const device of [first, second, third]) assert.ok((await device.call('logout')).ok);
+  const caps = await first.call('capabilities');
+  assert.deepEqual(caps.oauth, ['google', 'azure', 'github']);
+  assert.equal(caps.email, true);
+
+  async function browserUrl(client, after) {
+    for (let i = 0; i < 60; i++) {
+      const value = await readFile(resolve(client.dataDir, 'opened-url'), 'utf8').catch(() => '');
+      if (value.startsWith('http://') && value !== after) return new URL(value);
+      await delay(50);
+    }
+    throw Error('OAuth URL was not handed to the browser');
+  }
+  async function beginOAuth(client, provider) {
+    const previous = await readFile(resolve(client.dataDir, 'opened-url'), 'utf8').catch(() => '');
+    const start = await client.call('oauth_start', { ...consent, provider });
+    assert.deepEqual(Object.keys(start), ['attempt']);
+    return { start, authorize: await browserUrl(client, previous) };
+  }
+  async function grant(authorize) {
+    const response = await fetch(authorize, { redirect: 'manual' });
+    assert.equal(response.status, 302);
+    return response.headers.get('location');
+  }
+  const email = { ...consent, email: linkedEmail };
+  assert.equal((await first.call('email_send', { email: linkedEmail })).ok, undefined);
+  assert.ok((await first.call('email_send', email)).ok);
+  assert.equal((await first.call('email_send', email)).error, 'auth_wait');
+  assert.equal((await first.call('email_verify', { ...email, code: '654321' })).error, 'invalid_code');
+  mail.get(linkedEmail).expires = Date.now() - 1;
+  assert.equal((await first.call('email_verify', { ...email, code: otp })).error, 'invalid_code');
+  assert.equal((await first.call('session')).error, 'signed_out');
+  mail.delete(linkedEmail);
+  assert.ok((await first.call('email_send', email)).ok);
+  const firstLogin = await first.call('email_verify', { ...email, code: otp, user_id: randomUUID() });
+  assert.deepEqual(Object.keys(firstLogin).sort(), ['account', 'signed_in']);
+  const cloudAccount = firstLogin.account;
+  const { rows: identities } = await db.query('select provider, subject from any_cloud.identities where account = $1', [cloudAccount]);
+  assert.deepEqual(identities, [{ provider: 'supabase', subject: linkedUser }]);
+  const saved = await first.call('sync', { version: 0, preferences: { theme: 'light', language: 'en' } });
+  assert.equal(saved.version, 1);
+  const localState = JSON.parse(await readFile(resolve(first.dataDir, 'cloud-account.json')));
+  assert.equal((await fetch(first.base + '/api/rooms', { headers: { 'X-RT-Token': localState.token } })).status, 403);
+  assert.equal((await fetch(first.base + '/api/rooms', { headers: { 'X-RT-Token': first.token } })).status, 200);
+
+  const origin = new URL(pairPage).origin;
+  const preflight = await fetch(edge, { method: 'OPTIONS', headers: { Origin: origin } });
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get('access-control-allow-origin'), origin);
+  assert.equal((await fetch(edge, { method: 'OPTIONS', headers: { Origin: 'https://elsewhere.test' } })).status, 403);
+  async function mobile(action, data = {}, token = '') {
+    const headers = { Origin: origin, 'Content-Type': 'application/json' };
+    if (token) headers.Authorization = 'Bearer ' + token;
+    return (await fetch(edge, {
+      method: 'POST', headers, body: JSON.stringify({ ...data, action: 'pair_' + action }),
+    })).json();
+  }
+  async function issuePairing() {
+    const invite = await first.call('pair_create');
+    const url = new URL(invite.url);
+    const pairing = new URLSearchParams(url.hash.slice(1)).get('pairing');
+    assert.equal(url.origin + url.pathname, pairPage);
+    assert.ok(Date.parse(invite.expires) > Date.now());
+    assert.ok(!invite.url.includes(localState.token) && !invite.url.includes(cloudAccount));
+    return pairing;
+  }
+  assert.equal((await second.call('pair_create')).error, 'signed_out');
+  const stalePair = await issuePairing();
+  const expiredPair = await issuePairing();
+  assert.equal((await mobile('check', { pairing: stalePair })).error, 'pair_expired');
+  await db.exec("update any_cloud.device_pairings set expires_at = now() - interval '1 second'");
+  assert.equal((await mobile('check', { pairing: expiredPair })).error, 'pair_expired');
+
+  const pairing = await issuePairing();
+  const phoneInstall = randomUUID();
+  const phoneEnrollment = { ...consent, pairing, name: '测试手机', installation: phoneInstall };
+  const mismatchEmail = 'pair-mismatch@example.test';
+  // This fixture represents a second provider-verified identity.
+  mail.set(mismatchEmail, { expires: Date.now() + 60000 });
+  assert.equal((await mobile('email_verify', {
+    ...phoneEnrollment, email: mismatchEmail, code: otp, user_id: linkedUser,
+  })).error, 'pair_account_mismatch');
+  assert.equal((await first.call('devices')).devices.length, 1);
+  assert.ok((await mobile('check', { pairing })).ok);
+  assert.ok((await mobile('email_send', { ...email, pairing })).ok);
+  assert.equal((await mobile('email_verify', {
+    ...phoneEnrollment, email: linkedEmail, code: '654321',
+  })).error, 'invalid_code');
+  const mobileLogin = await mobile('email_verify', { ...phoneEnrollment, email: linkedEmail, code: otp });
+  assert.equal(mobileLogin.account, cloudAccount);
+  assert.ok(mobileLogin.token && mobileLogin.token !== localState.token);
+  assert.equal((await mobile('check', { pairing })).error, 'pair_expired');
+  assert.deepEqual(await mobile('session', {}, mobileLogin.token), { ok: true });
+  assert.equal((await fetch(first.base + '/api/rooms', { headers: { 'X-RT-Token': mobileLogin.token } })).status, 403);
+  assert.equal((await first.call('devices')).devices.find(row => row.id === phoneInstall).name, '测试手机');
+  assert.ok((await first.call('revoke', { id: phoneInstall })).ok);
+  assert.equal((await mobile('session', {}, mobileLogin.token)).error, 'signed_out');
+  assert.equal((await first.call('session')).account, cloudAccount);
+
+  const racePair = await issuePairing();
+  const verifier = 'a'.repeat(64);
+  const oauthPair = { pairing: racePair, ...consent, name: 'OAuth 手机', verifier };
+  const oauthStart = { ...oauthPair, provider: 'google', redirect_to: pairPage, code_challenge: challengeFor(verifier) };
+  assert.equal((await mobile('oauth_start', { ...oauthStart, redirect_to: pairPage + '?other=1' })).error, 'invalid_request');
+  const concurrent = await Promise.all([1, 2].map(async () => {
+    const { authorize } = await mobile('oauth_start', oauthStart);
+    const code = new URL(await grant(authorize)).searchParams.get('code');
+    return mobile('oauth_exchange', { ...oauthPair, code, installation: randomUUID() });
+  }));
+  assert.equal(concurrent.filter(result => result.token).length, 1);
+  assert.equal(concurrent.filter(result => result.error === 'pair_expired').length, 1);
+  assert.ok((await mobile('logout', {}, concurrent.find(result => result.token).token)).ok);
+  console.log('Device pairing E2E passed: same-account proof, mismatch, expiry, rotation, concurrent redemption, revocation, CORS and workspace isolation');
+
+  const cancelled = await beginOAuth(second, 'google');
+  const cancelledCallback = cancelled.authorize.searchParams.get('redirect_to');
+  assert.equal((await fetch(cancelledCallback + '?error=access_denied')).status, 200);
+  assert.equal((await second.call('oauth_poll', cancelled.start)).error, 'oauth_cancelled');
+
+  const abandoned = await beginOAuth(second, 'github');
+  assert.ok((await second.call('oauth_cancel', abandoned.start)).ok);
+  assert.equal((await fetch(await grant(abandoned.authorize))).status, 400);
+  assert.equal((await second.call('oauth_poll', abandoned.start)).error, 'oauth_expired');
+
+  const mismatch = await beginOAuth(second, 'azure');
+  assert.equal((await second.call('oauth_exchange', { ...consent, code: randomUUID() })).error, 'invalid_request');
+  mismatch.authorize.searchParams.set('code_challenge', challengeFor('mismatched verifier'));
+  assert.equal((await fetch(await grant(mismatch.authorize))).status, 200);
+  assert.equal((await second.call('oauth_poll', mismatch.start)).error, 'invalid_callback');
+  assert.equal((await second.call('session')).error, 'signed_out');
+
+  async function oauthLogin(client, provider) {
+    const { start, authorize } = await beginOAuth(client, provider);
+    const redirect = new URL(await grant(authorize));
+    const code = redirect.searchParams.get('code');
+    assert.equal((await fetch(redirect, { headers: { 'X-Forwarded-Host': 'example.test' } })).status, 400);
+    assert.equal((await fetch(redirect.href.replace(redirect.pathname, '/cloud/oauth/callback/' + 'a'.repeat(43)))).status, 400);
+    assert.equal((await fetch(redirect.href + '&code=' + code)).status, 400);
+    assert.equal((await client.call('oauth_poll', start)).status, 'pending');
+    const response = await fetch(redirect);
+    assert.equal(response.status, 200);
+    assert.ok(!(await response.text()).includes(code));
+    assert.equal((await fetch(redirect)).status, 400);
+    assert.deepEqual(await client.call('oauth_poll', start), { account: cloudAccount, signed_in: true });
+    assert.equal((await client.call('oauth_poll', start)).error, 'oauth_expired');
+    assert.deepEqual(await client.call('preferences'), saved);
+    assert.ok((await client.call('devices')).devices.some(device => !device.current));
+  }
+  await oauthLogin(second, 'google');
+  await oauthLogin(third, 'azure');
+  assert.ok((await third.call('logout')).ok);
+  await oauthLogin(third, 'github');
+  const thirdDevice = (await third.call('devices')).devices.find(row => row.current).id;
+  assert.ok((await first.call('revoke', { id: thirdDevice })).ok);
+  assert.equal((await third.call('preferences')).error, 'signed_out');
+  assert.equal((await fetch(third.base + '/api/rooms', { headers: { 'X-RT-Token': third.token } })).status, 200);
+  const unlinkedEmail = { ...consent, email: 'unlinked@example.test' };
+  assert.ok((await third.call('email_send', unlinkedEmail)).ok);
+  assert.notEqual((await third.call('email_verify', { ...unlinkedEmail, code: otp })).account, cloudAccount);
+  assert.deepEqual(await third.call('preferences'), { version: 0, preferences: {} });
+  console.log('Supabase Auth E2E passed: email success/wrong/expired, three linked OAuth providers, cancellation, PKCE mismatch, invalid/replayed callbacks, device revocation and local access');
+
   if (process.env.ANY_CLOUD_TEST_CHROME) {
     const { chromium } = await import(pathToFileURL(resolve(modules, 'playwright-core/index.mjs')).href);
     const browser = await chromium.launch({ executablePath: process.env.ANY_CLOUD_TEST_CHROME });
@@ -216,12 +449,54 @@ try {
       const apiPath = '**/api/cloud/account';
       for (const [index, page] of pages.entries()) {
         await page.goto([first, second][index].base);
+        await page.locator('#accountBtn').click();
         await page.locator('#openSettingsBtn').click();
         await page.locator('[data-settings-tab="cloud"]').click();
         await page.locator('[data-enable-sync]').click();
         await page.getByText('已恢复云端偏好。').waitFor({ state: 'visible' });
         assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
       }
+      await pageA.getByRole('button', { name: '添加设备' }).click();
+      await pageA.locator('[aria-label="账号设备配对二维码"] canvas').waitFor({ state: 'attached' });
+      const pairLink = await pageA.getByLabel('账号设备配对链接').inputValue();
+      const phoneContext = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+      const phone = await phoneContext.newPage();
+      await phone.goto(pairLink);
+      await phone.getByText('配对码有效，请选择登录方式。').waitFor();
+      assert.equal(new URL(phone.url()).hash, '');
+      await phone.locator('#consent').check();
+      await phone.getByLabel('设备名称', { exact: true }).fill('浏览器联调手机');
+      await phone.getByRole('button', { name: '使用 GitHub 登录' }).click();
+      await phone.getByText('此设备已添加。回到电脑可刷新设备列表。').waitFor();
+      await pageA.getByRole('button', { name: '刷新设备列表' }).click();
+      await pageA.getByText('浏览器联调手机', { exact: true }).waitFor();
+      const hostLink = await (await fetch(first.base + '/api/devices/link', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-RT-Token': first.token },
+        body: JSON.stringify({ label: '本地主机手机', base: first.base }),
+      })).json();
+      assert.ok(hostLink.ok);
+      const hostPage = await phoneContext.newPage();
+      const restoreRequests = [];
+      hostPage.on('request', request => {
+        if (new URL(request.url()).pathname === '/api/devices/restore') restoreRequests.push(request);
+      });
+      await hostPage.goto(hostLink.url);
+      await hostPage.getByText('目标主机：' + first.base, { exact: false }).waitFor();
+      assert.equal(restoreRequests.length, 0);
+      const restoreResponse = hostPage.waitForResponse(response => new URL(response.url()).pathname === '/api/devices/restore');
+      await hostPage.getByRole('button', { name: '连接主机' }).click();
+      assert.equal((await restoreResponse).status(), 200);
+      await hostPage.waitForURL(first.base + '/');
+      await pageA.getByRole('button', { name: '下线 浏览器联调手机' }).click();
+      await pageA.getByText('设备已下线。').waitFor();
+      assert.equal((await fetch(first.base + '/api/devices/restore', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: new URLSearchParams(new URL(hostLink.url).hash.slice(1)).get('device') }),
+      })).status, 200);
+      await hostPage.close();
+      await phone.reload();
+      await phone.getByText('请用手机相机扫描电脑上').waitFor();
+      await phoneContext.close();
       await pageB.route(apiPath, route => route.abort());
       await pageB.locator('[data-settings-tab="general"]').click();
       await pageB.locator('[data-theme-choice="dark"]').click();
@@ -244,18 +519,37 @@ try {
       await pageB.evaluate(() => window.dispatchEvent(new Event('online')));
       await pageB.getByText('此设备的云账号已退出，可以继续使用本地功能。').waitFor({ state: 'visible' });
 
-      await pageB.locator('[data-channel="sms"]').click();
+      await pageB.getByRole('button', { name: '邮箱验证码' }).click();
       await pageB.locator('[data-send-code]').click();
       await pageB.getByText('请先阅读并勾选用户协议和隐私政策，再继续登录。').waitFor({ state: 'visible' });
       await pageB.locator('[data-consent]').check();
-      await pageB.locator('[name="phone"]').fill('+15555550102');
+      let previous = (await browserUrl(second)).href;
+      await pageB.getByRole('button', { name: '使用 Microsoft 登录' }).click();
+      const canceledAuthorize = await browserUrl(second, previous);
+      assert.equal(canceledAuthorize.searchParams.get('provider'), 'azure');
+      await pageB.getByText('请在系统浏览器中完成授权，然后返回 AnY。').waitFor({ state: 'visible' });
+      await pageB.getByRole('button', { name: '取消浏览器授权' }).click();
+      await pageB.getByText('已取消浏览器授权。').waitFor({ state: 'visible' });
+      previous = canceledAuthorize.href;
+      await pageB.getByRole('button', { name: '使用 GitHub 登录' }).click();
+      const authorize = await browserUrl(second, previous);
+      assert.equal(authorize.searchParams.get('provider'), 'github');
+      assert.equal((await fetch(await grant(authorize))).status, 200);
+      await pageB.getByText('已登录 2 / 3 台设备').waitFor({ state: 'visible' });
+      await pageB.getByRole('button', { name: '退出云账号' }).click();
+      await pageB.getByRole('button', { name: '邮箱验证码' }).click();
+      await pageB.locator('[data-consent]').check();
+      await pageB.getByLabel('邮箱地址').fill('browser@example.test');
       await pageB.locator('[data-send-code]').click();
       await pageB.getByRole('button', { name: /秒后重发/ }).waitFor({ state: 'visible' });
       assert.ok(await pageB.locator('[data-send-code]').isDisabled());
-      await pageB.locator('[name="code"]').fill('123456');
-      await pageB.locator('[data-sms-form] [type="submit"]').click();
+      await pageB.locator('[name="code"]').fill('654321');
+      await pageB.locator('[data-email-form] [type="submit"]').click();
+      await pageB.getByText('验证码有误或已过期，请核对后再试。').waitFor({ state: 'visible' });
+      await pageB.locator('[name="code"]').fill(otp);
+      await pageB.locator('[data-email-form] [type="submit"]').click();
       await pageB.getByText('已登录 1 / 3 台设备').waitFor({ state: 'visible' });
-      console.log('Browser E2E passed: opt-in, recovery, offline edit conflict and retry, remote sign-out, consent, SMS countdown');
+      console.log('Browser E2E passed: mobile OAuth pairing and host confirmation, independent revocation, preference sync, OAuth handoff/cancel/return, email consent/countdown/verification');
     } finally {
       await browser.close();
     }

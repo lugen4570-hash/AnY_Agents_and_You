@@ -2,18 +2,30 @@
 (() => {
   const fields = ['theme', 'language'];
   const labels = { theme: '外观主题', language: '界面语言' };
+  const oauthLabels = { google: 'Google', azure: 'Microsoft', github: 'GitHub' };
   const messages = {
     device_limit: '登录设备已达上限。请在已登录的设备上移除一台，再试一次。',
     invalid_code: '验证码有误或已过期，请核对后再试。',
     phone_taken: '这个手机号已绑定到其他测试账号。',
     sms_wait: '验证码已发送，请等待 60 秒后重试。',
     sms_failed: '测试短信暂时未能发送。',
+    email_failed: '邮件暂时未能发送，请核对邮箱地址后重试。',
+    auth_wait: '尝试次数过多，请稍后重试。',
+    already_signed_in: '此设备已登录云账号。',
+    browser_unavailable: '无法打开系统浏览器，请检查默认浏览器设置后重试。',
+    oauth_cancelled: '已取消浏览器授权。',
+    oauth_expired: '本次授权已过期，请重新发起登录。',
+    oauth_failed: '浏览器授权失败，请重新发起登录。',
+    invalid_callback: '无法验证浏览器授权结果，请重新发起登录。',
     channel_unavailable: '该登录通道暂未开放。',
+    pair_account_unsupported: '请使用 Google、Microsoft、GitHub 或邮箱登录后，再添加设备。',
     invalid_request: '请核对填写的内容。',
     cloud_unavailable: '暂时无法连接云服务，稍后会重试。',
   };
   let pane, hooks, caps, session, socket, socketKey, heartbeat, topicRef = 0;
-  let qrTimer, qrGeneration = 0, codeUntil = 0, syncTimer, syncRunning = false;
+  let qrTimer, qrGeneration = 0, syncTimer, syncRunning = false;
+  const codeUntil = { sms: 0, email: 0 };
+  let oauth;
   let selected = 'wechat', snapshot, profile, conflict, status = '';
   let signedOutMessage = '';
 
@@ -40,7 +52,7 @@
     conflict = null;
     profile = null;
     caps && (caps.signed_in = false);
-    signedOutMessage = message;
+    status = signedOutMessage = message;
     closeSocket();
     if (currentView()) render();
   }
@@ -240,53 +252,115 @@
     caps.signed_in = true;
     signedOutMessage = '';
     status = '';
-    if (await verifySession() && currentView()) render();
+    if (await verifySession()) {
+      if (currentView()) render();
+      if (profile?.enabled) scheduleSync(0);
+    }
   }
 
-  function showSMS(bind) {
-    const form = pane.querySelector('[data-sms-form]');
-    form.hidden = false;
-    form.innerHTML = '<label>手机号<input name="phone" type="tel" autocomplete="tel" placeholder="+86 及手机号" required></label>'
-      + '<label>验证码<input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6"></label>'
-      + '<button type="button" data-send-code>获取验证码</button>'
-      + '<button type="submit" class="pri">' + (bind ? '绑定手机号' : '登录') + '</button>';
-    const send = form.querySelector('[data-send-code]');
-    function countdown() {
-      if (!send.isConnected || !currentView()) return;
-      const remaining = Math.max(0, Math.ceil((codeUntil - Date.now()) / 1000));
-      send.disabled = remaining > 0;
-      send.textContent = remaining ? remaining + ' 秒后重发' : '获取验证码';
-      if (remaining) setTimeout(countdown, 250);
+  function showOAuthControls() {
+    const box = currentView() && pane.querySelector('[data-supabase-login]');
+    if (!box) return;
+    box.querySelectorAll('[data-oauth-provider], [data-email-toggle]').forEach(button => {
+      button.disabled = Boolean(oauth);
+    });
+    box.querySelector('[data-email-fields]').disabled = Boolean(oauth);
+    const cancel = box.querySelector('[data-oauth-cancel]');
+    cancel.hidden = !oauth;
+    cancel.disabled = !oauth?.id;
+  }
+
+  async function beginOAuth(provider) {
+    if (oauth) return;
+    const accepted = permission();
+    if (!accepted) return;
+    const attempt = oauth = {};
+    showOAuthControls();
+    say('正在打开系统浏览器…');
+    const start = await api('oauth_start', { ...accepted, provider });
+    if (!start.attempt) return endOAuth(attempt, start);
+    attempt.id = start.attempt;
+    showOAuthControls();
+    say('请在系统浏览器中完成授权，然后返回 AnY。');
+    async function poll() {
+      if (oauth !== attempt) return;
+      const result = await api('oauth_poll', { attempt: attempt.id });
+      if (result.status === 'pending') setTimeout(poll, 1000);
+      else await endOAuth(attempt, result);
     }
-    const phoneNumber = () => form.elements.phone.value.replace(/[ -]/g, '');
+    setTimeout(poll, 750);
+  }
+
+  async function endOAuth(attempt, result) {
+    if (oauth !== attempt) return;
+    oauth = null;
+    showOAuthControls();
+    if (result.signed_in) await loginComplete();
+    else say(messages[result.error] || messages.oauth_failed);
+  }
+
+  function showCodeForm(channel, bind = false) {
+    const email = channel === 'email';
+    const form = pane.querySelector(email ? '[data-email-form]' : '[data-sms-form]');
+    form.hidden = false;
+    const address = email
+      ? '<label>邮箱地址<input name="address" type="email" autocomplete="email" maxlength="254" required></label>'
+      : '<label>手机号<input name="phone" type="tel" autocomplete="tel" placeholder="+86 及手机号" required></label>';
+    form.innerHTML = (email ? '<fieldset class="cloud-actions" data-email-fields>' : '') + address
+      + '<label>验证码<input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="' + (email ? '[0-9]{6,10}' : '[0-9]{6}') + '" maxlength="' + (email ? '10' : '6') + '"></label>'
+      + '<button type="button" data-send-code>获取验证码</button>'
+      + '<button type="submit" class="pri">' + (bind ? '绑定手机号' : '登录') + '</button>'
+      + (email ? '</fieldset>' : '');
+    const send = form.querySelector('[data-send-code]');
+    const submit = form.querySelector('[type="submit"]');
+    const input = form.elements[email ? 'address' : 'phone'];
+    let busy = false;
+    let timer;
+    function countdown() {
+      clearTimeout(timer);
+      if (!send.isConnected || !currentView()) return;
+      const remaining = Math.max(0, Math.ceil((codeUntil[channel] - Date.now()) / 1000));
+      send.disabled = busy || remaining > 0;
+      send.textContent = remaining ? remaining + ' 秒后重发' : '获取验证码';
+      if (remaining) timer = setTimeout(countdown, 250);
+    }
+    const destination = () => {
+      const value = input.value;
+      return email ? { email: value.trim() } : { phone: value.replace(/[ -]/g, '') };
+    };
     send.onclick = async () => {
+      if (busy || oauth) return;
       const accepted = permission();
       if (!accepted) return;
-      send.disabled = true;
-      const result = await api('sms_send', { ...accepted, phone: phoneNumber() });
-      if (result.retry_after || result.error === 'sms_wait') codeUntil = Date.now() + 60000;
+      if (!input.reportValidity()) return;
+      busy = send.disabled = submit.disabled = true;
+      const result = await api(channel + '_send', { ...accepted, ...destination() });
+      if (result.retry_after || result.error === 'sms_wait') codeUntil[channel] = Date.now() + (result.retry_after || 60) * 1000;
+      busy = submit.disabled = false;
       countdown();
-      say(result.ok ? '验证码已发送。' : (messages[result.error] || '发送失败。'));
+      if (form.isConnected && !oauth) say(result.ok ? '验证码已发送。' : (messages[result.error] || '发送失败。'));
     };
     form.onsubmit = async event => {
       event.preventDefault();
+      if (busy || oauth) return;
       const accepted = permission();
       if (!accepted) return;
       const code = form.elements.code.value.trim();
-      if (!/^\d{6}$/.test(code)) return say('请输入 6 位验证码。');
-      const submit = form.querySelector('[type="submit"]');
-      submit.disabled = true;
-      const result = await api(bind ? 'sms_bind' : 'sms_verify', { ...accepted, phone: phoneNumber(), code });
+      if (!(email ? /^\d{6,10}$/ : /^\d{6}$/).test(code)) return say(email ? '请输入 6 至 10 位邮箱验证码。' : '请输入 6 位验证码。');
+      busy = send.disabled = submit.disabled = true;
+      const result = await api(bind ? 'sms_bind' : channel + '_verify', { ...accepted, ...destination(), code });
       if (result.signed_in || result.ok) await loginComplete();
-      else say(messages[result.error] || '验证码校验失败。');
-      submit.disabled = false;
+      else if (form.isConnected && !oauth) say(messages[result.error] || '验证码校验失败。');
+      busy = submit.disabled = false;
+      countdown();
     };
     countdown();
   }
 
+  const consentOrigin = document.querySelector('meta[name="any-browser-origin"]')?.content || '';
   const consent = '<label class="cloud-consent"><input type="checkbox" data-consent>我已阅读并同意'
-    + ' <a href="/static/cloud-terms.html" target="_blank" rel="noopener">用户协议</a>及'
-    + ' <a href="/static/cloud-privacy.html" target="_blank" rel="noopener">隐私政策</a></label>';
+    + ' <a href="' + consentOrigin + '/static/cloud-terms.html" target="_blank" rel="noopener">用户协议</a>及'
+    + ' <a href="' + consentOrigin + '/static/cloud-privacy.html" target="_blank" rel="noopener">隐私政策</a></label>';
 
   function showSyncControls() {
     const box = currentView() && pane.querySelector('[data-sync]');
@@ -352,6 +426,11 @@
       const name = document.createElement('span');
       name.textContent = row.name + (row.current ? '（当前设备）' : '');
       item.append(name);
+      if (row.last_seen) {
+        const seen = document.createElement('small');
+        seen.textContent = '最近活跃 ' + new Date(row.last_seen).toLocaleString();
+        item.append(seen);
+      }
       if (row.current) pane.querySelector('[data-device-name]').elements.name.value = row.name;
       else {
         const remove = document.createElement('button');
@@ -375,20 +454,68 @@
     }
   }
 
+  function bindDevicePairing() {
+    const button = pane.querySelector('[data-pair-create]');
+    if (!button) return;
+    const output = pane.querySelector('[data-pair-output]');
+    let expiry;
+    pane.querySelector('[data-refresh-devices]').onclick = () => void showDevices();
+    button.onclick = async () => {
+      clearTimeout(expiry);
+      output.replaceChildren();
+      button.disabled = true;
+      const result = await api('pair_create');
+      if (!button.isConnected) return;
+      button.disabled = false;
+      if (!result.url) return say(messages[result.error] || '暂时无法生成设备配对码。');
+      const instructions = document.createElement('p');
+      instructions.textContent = '用手机相机扫码，再登录与这台电脑相同的 AnY 账号。配对码 10 分钟内可使用一次。连接主机还需要单独授权。';
+      const qr = document.createElement('div');
+      qr.className = 'connection-qr';
+      qr.setAttribute('aria-label', '账号设备配对二维码');
+      if (typeof QRCode === 'function') {
+        try {
+          new QRCode(qr, { text: result.url, width: 200, height: 200, correctLevel: QRCode.CorrectLevel.M });
+        } catch (_) { qr.textContent = '二维码生成失败，请复制下面的链接。'; }
+      }
+      const link = document.createElement('input');
+      link.readOnly = true;
+      link.value = result.url;
+      link.setAttribute('aria-label', '账号设备配对链接');
+      const copy = document.createElement('button');
+      copy.type = 'button';
+      copy.textContent = '复制链接';
+      copy.onclick = async () => {
+        try {
+          await copyText(result.url);
+          copy.textContent = '已复制';
+        } catch (_) { link.select(); }
+      };
+      output.append(instructions, qr, link, copy);
+      button.textContent = '生成新配对码';
+      say('');
+      expiry = setTimeout(() => {
+        if (output.isConnected) output.textContent = '配对码已过期，请生成新码。';
+      }, Math.max(0, Date.parse(result.expires) - Date.now()));
+    };
+  }
+
   function render() {
     clearTimeout(qrTimer);
     qrGeneration += 1;
     if (!caps?.enabled) {
-      pane.innerHTML = '<section class="settings-group"><h4>微信扫码</h4><p class="hint">云账号暂未开放。你可以直接使用本地协作。</p></section>';
+      pane.innerHTML = '<section class="settings-group"><p class="hint">云账号暂未开放。你可以直接使用本地协作。</p></section>';
       return;
     }
     if (session) {
-      pane.innerHTML = '<p class="hint">测试环境</p><section class="settings-group"><h4>登录设备</h4><p class="hint" data-device-limit></p>'
+      pane.innerHTML = '<p class="hint">测试环境</p><section class="settings-group"><h4>我的设备</h4><p class="hint" data-device-limit></p>'
+        + (caps.pairing ? '<div class="cloud-actions"><button type="button" data-pair-create>添加设备</button>'
+          + '<button type="button" data-refresh-devices>刷新设备列表</button></div><div class="cloud-pairing" data-pair-output></div>' : '')
         + '<form class="cloud-actions" data-device-name><label>此设备名称<input name="name" maxlength="60" required></label>'
         + '<button type="submit">保存名称</button></form><ul class="cloud-devices" data-devices></ul></section>'
         + '<section class="settings-group"><h4>偏好同步</h4><p class="hint">同步外观主题与界面语言。云端已有偏好时，本机将采用云端设置。</p>'
         + '<div data-sync></div></section>'
-        + (caps.sms && !session.phone_bound ? '<details class="settings-group"><summary>绑定手机号</summary>'
+        + (!caps.email && caps.sms && !session.phone_bound ? '<details class="settings-group"><summary>绑定手机号</summary>'
           + consent + '<form class="cloud-actions" data-sms-form></form></details>' : '')
         + '<button type="button" data-logout>退出云账号</button><p class="hint" role="status"></p>';
       const nameForm = pane.querySelector('[data-device-name]');
@@ -403,10 +530,44 @@
         if (result.ok) signedOut('已退出云账号。');
         else if (result.error !== 'signed_out') say(messages[result.error] || '暂时无法退出，请重试。');
       };
-      if (caps.sms && !session.phone_bound) showSMS(true);
+      if (!caps.email && caps.sms && !session.phone_bound) showCodeForm('sms', true);
+      bindDevicePairing();
       showSyncControls();
       void showDevices();
       say(status);
+      return;
+    }
+    if (caps.email) {
+      const buttons = Object.entries(oauthLabels).filter(([provider]) => caps.oauth?.includes(provider))
+        .map(([provider, label]) => '<button type="button" data-oauth-provider="' + provider + '">使用 ' + label + ' 登录</button>').join('');
+      pane.innerHTML = '<section class="settings-group" data-supabase-login>'
+        + '<p class="hint">登录云账号可管理设备和同步偏好。本地协作可以免登录使用。</p>' + consent
+        + '<div class="cloud-actions">' + buttons
+        + '<button type="button" data-email-toggle aria-expanded="false">邮箱验证码</button></div>'
+        + '<form data-email-form hidden></form>'
+        + '<button type="button" data-oauth-cancel hidden>取消浏览器授权</button><p class="hint" role="status"></p></section>';
+      showCodeForm('email');
+      const form = pane.querySelector('[data-email-form]');
+      form.hidden = selected !== 'email';
+      const emailToggle = pane.querySelector('[data-email-toggle]');
+      emailToggle.setAttribute('aria-expanded', String(!form.hidden));
+      emailToggle.onclick = () => {
+        selected = 'email';
+        form.hidden = false;
+        emailToggle.setAttribute('aria-expanded', 'true');
+        form.elements.address.focus();
+      };
+      pane.querySelectorAll('[data-oauth-provider]').forEach(button => {
+        button.onclick = () => void beginOAuth(button.dataset.oauthProvider);
+      });
+      pane.querySelector('[data-oauth-cancel]').onclick = async () => {
+        const attempt = oauth;
+        const result = await api('oauth_cancel', { attempt: attempt.id });
+        if (result.ok) await endOAuth(attempt, { error: 'oauth_cancelled' });
+        else if (result.error !== 'oauth_expired' && oauth === attempt) say(messages[result.error] || messages.oauth_failed);
+      };
+      showOAuthControls();
+      say(status || signedOutMessage);
       return;
     }
     pane.innerHTML = '<section class="settings-group"><div class="settings-segmented" data-channels>'
@@ -426,7 +587,7 @@
       };
     });
     if (!qr.hidden) pane.querySelector('[data-refresh-qr]').onclick = beginQR;
-    if (selected === 'sms') showSMS(false);
+    if (selected === 'sms') showCodeForm('sms');
     say(signedOutMessage || (selected === 'wechat' && !caps.wechat ? '微信扫码暂未开放。' : ''));
   }
 

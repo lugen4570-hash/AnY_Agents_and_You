@@ -53,6 +53,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force -Path _site/downloads | Out-Null
           Copy-Item website/* _site -Recurse -Force
+          Copy-Item static/cloud-terms.html, static/cloud-privacy.html -Destination _site
 
           $manifest = Get-Content website/update.json -Raw | ConvertFrom-Json
           $version = $manifest.version

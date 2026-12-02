@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>接入我的设备 · AnY</title>
+<title>连接我的主机 · AnY</title>
 <link rel="icon" href="/static/logo-collaboration.svg"><link rel="apple-touch-icon" href="/static/icon-192.png?v=any-1">
 <meta name="theme-color" content="#f0f4f8" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#070a0f" media="(prefers-color-scheme: dark)">
@@ -20,14 +20,14 @@ button:disabled{opacity:.5;cursor:not-allowed}#error{color:var(--err);min-height
 </style>
 <main>
   <img src="/static/logo-collaboration.svg" width="42" height="42" alt="AnY">
-  <h1>接入我的设备</h1>
-  <p>这台设备将获得与你相同的完整界面和「我」的身份。只接入你信任的设备。</p>
-  <label for="name">设备名称</label>
-  <input id="name" maxlength="40" autocomplete="off">
-  <button id="join">接入</button>
+  <h1>连接我的主机</h1>
+  <p>此链接包含主机签发的连接凭证。这台设备将以「我」的身份访问该主机的工作区，派活和审批权限由主机设置。</p>
+  <p id="address" class="hint"></p>
+  <div id="name-field"><label for="name">设备名称</label>
+  <input id="name" maxlength="40" autocomplete="off"></div>
+  <button id="join">连接主机</button>
   <button id="enter" hidden>直接进入 AnY</button>
   <p id="error" role="alert"></p>
-  <p id="address" class="hint"></p>
 </main>
 <script>
 const params = new URLSearchParams(location.hash.slice(1));
@@ -49,7 +49,8 @@ function clientId() {
   } catch (e) { return ''; }
 }
 el('name').value = defaultName();
-el('address').textContent = '当前地址：' + location.origin + '。以后请固定用这个地址打开；换地址需要重新生成接入码。';
+el('address').textContent = '目标主机：' + location.origin + '。以后请固定用这个地址打开。';
+el('name-field').hidden = Boolean(deviceLink);
 if (!code && !deviceLink) {
   el('join').disabled = true;
   el('error').textContent = '接入码无效，请让主机重新生成。';
@@ -75,18 +76,7 @@ async function alreadyEnrolled() {
   return false;
 }
 (async () => {
-  if (deviceLink) {
-    el('join').disabled = true;
-    el('address').textContent = '正在接入…';
-    try {
-      const response = await fetch('/api/devices/restore', {method:'POST',
-        headers:{'Content-Type':'application/json'}, body:JSON.stringify({token:deviceLink})});
-      if (!response.ok) throw Error(response.status === 401 ? '此设备链接无效、已过期或已撤销，请让主机生成新链接。' : '接入失败，请稍后重试。');
-      try { localStorage.setItem('any_owner_device_token', deviceLink); } catch(e) {}
-      location.replace('/');
-    } catch(e) { el('error').textContent=e.message; el('address').textContent=''; }
-    return;
-  }
+  if (deviceLink) return;
   if (!await alreadyEnrolled()) return;
   if (code) {
     el('error').textContent = '';
@@ -101,18 +91,23 @@ async function alreadyEnrolled() {
   }
 })();
 el('join').onclick = async () => {
-  const label = el('name').value.trim() || defaultName();
   el('join').disabled = true;
   el('error').textContent = '';
   try {
-    const response = await fetch('/api/devices/enroll', {
+    const payload = deviceLink ? {token: deviceLink}
+      : {code, label: el('name').value.trim() || defaultName(), client_id: clientId()};
+    const response = await fetch(deviceLink ? '/api/devices/restore' : '/api/devices/enroll', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({code, label, client_id: clientId()})
+      body: JSON.stringify(payload)
     });
-    const data = await response.json();
-    if (!response.ok) throw Error(data.error || '接入失败');
-    try { localStorage.setItem('any_owner_device_token', data.token); } catch (e) {}
+    if (!response.ok) {
+      if (deviceLink && response.status === 401) throw Error('主机连接链接已失效，请在主机上生成新链接。');
+      const data = await response.json();
+      throw Error(data.error || '连接失败，请稍后重试。');
+    }
+    const token = deviceLink || (await response.json()).token;
+    try { localStorage.setItem('any_owner_device_token', token); } catch (e) {}
     location.replace('/');
   } catch (error) {
     el('error').textContent = error.message;
