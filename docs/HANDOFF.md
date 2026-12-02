@@ -1,5 +1,14 @@
 # AnY 交接摘要
 
+## AnY 2.8.54 Windows 桌面界面重作与应用内更新
+
+- 2026-12-02，桌面端界面重做为浅色悬浮卡片结构（窗口画布、圆角主卡、发丝描边，深色主题同结构），修复邀请页二维码与复制按钮遮挡、关闭弹窗后「＋」高亮残留、拖拽侧栏误选文字、项目内新建会话错显独立会话文件夹四个界面问题。API Key 直连按产品定位取消（`bridge/direct_model.py` 与凭据库删除，老用户 direct 联系人数据保留并显示已停用）。
+- 应用内更新机制修复：设置页「检查更新」现在直接打开统一更新弹窗并实时同步左下角更新入口，后台检查失败重试缩短到约 15 分钟；Electron 壳不再屏蔽核心既有的覆盖安装能力，进入安装状态后壳停止重连、跳过关闭确认并主动退出，避免拉起旧核心锁住文件，安装助手装完自动重开。更新器正确识别 Electron 安装布局（`resources/core/`），便携版排除在应用内安装外。注意：从 2.8.53 及更早版本升级到 2.8.54 仍走旧版手动下载逻辑，应用内自动覆盖安装从 2.8.54 之后的版本开始生效。
+- 合并远端 2.8.53 设备配对工作线时处理了三个语义冲突：`index.html` 叠加 v5 DOM 重构与上游 `data-workspace-script` 脚本加载机制，`connections.js` 保持 direct 类型删除，`docs/CLOUD_ACCOUNT.md` 取上游状态。本地过时的云账号/设备配对半成品让位上游，副本留存于 `reports/stash-supabase/`。正式发布前修复两处递增遗漏：`bridge/pal/__init__.py` 返回类型标注（mypy）与 `static/connections.js`/`test_simplified_frontend.py` 硬编码版本号同步。
+- 构建源码为 `249ed31ff7204db90b923ad6e24f1af5f656fb79`。首轮构建因上述两处递增遗漏失败后修复重跑，Windows 677 项回归、静态检查（mypy 54 文件）、Electron 窗口烟测、运行期间安装与卸载保护、数据保留通过，最终未签名安装包通过从官网 2.8.53 覆盖升级检查，`source_dirty: false`。[Windows 构建](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/46842931853) · [安装与发布校验](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/46844544039)
+- 官网提交已部署，`update.json`、首页、下载页与下载清单均指向 2.8.54。实际从官网重新下载安装版与便携版核对大小与 SHA-256 一致：安装版 154803454 字节，SHA-256 为 `282e6daaf93c9567f14628e680932f0f7c281f22be0a25a887ba28b3fdd1100b`；便携版 13655911 字节，SHA-256 为 `33ba3e06a4369c48bd2be95b24a00affbe998a4f4df6ea301ba630dbba05da01`。Release 核心 ZIP 哈希一致且完整性通过。[Pages 部署](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/46846225666) · [GitHub Release 与构建报告](https://github.com/lugen4570-hash/AnY_Agents_and_You/releases/tag/v2.8.54-unsigned-windows)
+- 未在本机做便携版启动验证（8765 端口被本机运行中的实例占用），启动与安装行为以 CI 验证为准。手机端实体复测、 macOS 与 CLI 仍停留在各自既有版本。
+
 ## AnY 2.8.53 Windows 手机项目与会话加载修复
 
 - 2026-12-02，本机已从 2.8.52 覆盖安装到 2.8.53，并启动桌面端。安装前后 410 个数据文件的路径、大小及 SHA-256 一致。启动后确认核心使用原数据目录，本机接口返回 2 个项目和 8 个会话，现有 Tailscale HTTPS 入口报告版本为 2.8.53。实体手机刷新后能否正常显示列表仍待确认。
