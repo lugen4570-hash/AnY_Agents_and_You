@@ -373,7 +373,8 @@ class DeviceHTTP(unittest.TestCase):
         request = urllib.request.Request(BASE + "/enroll", headers={"Host": "192.168.1.9"})
         with urllib.request.urlopen(request, timeout=5) as response:
             html = response.read().decode("utf-8")
-        self.assertIn("接入我的设备", html)
+        self.assertIn("连接我的主机", html)
+        self.assertIn("目标主机", html)
         self.assertIn("/api/devices/enroll", html)
         self.assertIn("location.replace('/')", html)
         self.assertIn("any_owner_device_token", html)

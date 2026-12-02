@@ -699,7 +699,7 @@ assert.equal(opened.length, 2);
 
 class LanInvite(unittest.TestCase):
     @unittest.skipUnless(shutil.which('node'), 'Node is needed to test reusable links')
-    def test_reusable_device_link_is_exchanged_and_removed_from_address(self):
+    def test_reusable_device_link_is_exchanged_only_after_confirmation(self):
         root = Path(__file__).resolve().parents[1]
         script = r'''
 const fs=require('fs'),vm=require('vm'),assert=require('assert/strict');
@@ -711,9 +711,15 @@ const ctx=vm.createContext({URLSearchParams,navigator:{userAgent:'iPhone'},docum
  history:{replaceState:(a,b,c)=>clean=c},localStorage:{getItem:k=>saved[k]||'',setItem:(k,v)=>saved[k]=v,removeItem:k=>delete saved[k]},
  fetch:async(url,options)=>{calls.push({url,body:JSON.parse(options.body)});return {ok:true,status:200}}});
 vm.runInContext(source,ctx);
-setTimeout(()=>{try{assert.equal(clean,'/enroll');assert.equal(calls[0].url,'/api/devices/restore');
- assert.equal(calls[0].body.token,'dev_test');assert.equal(saved.any_owner_device_token,'dev_test');assert.equal(redirect,'/');
- }catch(e){console.error(e);process.exitCode=1}},20);
+assert.equal(clean, '/enroll');
+assert.match(el('address').textContent, /http:\/\/example/);
+assert.equal(calls.length, 0);
+assert.equal(redirect, '');
+el('join').onclick().then(() => {
+  assert.deepEqual(calls, [{url: '/api/devices/restore', body: {token: 'dev_test'}}]);
+  assert.equal(saved.any_owner_device_token, 'dev_test');
+  assert.equal(redirect, '/');
+}).catch(error => { console.error(error); process.exitCode = 1; });
 '''
         result = subprocess.run(['node','-e',script], cwd=root, capture_output=True, text=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

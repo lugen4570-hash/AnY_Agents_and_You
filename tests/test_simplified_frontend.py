@@ -342,7 +342,7 @@ vm.runInContext(harnessJs,ctx);
   const choose = type => mbox.querySelector('[data-connection-type="'+type+'"]').onclick();
   const back = () => getNode('connWizardBack').onclick();
   await ctx.startConnectionWizard();
-  assert.match(modalHtml, /用户接入.*Harness 接入/);
+  assert.match(modalHtml, /邀请加入会话.*Harness 接入/);
   assert.doesNotMatch(modalHtml, /我的设备/);
   choose('user');
   assert.ok(hasId('connGuestGenerate'));
