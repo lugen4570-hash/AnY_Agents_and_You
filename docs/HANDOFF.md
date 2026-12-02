@@ -4,6 +4,9 @@
 
 - 桌面左下角可打开「登录 AnY 账号」或「账号与同步」。官网账号页支持直接登录和扫码登记，手机可以查看并下线其他设备。登录支持 Google、Microsoft、GitHub 和邮箱验证码。本地协作仍可免登录，桌面可选同步主题与语言。
 - 2026-12-02 官方 Supabase `any-cloud` 已部署第 3 版，在线能力接口已返回四个登录入口及扫码登记。手机工作区访问仍由主机连接授权提供，账号到工作区的跨网中继待实现。[云账号行为与验证](CLOUD_ACCOUNT.md)
+- 用本地 Python 后台、Deno 函数、PostgreSQL 和 Chrome 跑通三种 OAuth、邮箱验证码、直接登录、扫码同账号核验、设备相互下线、偏好同步与撤销后的隔离。线上验证三种 OAuth 的桌面与手机入口均可跳转至服务商，未登录设备列表返回 HTTP 401。用移动视口打开实际官网账号页，四种登录方式正常显示。新版 Edge Function 仍待实体手机及真实账号完成登录回调复验。[手机账号页](https://lugen4570-hash.github.io/AnY_Agents_and_You/pair-device.html)
+- Windows 构建源码为 `752fb1c26f5c035d32d054b71af4f47d8d433d6d`。Windows 回归、静态检查、Electron 启动和恢复、安装与卸载运行保护、数据保留检查通过。生产布局的未签名安装包通过从 2.8.54 覆盖升级检查。七项附件上传后复核大小和 SHA-256，重新下载核对全部附件并检验三个 ZIP 的 CRC 和包内资源。本机已下载 2.8.55，隔离启动并正常退出便携版，确认默认可连接官方账号服务。本机已有 AnY 实例在运行，正式安装目录仍为 2.8.53。[Windows 构建](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/46862046583) · [覆盖升级与发布](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/46863360969) · [GitHub Release](https://github.com/lugen4570-hash/AnY_Agents_and_You/releases/tag/v2.8.55-unsigned-windows)
+- 官网提交 `a2f4b0659c85fc40bda4d8f123167e0bcad95652` 已部署。首页、更新清单、下载清单与两个实际下载文件均核对通过。安装版为 154803368 字节，SHA-256 为 `4bb31442adf86526666a2100e6c07daba5e1332925d4e9e15a8f9ac6219e1e4f`。便携版为 13656780 字节，SHA-256 为 `d93bbc4d25555791cb005f3ddeac9f4318225a41675b84d9655b1d57d1d474b9`。[Pages 部署](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/46863794050)
 
 ## AnY 2.8.54 Windows 桌面界面重作与应用内更新
 

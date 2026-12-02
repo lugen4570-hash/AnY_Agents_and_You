@@ -386,6 +386,13 @@ runpy.run_path('roundtable.py', run_name='__main__')
   const standaloneDevices = await mobile('devices', {}, standaloneLogin.token);
   assert.equal(standaloneDevices.devices.length, 2);
   assert.equal(standaloneDevices.devices.find(row => row.current).name, standalone.name);
+  const otherPhone = { ...standalone, installation: randomUUID(), name: '备用手机' };
+  assert.ok((await mobile('email_send', otherPhone)).ok);
+  const otherLogin = await mobile('email_verify', { ...otherPhone, code: otp });
+  assert.equal(otherLogin.account, cloudAccount);
+  assert.ok((await mobile('revoke', { id: otherPhone.installation }, standaloneLogin.token)).ok);
+  assert.equal((await mobile('session', {}, otherLogin.token)).error, 'signed_out');
+  assert.deepEqual(await mobile('session', {}, standaloneLogin.token), { ok: true });
   assert.ok((await mobile('logout', {}, standaloneLogin.token)).ok);
 
   const racePair = await issuePairing();

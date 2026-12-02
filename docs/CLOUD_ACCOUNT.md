@@ -39,7 +39,7 @@ http://127.0.0.1:8765/cloud/oauth/callback/*
 
 ## Supabase 部署
 
-官方客户端和官网使用 AnY 的 Supabase 项目。官方项目默认开放账号预览和手机配对，设置 `ANY_CLOUD_SUPABASE_AUTH_ENABLED=0` 可以暂停新登录和扫码登记。其他项目默认关闭登录入口。独立测试时应用 `supabase/migrations/`，部署 `any-cloud`，根据下表配置函数。本机通过 `ANY_TEST_CLOUD_URL` 覆盖官方地址，空值关闭云入口。账号、会话和偏好表在私有 schema，API RPC 只对服务角色开放。
+官方客户端和官网使用 AnY 的 Supabase 项目。官方项目默认开放账号预览和手机配对，设置 `ANY_CLOUD_SUPABASE_AUTH_ENABLED=0` 可以暂停新登录和手机账号页接口。桌面上已有会话仍可管理云设备。其他项目默认关闭登录入口。独立测试时应用 `supabase/migrations/`，部署 `any-cloud`，根据下表配置函数。本机通过 `ANY_TEST_CLOUD_URL` 覆盖官方地址，空值关闭云入口。账号、会话和偏好表在私有 schema，API RPC 只对服务角色开放。
 
 | 测试配置 | 放置位置 |
 | --- | --- |
@@ -81,7 +81,7 @@ node tests/cloud_account_integration.mjs
 
 2026-12-01 至 12-02 在 Windows 默认浏览器分别实测 Google、Microsoft 和 GitHub 授权，Supabase 返回的授权码通过 PKCE 换取会话。Google 的一次拒绝授权回调也已识别为取消。自定义 SMTP 已实际投递到测试邮箱，Outlook 收到的八位验证码已通过 Supabase Auth 验证；真实服务上的错误验证码也被拒绝。这些验证覆盖到 Supabase Auth，尚未通过新版 `any-cloud` 在线验证 AnY 云设备登记、偏好同步或真实过期验证码。
 
-账号设备配对已通过本地浏览器联调。手机 OAuth 使用配对页的 HTTPS 回调，桌面 OAuth 使用本机环回地址。2026-12-02 线上项目已应用账号身份和设备配对迁移。实体手机登录与扫码仍待实测。
+账号设备配对已通过本地浏览器联调。手机 OAuth 使用账号页的 HTTPS 回调，桌面 OAuth 使用本机环回地址。2026-12-02 线上项目已应用账号身份和设备配对迁移，`any-cloud` 第 3 版通过手机与桌面 OAuth 跳转检查。2.8.55 便携版和官网账号页均通过官方默认入口检查。新版 Edge Function 的真实账号回调、实体手机登录与扫码仍待实测。[2.8.55 发布验证](HANDOFF.md#any-2855-云账号预览)
 
 联调时，先用同一个已验证邮箱登录，登记一台设备并开启偏好同步。分别用同一 Supabase 用户下已关联的 Google、Microsoft 和 GitHub 登录，核对 Auth Users 中的用户 UUID、AnY 设备列表与偏好。使用第二台设备核对下线，再验证本地打开工作区。分别验证错误邮件码、超过配置有效期的邮件码，以及在服务商授权页拒绝的回调。 [Supabase 身份关联](https://supabase.com/docs/guides/auth/auth-identity-linking)
 
