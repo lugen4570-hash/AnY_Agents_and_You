@@ -377,6 +377,17 @@ runpy.run_path('roundtable.py', run_name='__main__')
   assert.equal((await mobile('session', {}, mobileLogin.token)).error, 'signed_out');
   assert.equal((await first.call('session')).account, cloudAccount);
 
+  assert.equal((await mobile('capabilities')).email, true);
+  assert.equal((await mobile('devices')).error, 'signed_out');
+  const standalone = { ...consent, email: linkedEmail, installation: randomUUID(), name: '直接登录手机' };
+  assert.ok((await mobile('email_send', standalone)).ok);
+  const standaloneLogin = await mobile('email_verify', { ...standalone, code: otp });
+  assert.equal(standaloneLogin.account, cloudAccount);
+  const standaloneDevices = await mobile('devices', {}, standaloneLogin.token);
+  assert.equal(standaloneDevices.devices.length, 2);
+  assert.equal(standaloneDevices.devices.find(row => row.current).name, standalone.name);
+  assert.ok((await mobile('logout', {}, standaloneLogin.token)).ok);
+
   const racePair = await issuePairing();
   const verifier = 'a'.repeat(64);
   const oauthPair = { pairing: racePair, ...consent, name: 'OAuth 手机', verifier };
@@ -450,8 +461,7 @@ runpy.run_path('roundtable.py', run_name='__main__')
       for (const [index, page] of pages.entries()) {
         await page.goto([first, second][index].base);
         await page.locator('#accountBtn').click();
-        await page.locator('#openSettingsBtn').click();
-        await page.locator('[data-settings-tab="cloud"]').click();
+        await page.locator('#openCloudAccountBtn').click();
         await page.locator('[data-enable-sync]').click();
         await page.getByText('已恢复云端偏好。').waitFor({ state: 'visible' });
         assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
@@ -468,6 +478,8 @@ runpy.run_path('roundtable.py', run_name='__main__')
       await phone.getByLabel('设备名称', { exact: true }).fill('浏览器联调手机');
       await phone.getByRole('button', { name: '使用 GitHub 登录' }).click();
       await phone.getByText('此设备已添加。回到电脑可刷新设备列表。').waitFor();
+      await phone.getByRole('heading', { name: '我的设备' }).waitFor();
+      await phone.getByText('浏览器联调手机（当前设备）', { exact: true }).waitFor();
       await pageA.getByRole('button', { name: '刷新设备列表' }).click();
       await pageA.getByText('浏览器联调手机', { exact: true }).waitFor();
       const hostLink = await (await fetch(first.base + '/api/devices/link', {
@@ -495,7 +507,13 @@ runpy.run_path('roundtable.py', run_name='__main__')
       })).status, 200);
       await hostPage.close();
       await phone.reload();
-      await phone.getByText('请用手机相机扫描电脑上').waitFor();
+      await phone.getByText('请选择登录方式。', { exact: true }).waitFor();
+      await phone.locator('#consent').check();
+      await phone.getByRole('button', { name: '使用 GitHub 登录' }).click();
+      await phone.getByText('此设备已登录 AnY 云账号。').waitFor();
+      await phone.getByRole('heading', { name: '我的设备' }).waitFor();
+      await phone.getByRole('button', { name: '退出此设备的云账号' }).click();
+      await phone.getByText('已退出此设备的云账号。').waitFor();
       await phoneContext.close();
       await pageB.route(apiPath, route => route.abort());
       await pageB.locator('[data-settings-tab="general"]').click();

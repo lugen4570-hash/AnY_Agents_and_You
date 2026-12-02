@@ -2,6 +2,8 @@ const env = (key: string) => Deno.env.get(key) || "";
 const supabase = env("SUPABASE_URL");
 const service = env("SUPABASE_SERVICE_ROLE_KEY");
 const anon = env("SUPABASE_ANON_KEY");
+const official = supabase === "https://vyqpldzqagrcmcebrlye.supabase.co";
+const officialPage = "https://lugen4570-hash.github.io/AnY_Agents_and_You/pair-device.html";
 const callback = env("ANY_WECHAT_TEST_CALLBACK_URL");
 const testKey = env("ANY_TEST_KEY");
 const wechatId = env("ANY_WECHAT_TEST_APP_ID");
@@ -9,7 +11,8 @@ const wechatSecret = env("ANY_WECHAT_TEST_APP_SECRET");
 const wechatToken = env("ANY_WECHAT_TEST_CALLBACK_TOKEN");
 const wechat = Boolean(callback && wechatId && wechatSecret && wechatToken);
 const sms = env("ANY_TEST_SMS_ENABLED") === "1";
-const supabaseAuth = env("ANY_CLOUD_SUPABASE_AUTH_ENABLED") === "1" && Boolean(supabase && anon);
+const authFlag = env("ANY_CLOUD_SUPABASE_AUTH_ENABLED");
+const supabaseAuth = Boolean(supabase && anon && (authFlag ? authFlag === "1" : official));
 const oauthProviders = ["google", "azure", "github"];
 const loopbackCallback = /^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/cloud\/oauth\/callback\/[\w-]{43}$/;
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -19,14 +22,16 @@ const phonePattern = /^\+[1-9]\d{7,14}$/;
 const consentVersion = "2026-11-test";
 const pairPage = (() => {
   try {
-    const url = new URL(env("ANY_CLOUD_PAIR_PAGE"));
+    const url = new URL(env("ANY_CLOUD_PAIR_PAGE") || (official ? officialPage : ""));
     const local = url.protocol === "http:" && url.hostname === "127.0.0.1" && env("ANY_TEST_PORT");
     if ((url.protocol === "https:" || local) && !url.username && !url.password && !url.search && !url.hash) return url;
   } catch { /* Pairing is opt-in. */ }
 })();
 const pairCode = /^[a-f\d-]{72}$/i;
+const mobileEnrollment = new Set(["oauth_start", "oauth_exchange", "email_send", "email_verify"]);
 const mobileActions = new Set(["pair_check", "pair_oauth_start", "pair_oauth_exchange",
-  "pair_email_send", "pair_email_verify", "pair_session", "pair_logout"]);
+  "pair_email_send", "pair_email_verify", "pair_capabilities", "pair_session", "pair_logout",
+  "pair_devices", "pair_rename", "pair_revoke"]);
 const encoder = new TextEncoder();
 const secret = () => crypto.randomUUID() + crypto.randomUUID();
 const json = (data: unknown, status = 200) => Response.json(data, {
@@ -205,7 +210,7 @@ async function handle(req: Request) {
   if (action === "capabilities") {
     return json({ wechat: allowed && wechat, sms: allowed && sms, email: supabaseAuth,
       oauth: supabaseAuth ? oauthProviders : [], pairing: Boolean(supabaseAuth && pairPage),
-      test: true, consent_version: consentVersion });
+      test: !official, consent_version: consentVersion });
   }
   if (action === "pair_create" && supabaseAuth && pairPage) {
     if (!token) return json({ error: "signed_out" }, 401);
@@ -216,9 +221,8 @@ async function handle(req: Request) {
     link.hash = new URLSearchParams({ pairing }).toString();
     return json({ url: link.href, expires: result.expires });
   }
-  let pairing = "";
-  if (mobile && !["session", "logout"].includes(action)) {
-    pairing = field(data, "pairing");
+  const pairing = mobile && (action === "check" || mobileEnrollment.has(action)) ? field(data, "pairing") : "";
+  if (mobile && (pairing || action === "check")) {
     if (!pairCode.test(pairing)) return json({ error: "pair_expired" }, 400);
     const check = await pair("check", "", { pairing });
     if (action === "check" || check.error) return json(check);
@@ -250,7 +254,7 @@ async function handle(req: Request) {
     const email = field(data, "email").trim().toLowerCase();
     if (email.length > 254 || !emailPattern.test(email)) return json({ error: "invalid_request" }, 400);
     if (action === "email_send") {
-      const sent = await auth("otp", { email, create_user: !mobile });
+      const sent = await auth("otp", { email, create_user: !pairing });
       if (sent.status === 429) return json({ error: "auth_wait", retry_after: 60 }, 429);
       return sent.ok ? json({ ok: true, retry_after: 60 }) : json({ error: "email_failed" }, 502);
     }

@@ -38,6 +38,7 @@ _attempt: dict[str, Any] | None = None
 _OAUTH_ACTIONS = ("oauth_start", "oauth_poll", "oauth_cancel")
 _LOGIN_ACTIONS = ("qr_poll", "sms_verify", "email_verify", *_OAUTH_ACTIONS)
 OAUTH_CALLBACK = "/cloud/oauth/callback/"
+_OFFICIAL_ENDPOINT = "https://vyqpldzqagrcmcebrlye.supabase.co/functions/v1/any-cloud"
 
 
 @dataclass
@@ -61,8 +62,7 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 def endpoint() -> str:
-    # Test deployments opt in. A production endpoint is intentionally unset.
-    raw = os.environ.get("ANY_TEST_CLOUD_URL", "").rstrip("/")
+    raw = os.environ.get("ANY_TEST_CLOUD_URL", _OFFICIAL_ENDPOINT).rstrip("/")
     try:
         url = urlsplit(raw)
         local = url.hostname in ("localhost", "127.0.0.1", "::1")
@@ -109,7 +109,7 @@ def _call(url: str, payload: dict[str, Any], token: str):
     if token:
         headers["Authorization"] = "Bearer " + token
     test = os.environ.get("ANY_TEST_CLOUD_KEY")
-    if test:
+    if test and os.environ.get("ANY_TEST_CLOUD_URL") and url != _OFFICIAL_ENDPOINT:
         headers["X-AnY-Test-Key"] = test
     request = Request(url, json.dumps(payload).encode(), headers, method="POST")
     try:

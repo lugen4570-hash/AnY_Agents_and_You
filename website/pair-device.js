@@ -12,7 +12,7 @@
     device_limit: '已达到登录设备上限。请先在电脑上将一台设备下线。',
     invalid_code: '验证码错误或已过期，请核对后再试。',
     invalid_callback: '登录授权已失效，请重新选择登录方式。',
-    email_failed: '验证码未发送。请核对邮箱是否与电脑账号一致，再试一次。',
+    email_failed: '验证码未发送，请核对邮箱后再试。',
     auth_wait: '请求过于频繁，请稍后再试。',
     channel_unavailable: '设备配对暂未开放，请稍后再试。',
     cloud_unavailable: '暂时无法连接 AnY，请检查网络后重试。',
@@ -22,6 +22,9 @@
   const signIn = get('sign-in');
   const methods = get('methods');
   const logout = get('logout');
+  const accountDevices = get('account-devices');
+  const list = get('devices');
+  const refresh = get('refresh-devices');
   const name = get('device-name');
   const agreed = get('consent');
   const email = get('email');
@@ -56,21 +59,71 @@
   }
 
   async function check() {
-    const result = await api('check', { pairing });
-    signIn.hidden = !result.ok;
-    if (result.ok) output.textContent = '配对码有效，请选择登录方式。';
-    else showError(result.error);
+    if (pairing) {
+      const result = await api('check', { pairing });
+      if (!result.ok) return showError(result.error);
+    }
+    const caps = await api('capabilities');
+    if (caps.error) return showError(caps.error);
+    for (const button of methods.querySelectorAll('[data-provider]')) {
+      button.hidden = !caps.oauth?.includes(button.dataset.provider);
+    }
+    get('email-form').closest('details').hidden = !caps.email;
+    signIn.hidden = !caps.email && !caps.oauth?.length;
+    output.textContent = signIn.hidden ? messages.channel_unavailable
+      : pairing ? '配对码有效，请选择登录方式。' : '请选择登录方式。';
   }
 
-  function finish(result) {
+  async function loadDevices() {
+    const result = await api('devices', {}, token);
+    if (result.error === 'signed_out') {
+      clearSession();
+      return check();
+    }
+    if (!Array.isArray(result.devices)) return showError(result.error);
+    list.replaceChildren();
+    for (const device of result.devices) {
+      const item = document.createElement('li');
+      const label = document.createElement('span');
+      label.textContent = device.name + (device.current ? '（当前设备）' : '');
+      item.append(label);
+      if (!device.current) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = '下线';
+        button.setAttribute('aria-label', '下线 ' + device.name);
+        button.onclick = () => void run(async () => {
+          const removed = await api('revoke', { id: device.id }, token);
+          if (!removed.ok) return showError(removed.error);
+          output.textContent = '设备已下线。';
+          await loadDevices();
+        });
+        item.append(button);
+      }
+      list.append(item);
+    }
+  }
+
+  function clearSession() {
+    localStorage.removeItem(keys.token);
+    token = '';
+    logout.hidden = true;
+    accountDevices.hidden = true;
+    list.replaceChildren();
+  }
+
+  async function finish(result) {
     if (!result.token) return showError(result.error);
     localStorage.setItem(keys.token, result.token);
     token = result.token;
+    const paired = Boolean(pairing);
     sessionStorage.removeItem(keys.pairing);
     pairing = '';
     signIn.hidden = true;
     logout.hidden = false;
-    output.textContent = '此设备已添加。回到电脑可刷新设备列表。';
+    accountDevices.hidden = false;
+    output.textContent = paired ? '此设备已添加。回到电脑可刷新设备列表。' : '此设备已登录 AnY 云账号。';
+    await loadDevices();
   }
 
   function enrollment() {
@@ -82,9 +135,10 @@
   async function run(task) {
     methods.disabled = true;
     logout.disabled = true;
+    refresh.disabled = true;
     try { await task(); }
     catch (_) { output.textContent = '无法保存登录状态。请在允许网站存储数据的浏览器中重试。'; }
-    finally { methods.disabled = false; logout.disabled = false; }
+    finally { methods.disabled = false; logout.disabled = false; refresh.disabled = false; }
   }
 
   const hex = bytes => Array.from(bytes, value => value.toString(16).padStart(2, '0')).join('');
@@ -128,14 +182,13 @@
     })));
   };
 
+  refresh.onclick = () => void run(loadDevices);
   logout.onclick = () => void run(async () => {
     const result = await api('logout', {}, token);
     if (!result.ok && result.error !== 'signed_out') return showError(result.error);
-    localStorage.removeItem(keys.token);
-    token = '';
-    logout.hidden = true;
-    if (pairing) await check();
-    else output.textContent = '已退出此设备的云账号。';
+    clearSession();
+    await check();
+    if (!signIn.hidden && !pairing) output.textContent = '已退出此设备的云账号。';
   });
 
   void run(async () => {
@@ -144,18 +197,21 @@
     token = localStorage.getItem(keys.token);
     if (pairingFromLink) sessionStorage.setItem(keys.pairing, pairingFromLink);
     pairing = sessionStorage.getItem(keys.pairing) || '';
+    if (pairing) get('account-intro').textContent = '请登录与电脑相同的 AnY 账号。';
     const attempt = JSON.parse(sessionStorage.getItem(keys.oauth) || 'null');
     sessionStorage.removeItem(keys.oauth);
     if (token) {
       const result = await api('session', {}, token);
       if (result.error !== 'signed_out') {
         logout.hidden = false;
-        if (result.ok) output.textContent = pairing ? '此设备已有账号登录。若要重新配对，请先退出。' : '此设备已登录 AnY 云账号。';
-        else showError(result.error);
+        if (result.ok) {
+          output.textContent = pairing ? '此设备已有账号登录。若要重新配对，请先退出。' : '此设备已登录 AnY 云账号。';
+          accountDevices.hidden = false;
+          await loadDevices();
+        } else showError(result.error);
         return;
       }
-      localStorage.removeItem(keys.token);
-      token = '';
+      clearSession();
     }
     if ((callback.has('code') || callback.has('error')) && attempt?.pairing === pairing) {
       name.value = attempt.name;
@@ -172,7 +228,6 @@
       if (!signIn.hidden) output.textContent = '登录授权未完成，请重新选择登录方式。';
       return;
     }
-    if (pairing) await check();
-    else output.textContent = '请用手机相机扫描电脑上「我的设备」中的配对二维码。';
+    await check();
   });
 })();

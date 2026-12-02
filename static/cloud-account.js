@@ -54,7 +54,19 @@
     caps && (caps.signed_in = false);
     status = signedOutMessage = message;
     closeSocket();
+    updateAccountMenu();
     if (currentView()) render();
+  }
+
+  function updateAccountMenu() {
+    const entry = document.getElementById('openCloudAccountBtn');
+    if (!entry) return;
+    entry.hidden = !caps?.enabled;
+    if (!caps?.enabled) return;
+    const active = Boolean(session);
+    entry.textContent = active ? '账号与同步' : '登录 AnY 账号';
+    document.getElementById('accountName').textContent = active ? 'AnY 账号' : '本机用户';
+    document.getElementById('accountAvatar').textContent = active ? 'A' : '本';
   }
 
   async function api(action, data = {}) {
@@ -133,6 +145,7 @@
     }
     session = next;
     caps.signed_in = true;
+    updateAccountMenu();
     watchSession(next);
     return true;
   }
@@ -508,7 +521,8 @@
       return;
     }
     if (session) {
-      pane.innerHTML = '<p class="hint">测试环境</p><section class="settings-group"><h4>我的设备</h4><p class="hint" data-device-limit></p>'
+      pane.innerHTML = (caps.test ? '<p class="hint">测试环境</p>' : '')
+        + '<section class="settings-group"><h4>我的设备</h4><p class="hint" data-device-limit></p>'
         + (caps.pairing ? '<div class="cloud-actions"><button type="button" data-pair-create>添加设备</button>'
           + '<button type="button" data-refresh-devices>刷新设备列表</button></div><div class="cloud-pairing" data-pair-output></div>' : '')
         + '<form class="cloud-actions" data-device-name><label>此设备名称<input name="name" maxlength="60" required></label>'
@@ -602,6 +616,7 @@
       return;
     }
     caps = ready;
+    updateAccountMenu();
     if (ready.signed_in) await verifySession();
     if (pane === element && currentView()) render();
   }
@@ -620,6 +635,7 @@
       void api('capabilities').then(result => {
         if (result.enabled && !caps) {
           caps = result;
+          updateAccountMenu();
           void tick();
         }
       });

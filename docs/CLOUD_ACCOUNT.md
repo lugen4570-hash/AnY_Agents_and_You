@@ -1,6 +1,6 @@
-# AnY 云账号与偏好同步测试
+# AnY 云账号、设备管理与偏好同步
 
-设置中的「账号与同步」是可选功能。本地协作、项目、会话及已有远程控制连接继续使用原有流程。云账号服务目前只接入测试部署。
+登录入口位于桌面左下角的账户菜单，也可以从官网打开手机账号页。使用同一账号可在电脑和手机上查看、下线已登录的设备。桌面还支持扫码登记、设备命名和可选的外观及语言同步。本地协作可以免登录使用。[手机账号页](https://lugen4570-hash.github.io/AnY_Agents_and_You/pair-device.html)
 
 ## 已实现的范围
 
@@ -9,7 +9,7 @@
 - 四个入口都以 Supabase Auth 返回的用户 UUID 归属同一个 AnY 云账号。只要 Supabase 已把这些身份关联到同一用户，设备列表和偏好就会复用。旧微信、手机测试身份继续使用原有账号，云登录与工作区配对凭据分别校验。
 - 旧配置仍可测试微信扫码和短信登录。已登录的测试微信账号可以绑定未被占用的测试手机号。启用四个新入口的设置页使用新的登录选项。
 - 每份本地数据目录保存一个随机 UUID 和可修改的设备名，服务端默认允许同一账号登录 3 台设备。新登录会轮换同一设备的旧会话。正式通道上线后还需另行确认设备上限策略。
-- 配置手机配对页后，电脑可在「我的设备 → 添加设备」生成一次性二维码。手机扫码后用相同云账号登录，登记为独立设备，电脑可刷新列表或单独将它下线。授权工作区另走「连接我的主机」。
+- 电脑可在「我的设备 → 添加设备」生成一次性二维码。手机扫码后以相同云账号登记，或者直接从官网登录。两端都能刷新设备列表或将另一台设备下线。目前访问工作区仍使用「连接我的主机」授权和可到达的主机地址。账号跨网中继待实现。
 - 单台设备撤销后，所有读取、写入及同步都要重新通过服务端会话校验。Realtime 广播只发送会话状态变化的通知，客户端收到后重新校验。断网重连、窗口聚焦及周期性检查也会重新校验。
 - 用户明确开启后才同步外观主题、界面语言。新设备优先恢复已有云偏好，首次启用时从当前设备初始化。设备修改不同字段时会自动合并，同一字段有冲突时由用户选保留哪份。断网期间的待同步项以账号为范围保存在本地。
 - 本地请求只会转交明确列出的云账号字段，数据库再次验证偏好字段和值。模型密钥、客户端访问令牌、本机路径、会议正文和附件留在本机。云账号本身使用单独的会话凭据，服务端只保存其摘要。
@@ -37,14 +37,14 @@ https://vyqpldzqagrcmcebrlye.supabase.co/auth/v1/callback
 http://127.0.0.1:8765/cloud/oauth/callback/*
 ```
 
-## 接入 Supabase 测试环境
+## Supabase 部署
 
-在获准接入的测试环境按顺序应用 `supabase/migrations/`，部署新版 `any-cloud`，在 Edge Function 环境设 `ANY_CLOUD_SUPABASE_AUTH_ENABLED=1`。本机启动前把 `ANY_TEST_CLOUD_URL` 指向该测试函数。账号、会话和偏好表在私有 schema，API RPC 只对服务角色开放。旧微信和短信夹具的密钥仅用于原有的测试通道。
+官方客户端和官网使用 AnY 的 Supabase 项目。官方项目默认开放账号预览和手机配对，设置 `ANY_CLOUD_SUPABASE_AUTH_ENABLED=0` 可以暂停新登录和扫码登记。其他项目默认关闭登录入口。独立测试时应用 `supabase/migrations/`，部署 `any-cloud`，根据下表配置函数。本机通过 `ANY_TEST_CLOUD_URL` 覆盖官方地址，空值关闭云入口。账号、会话和偏好表在私有 schema，API RPC 只对服务角色开放。
 
 | 测试配置 | 放置位置 |
 | --- | --- |
 | `ANY_CLOUD_SUPABASE_AUTH_ENABLED=1` | 测试环境 Edge Function 密钥，配置好四个 Auth provider 后开启 |
-| `ANY_CLOUD_PAIR_PAGE` | 手机配对页的完整 HTTPS 地址。填写后才显示添加设备入口 |
+| `ANY_CLOUD_PAIR_PAGE` | 手机账号页的完整 HTTPS 地址。其他项目填写后才开放手机端 |
 | `ANY_TEST_KEY` | Edge Function 密钥，设为随机 32 字符以上 |
 | `ANY_WECHAT_TEST_APP_ID`、`ANY_WECHAT_TEST_APP_SECRET`、`ANY_WECHAT_TEST_CALLBACK_TOKEN` | Edge Function 密钥，仅用公众号测试号 |
 | `ANY_WECHAT_TEST_CALLBACK_URL` | 测试回调公网 HTTPS URL，以 `/any-cloud/wechat` 结尾 |
@@ -81,7 +81,7 @@ node tests/cloud_account_integration.mjs
 
 2026-12-01 至 12-02 在 Windows 默认浏览器分别实测 Google、Microsoft 和 GitHub 授权，Supabase 返回的授权码通过 PKCE 换取会话。Google 的一次拒绝授权回调也已识别为取消。自定义 SMTP 已实际投递到测试邮箱，Outlook 收到的八位验证码已通过 Supabase Auth 验证；真实服务上的错误验证码也被拒绝。这些验证覆盖到 Supabase Auth，尚未通过新版 `any-cloud` 在线验证 AnY 云设备登记、偏好同步或真实过期验证码。
 
-账号设备配对已通过本地浏览器联调。手机 OAuth 使用配对页的 HTTPS 回调，桌面 OAuth 继续走环回地址。2026-12-02 官网已部署配对页，Windows 2.8.52 安装包含客户端代码。新版云函数、数据库迁移和手机回调尚待测试部署，安装包默认关闭云账号测试入口。实体手机扫码及跨网联调待完成。[2.8.52 发布记录](HANDOFF.md#any-2852-windows-官网更新)
+账号设备配对已通过本地浏览器联调。手机 OAuth 使用配对页的 HTTPS 回调，桌面 OAuth 使用本机环回地址。2026-12-02 线上项目已应用账号身份和设备配对迁移。实体手机登录与扫码仍待实测。
 
 联调时，先用同一个已验证邮箱登录，登记一台设备并开启偏好同步。分别用同一 Supabase 用户下已关联的 Google、Microsoft 和 GitHub 登录，核对 Auth Users 中的用户 UUID、AnY 设备列表与偏好。使用第二台设备核对下线，再验证本地打开工作区。分别验证错误邮件码、超过配置有效期的邮件码，以及在服务商授权页拒绝的回调。 [Supabase 身份关联](https://supabase.com/docs/guides/auth/auth-identity-linking)
 

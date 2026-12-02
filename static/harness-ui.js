@@ -2308,6 +2308,8 @@
 
   const openSettingsBtn = document.getElementById('openSettingsBtn');
   if (openSettingsBtn) openSettingsBtn.onclick = () => openAppSettings('general');
+  const openCloudAccountBtn = document.getElementById('openCloudAccountBtn');
+  if (openCloudAccountBtn) openCloudAccountBtn.onclick = () => openAppSettings('cloud');
 
   const sideTabs = document.getElementById('sideTabs');
   if (sideTabs) {
