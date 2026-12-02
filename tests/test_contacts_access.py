@@ -78,6 +78,28 @@ class Contacts(unittest.TestCase):
             discover.assert_called_once()
             hosts.assert_called_once()
 
+    def test_retired_model_contact_is_skipped_and_add_is_rejected(self):
+        spec = {"id": "legacy-model", "driver": "http", "http_protocol": "_".join(("openai", "chat")),
+                "endpoint": "https://models.example.test/v1", "token": "legacy-secret",
+                "default": ["review-model", ""], "enabled": True}
+        status, result = call("/api/agents/add", {"spec": spec}, owner=True)
+        self.assertEqual(status, 400)
+        self.assertIn("已取消", result["error"])
+        path = Path(DATA, "agents.d", "legacy-model.json")
+        self.assertFalse(path.exists())
+
+        path.write_text(json.dumps(spec, ensure_ascii=False), encoding="utf-8")
+        try:
+            status, data = call("/api/agents?reload=1", owner=True)
+            self.assertEqual(status, 200)
+            self.assertNotIn("legacy-model", {row["id"] for row in data["agents"]})
+            self.assertTrue(any("已取消" in error for error in data["errors"]))
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8")), spec)
+        finally:
+            if path.exists():
+                path.unlink()
+            registry.load()
+
     def test_project_creation_and_members_at_creation(self):
         status, data = call("/api/projects/new", {"name": "示例项目", "workdir": DATA}, owner=True)
         self.assertEqual(status, 200)
@@ -325,56 +347,26 @@ class Contacts(unittest.TestCase):
         finally:
             registry.remove_agent("sourcebot")
 
-    def test_external_discussion_requires_both_grants_and_keeps_owner_context_private(self):
-        ok, error = registry.save_agent({"id": "public-model", "driver": "http", "http_protocol": "openai_chat",
-                                         "endpoint": "https://models.example.test/v1", "token": "test-key",
-                                         "default": ["review-model", ""], "enabled": True})
-        self.assertTrue(ok, error)
-        try:
-            room = self.other
-            room.add_message("你", "入房之前的内容")
-            self.assertTrue(room.set_mode("work")[0])
-            self.assertTrue(room.set_members(["alice", "bot", "public-model"], {"alice": {"work": True}})[0])
-            room.add_message("bot", "本机 Agent 的私有输出")
-            room.meta["public-model_session"] = "private-session"
-            endpoint = "/api/external/messages?room=" + quote(room.id)
-            with patch.object(R.direct_model, "reply", return_value="公开讨论的回复") as model, \
-                    patch.object(R, "ai_caller") as native:
-                def ask(text):
-                    status, result = call("/api/post", {"room": room.id, "text": text}, self.key)
-                    self.assertEqual(status, 200)
-                    return result.get("dispatch_errors")
-
-                self.assertIn("房间未允许", ask("@public-model 第一条")[0]["reason"])
-                self.assertTrue(room.set_members(list(room.ais), {"alice": {"trigger": True, "work": True}})[0])
-                self.assertIn("尚未开放", ask("@public-model 第二条")[0]["reason"])
-                self.assertFalse(room.set_members(list(room.ais), {}, {"bot": True})[0])
-                self.assertTrue(room.set_members(list(room.ais), {"alice": {"trigger": True, "work": True}}, {"public-model": True})[0])
-                self.assertEqual(ask("这是一条普通发言"), [])
-                self.assertIn("尚未开放", ask("@bot 修改文件")[0]["reason"])
-                model.assert_not_called()
-                self.assertEqual(ask("@public-model 请讨论"), [])
-                with room.ai_lock("public-model"):
-                    pass
-                for job in threading.enumerate():
-                    if job.name.endswith("(run_job)"):
-                        job.join(timeout=2)
-                model.assert_called_once()
-                self.assertIn("请讨论", model.call_args.args[1])
-                self.assertNotIn("入房之前的内容", model.call_args.args[1])
-                self.assertNotIn("本机 Agent 的私有输出", model.call_args.args[1])
-                self.assertEqual(room.meta["public-model_session"], "private-session")
-                native.assert_not_called()
-            self.assertFalse(access.permissions(room, "alice")["work"])
-            status, messages = call(endpoint, key=self.key)
+    def test_external_discussion_is_closed_and_legacy_guest_replies_remain_visible(self):
+        room = self.other
+        self.assertTrue(room.set_members(["alice", "bot"], {"alice": {"trigger": True}})[0])
+        self.assertFalse(room.set_members(["alice", "bot"], {"alice": {"trigger": True}}, {"bot": True})[0])
+        with self.assertRaisesRegex(ValueError, "隔离开放"):
+            room.set_contact_policies({}, {"bot": {"accept_users": ["alice"]}})
+        with patch.object(R, "ai_caller") as native:
+            status, result = call("/api/post", {"room": room.id, "text": "@bot 请讨论"}, self.key)
             self.assertEqual(status, 200)
-            visible = [entry["text"] for entry in messages["messages"]]
-            reply = next(entry for entry in messages["messages"] if entry["text"] == "公开讨论的回复")
-            self.assertEqual(reply["role"], "ai")
-            self.assertNotIn("入房之前的内容", visible)
-            self.assertNotIn("本机 Agent 的私有输出", visible)
-        finally:
-            registry.remove_agent("public-model")
+            self.assertIn("尚未开放", result["dispatch_errors"][0]["reason"])
+            native.assert_not_called()
+
+        source = room.add_message("alice", "以前开放讨论的问题")["id"]
+        room.add_message("bot", "历史开放讨论的回复", origin="guest-discussion", source=source)
+        room.add_message("bot", "本机 Agent 的私有输出")
+        status, messages = call("/api/external/messages?room=" + quote(room.id), key=self.key)
+        self.assertEqual(status, 200)
+        visible = [entry["text"] for entry in messages["messages"]]
+        self.assertIn("历史开放讨论的回复", visible)
+        self.assertNotIn("本机 Agent 的私有输出", visible)
 
     def test_share_publishes_only_selected_parts_to_selected_user(self):
         registry.save_agent({"id": "ben", "kind": "user", "driver": "external", "enabled": True})

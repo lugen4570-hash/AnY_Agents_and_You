@@ -26,6 +26,7 @@ ROOM_PATH = re.compile(r"^/api/r/([^/]+)/([a-z/]+)$")
 
 
 class Handler(BaseHTTPRequestHandler):
+    server: ThreadingHTTPServer
     server_version = "AIBridge"
 
     def log_message(self, *a):
@@ -257,6 +258,18 @@ class Handler(BaseHTTPRequestHandler):
     # ---------- GET ----------
     def do_GET(self):
         path, _, qs = self.path.partition("?")
+        if path.startswith("/cloud/oauth/callback/"):
+            from . import cloud_account
+            accepted = (self._is_local_owner()
+                        and self.headers.get("Host") == f"127.0.0.1:{self.server.server_port}"
+                        and cloud_account.accept_oauth_callback(
+                            path.removeprefix(cloud_account.OAUTH_CALLBACK), parse_qs(qs, keep_blank_values=True)))
+            message = "请返回 AnY 查看登录结果。" if accepted else "这次回调无效或已过期。请返回 AnY 检查登录状态。"
+            page = f'<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>AnY 云账号</title><p>{message}</p></html>'
+            return self._send(200 if accepted else 400, page.encode(), "text/html; charset=utf-8", {
+                "Referrer-Policy": "no-referrer",
+                "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
+            })
         q = parse_qs(qs)
         if path == "/api/server/info":
             return self._json(200, {"app": "AI Bridge", "version": VERSION, "api_revision": API_REVISION,
@@ -570,7 +583,7 @@ class Handler(BaseHTTPRequestHandler):
             if not self._is_host_owner():
                 return self._json(403, {"error": "请在运行 AnY 的电脑上管理云账号"})
             from . import cloud_account
-            code, response = cloud_account.handle(data)
+            code, response = cloud_account.handle(data, callback_port=self.server.server_port)
             return self._json(code, response)
         if path == "/api/agents/config":
             from contextlib import ExitStack

@@ -625,13 +625,6 @@ def call(pid, prompt, session_id=None, images=(), mode=None, room=None):
             from . import harness_bridge
             return harness_bridge.call_turn(pid, spec, prompt, session_id, mode, room)
         if channel == channels.HTTP:
-            if spec.get("http_protocol"):
-                from . import direct_model
-                model = room.effective_models(pid)[0] if room is not None else spec["default"][0]
-                try:
-                    return True, direct_model.reply(spec, prompt, model), None, []
-                except ValueError as error:
-                    return False, str(error), None, []
             return call_http(pid, spec, prompt, session_id, images, mode, room)
         if channel == channels.CLI:
             return call_cli(pid, spec, prompt, session_id, images, mode, room)

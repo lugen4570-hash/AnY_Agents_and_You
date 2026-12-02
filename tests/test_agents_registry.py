@@ -63,6 +63,25 @@ class Registry(Base):
         self.assertTrue(any("bad.json" in e for e in registry.ERRORS))
         self.assertTrue(registry.get("fake")["enabled"])
 
+    def test_retired_model_contact_configs_are_skipped_without_migration(self):
+        legacy_protocol = "_".join(("openai", "chat"))
+        raw = {"id": "legacy-model", "driver": "http", "http_protocol": legacy_protocol,
+               "endpoint": "https://models.example.test/v1", "token": "legacy-secret",
+               "token_ref": "legacy-vault-reference", "default": ["review-model", ""], "enabled": True}
+        old_driver = {"id": "old-driver", "driver": "direct", "endpoint": "https://models.example.test/v1"}
+        write_cfg("legacy-model.json", raw)
+        write_cfg("old-driver.json", old_driver)
+        registry.load()
+        self.assertIsNone(registry.get("legacy-model"))
+        self.assertIsNone(registry.get("old-driver"))
+        self.assertNotIn("legacy-model", registry.catalog()["active"])
+        self.assertEqual(json.loads(Path(AGD, "legacy-model.json").read_text(encoding="utf-8")), raw)
+        self.assertEqual(sum(registry.LEGACY_DIRECT_ERROR in error for error in registry.ERRORS), 2)
+        ok, error = registry.save_agent(raw)
+        self.assertFalse(ok)
+        self.assertIn("已取消", error)
+        self.assertEqual(json.loads(Path(AGD, "legacy-model.json").read_text(encoding="utf-8")), raw)
+
     def test_disabled_when_bin_missing(self):
         write_cfg("nobin.json", {"id": "nobin", "driver": "cli", "bin": ["肯定没有这个命令-xyz"]})
         registry.load()
@@ -273,6 +292,33 @@ class Participants(Base):
         self.assertTrue(r.set_participants([])[0])
         self.assertEqual(r.ais, [])
         self.assertFalse(r.set_participants(["不存在的"])[0])
+
+    def test_retired_contact_in_existing_room_degrades_to_unavailable(self):
+        write_cfg("legacy-model.json", {"id": "legacy-model", "driver": "http",
+                                        "endpoint": "http://127.0.0.1:9/callback"})
+        registry.load()
+        room = R.rooms.create("旧直连会话", "", self.wd, participants=["legacy-model"])
+        room.add_message("你", "@legacy-model 以前的问题")
+        R.rooms.unload(room.id)
+
+        write_cfg("legacy-model.json", {"id": "legacy-model", "driver": "http",
+                                        "http_protocol": "_".join(("openai", "chat")),
+                                        "endpoint": "https://models.example.test/v1",
+                                        "token": "legacy-secret", "default": ["review-model", ""]})
+        registry.load()
+        self.assertIsNone(registry.get("legacy-model"))
+        room = R.rooms.get(room.id)
+        self.assertEqual(room.ais, ["legacy-model"])
+        state = room.api_state()
+        self.assertIn("legacy-model", state["participants"])
+        self.assertIn("legacy-model", state["ais"])
+
+        self.seen.clear()
+        dispatch_errors = []
+        self.assertTrue(room.handle_message("你", "@legacy-model 还在吗", dispatch_errors=dispatch_errors))
+        self.assertTrue(self.wait(room, t=1))
+        self.assertNotIn("legacy-model", self.seen)
+        self.assertIn("没有回复权限", dispatch_errors[0]["reason"])
 
     def test_agent_installed_after_room_created(self):
         for f in os.listdir(AGD):

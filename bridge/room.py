@@ -13,7 +13,7 @@ from datetime import datetime
 from typing import Any, Sequence
 from urllib.parse import quote
 
-from . import access, agents, debate, detached_jobs, devices, direct_model, drivers, execution, model_catalog, registry, workspace as ws
+from . import access, agents, debate, detached_jobs, devices, drivers, execution, model_catalog, registry, workspace as ws
 from .common import (AIS, ATT_BASE, LAST_FILE, LOG_DIR, MAX_ATTACH, MAX_IMAGES, MAX_UPLOAD, MEET_DIR, MODES, PROJECT,
                      ROOM_RE, TRASH_DIR, get_logger, in_dir, is_archived, kill_tree, kind_of, mentions, mode_key,
                      norm, now_str, preamble, read_json, ref_safe, safe_title, sanitize_name, write_json)
@@ -250,6 +250,9 @@ class Room:
                 k = secrets.token_urlsafe(18)
                 self.keys[a] = k
                 KEYS[k] = (rid, a)
+        # 联系人定义可能比房间先退役或消失；即使 id 已不在注册表，也补齐每个成员
+        # 的元数据，让旧房间按“不可用”降级展示，而不是在加载或渲染时抛 KeyError。
+        self._ensure_meta_for(self.ais)
         self.closed = False
         self.touched = time.time()
         self._send_allow = set()
@@ -768,14 +771,6 @@ class Room:
         fresh=True：会话刚失效、要按第一次叫重来，即使旧会话还在也带前言并递整份记录。"""
         with self.lock:
             spec = registry.get(ai) or {}
-            if spec.get("http_protocol"):
-                messages = [m for m in self.messages if m.get("text") and m["speaker"] != "系统"
-                            and not m.get("recalled") and not m.get("quiet") and not _hidden_from(m, ai)][-MAX_CONTEXT:]
-                body = "\n\n".join("[%s] %s" % (m["speaker"], m["text"]) for m in messages)
-                prompt = "你是 @%s。请作为房间成员回答下面的对话，仅输出文字。" % ai
-                if self.goal():
-                    prompt += "\n\n房间目标：\n" + self.goal_text()
-                return prompt + "\n\n" + body, len(self.messages) - 1, self.meta["ann_ver"], []
             full = spec.get("context") == "full"
             cp = (self.meta.get("compact_checkpoints") or {}).get(ai)
             cp = cp if isinstance(cp, dict) and cp.get("summary") else None
@@ -1018,7 +1013,7 @@ class Room:
         if guest_discussion is not None and (not isinstance(guest_discussion, dict) or any(
                 pid not in ids or not access.guest_model(pid) or type(value) is not bool
                 for pid, value in guest_discussion.items())):
-            return False, "外部讨论只能开放给本房的直连模型"
+            return False, "当前没有可隔离开放给外部成员的 Agent"
         ok, msg = self.set_participants(ids, permissions, guest_discussion, dispatch_devices)
         if not ok:
             return ok, msg
@@ -1776,23 +1771,6 @@ class Room:
     def device_can_dispatch(self, device_id):
         return device_id in self.meta.get("dispatch_devices", []) and devices.active(device_id)
 
-    def guest_discussion_turn(self, ai, context, spec, source):
-        caller = context.root
-        with self.lock:
-            # End the prompt at the exact post that invoked the model. A queued request
-            # cannot pick up newer tasks or the owner's native session and attachments.
-            messages = [m for m in self.messages[:source + 1]
-                        if not m.get("recalled") and access.visible_message(self, caller, m) and m.get("text")]
-            body = "\n\n".join("[%s] %s" % (m["speaker"], m["text"]) for m in messages[-MAX_CONTEXT:])
-            model = self.effective_models(ai)[0]
-        try:
-            answer = direct_model.reply(spec, "仅根据下面公开的房间对话回答最后一条消息。\n\n" + body, model)
-        except ValueError:
-            answer = "直连模型暂时无法回复，请稍后重试。"
-        with self.lock:
-            if not self.turn_recalled(ai) and ai not in self.state["stopped"] and not access.can_dispatch(self, context, ai):
-                self.add_message(ai, answer, origin="guest-discussion", source=source)
-
     def process_job(self, ai, tag, user=False, *, debate_prompt=None, debate_summary=False, debate_defer=False, job=None, source=None, dispatch=None):
         """叫一次 AI。整个过程持有这个 AI 自己的锁（同一个 AI 永远串行）；增量在拿到锁之后才取快照。"""
         with self.ai_lock(ai):
@@ -1817,7 +1795,6 @@ class Room:
                 if error := access.can_dispatch(self, context, ai):
                     self.system_note("@%s：%s" % (ai, error))
                     return
-                guest_spec = access.guest_model(ai) if context.root != "你" else None
                 mode = access.effective_mode(self, context, ai, "discuss" if debate_prompt else "work" if forced else self.mode())
                 context = context.limited(mode)
                 if not user and not debate_prompt and self.meta.get(ai + "_session") and not self.delta_for(ai)[0]:
@@ -1827,9 +1804,6 @@ class Room:
                 self.turn_dispatch[ai] = context
                 self.live[ai] = {"text": "", "time": "", "since": time.time()}
             try:
-                if guest_spec is not None:
-                    self.guest_discussion_turn(ai, context, guest_spec, source)
-                    return
                 if forced and mode == "work":
                     self.live[ai]["forced_work"] = True
                 wd = self.workdir()

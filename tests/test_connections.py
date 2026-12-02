@@ -127,7 +127,7 @@ class Connections(unittest.TestCase):
     def http_spec(self, path):
         registry.save_agent({'id':'http-test','driver':'http','endpoint':'http://127.0.0.1:%d%s' % (callback.server_address[1], path), 'token':'private-test-secret'})
 
-    def test_http_protocol_probe(self):
+    def test_http_callback_probe(self):
         self.http_spec('/ok')
         self.assertEqual(connections.check('http-test')['state'], 'ready')
         self.assertEqual(Callback.last_auth, 'Bearer private-test-secret')

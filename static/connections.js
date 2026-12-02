@@ -45,12 +45,11 @@ function connectionBaseWarning(base) {
   return '';
 }
 const CONNECTION_TYPES = {
-  mydevice: ['我的设备', '手机、平板或另一台电脑获得完整界面，并以「我」的身份参与。', uiIcon('device')],
+  mydevice: ['连接我的主机', '让手机、平板或另一台电脑通过可达的网络连接这台主机。', uiIcon('device')],
   local: ['本机 Harness', '接入运行在这台设备上的 CLI 或桌面软件。', uiIcon('terminal')],
   external: ['其他设备上的 Harness', '先填写对方能打开的 AnY 地址，再选择那台设备上的 CLI 或桌面端。', uiIcon('device')],
   http: ['HTTP 服务', '填写你自己的 Harness 服务地址，由本应用主动调用并测试回复。', uiIcon('link')],
-  direct: ['API Key 直连', '用服务商提供的 API Key 直接参与文字讨论，无需安装命令行工具。', uiIcon('link')],
-  user: ['用户接入', '生成邀请链接，让其他人以自己的身份加入指定会话。', uiIcon('user')]
+  user: ['邀请加入会话', '生成邀请链接或二维码，让其他人加入指定会话。', uiIcon('user')]
 };
 const DEVICE_LINK_DURATIONS = [
   ['300', '5 分钟'], ['900', '15 分钟'], ['3600', '1 小时'], ['86400', '24 小时'],
@@ -74,6 +73,7 @@ function snapshotConnectionWizard(w) {
     device: w.device,
     detected: w.detected,
     initialContact: w.initialContact,
+    legacyDirect: w.legacyDirect,
     id: w.id,
     base: w.base,
     localChoice: w.localChoice,
@@ -87,7 +87,6 @@ function snapshotConnectionWizard(w) {
     token: w.token,
     form: {...w.form, serviceKey: ''},
     permissions: {...w.permissions},
-    directSaved: w.directSaved ? {...w.directSaved} : undefined,
   };
 }
 function restoreConnectionWizard(snapshot) {
@@ -354,9 +353,9 @@ async function generateDeviceCode(w) {
       + (isLoopbackHost(hostFromUrl(connectionBrowserOrigin()))
         ? '<p class="hint">链接里的地址和你在本机用的 ' + esc(new URL(connectionBrowserOrigin()).host) + ' 不同是正常的：本机入口只给这台电脑用，其他设备走局域网或 Tailscale 入口。</p>'
         : '')
+      + '<div class="connection-link-row"><input id="connDeviceUrl" readonly aria-label="设备接入链接"><button id="connDeviceCopy">复制接入链接</button></div>'
       + (issue ? '<p class="hint connection-base-warning">' + esc(issue) + ' 先换一个设备能打开的地址。</p>'
-               : '<div id="connQr" class="connection-qr" aria-label="设备接入二维码"></div>')
-      + '<input id="connDeviceUrl" readonly aria-label="设备接入链接"><button id="connDeviceCopy">复制接入链接</button>';
+               : '<div id="connQr" class="connection-qr" aria-label="设备接入二维码"></div>');
     document.getElementById('connDeviceUrl').value = data.url || '';
     w.deviceCopied = false;
     document.getElementById('connDeviceCopy').onclick = async event => {
@@ -423,17 +422,14 @@ async function startConnectionWizard(id, type) {
     const contact = CONTACTS.find(a => a.id === id);
     if (contact) {
       w.initialContact = true;
-      w.type = contact.http_protocol === 'openai_chat' ? 'direct' : contact.kind === 'user' ? 'user' : contact.driver === 'external' ? 'external' : contact.driver === 'http' ? 'http' : 'local';
+      w.legacyDirect = contact.http_protocol === 'openai_chat';
+      w.type = contact.kind === 'user' ? 'user' : contact.driver === 'external' ? 'external' : contact.driver === 'http' ? 'http' : 'local';
       w.status = (agCat.connections || {})[id] || null;
+      if (w.legacyDirect) {
+        w.status = {state:'unsupported', label:'API Key 直连已停用', detail:'这个旧联系人使用已取消的 API Key 直连。已有会话和历史消息保留，但不能再验证或新建这种连接。'};
+      }
       w.localChoice = id; w.saved = true; w.step = 2;
       w.permissions = {...w.permissions, ...(contact.default_permissions || {})};
-      if (w.type === 'direct') {
-        w.form.model = contact.default?.[0] || '';
-        const [ok, config] = await connectionGet('/api/agents/config?id=' + encodeURIComponent(id));
-        if (connectionWizard !== w) return;
-        if (ok) w.form.endpoint = config.values.endpoint;
-        w.directSaved = {endpoint:w.form.endpoint || '', model:w.form.model};
-      }
     } else if (w.type) w.step = 2;
     w.info = info;
     w.base = connectionDefaultBase(w.page === 'device' ? 'external' : w.type, info, connectionBrowserOrigin());
@@ -628,8 +624,7 @@ async function scanDesktopHarness(w, force) {
 }
 function connectionNameFields(w) {
   if (w.saved) return '<div class="connection-identity"><b>' + esc((connectionContact(w) || {}).label || w.id) + '</b><small>@' + esc(w.id) + '</small></div>';
-  const direct = w.type === 'direct';
-  return '<label>联系人名称' + (direct ? '（可选）' : '') + '<input id="connName" maxlength="40" placeholder="' + (direct ? '留空使用模型名称' : '例如：我的 Harness') + '" value="' + esc(w.form.label || '') + '"></label><details class="connection-advanced"><summary>高级：自定义联系人 ID</summary><input id="connId" maxlength="24" placeholder="留空自动生成，小写英文和数字" value="' + esc(w.form.id || '') + '"></details>';
+  return '<label>联系人名称<input id="connName" maxlength="40" placeholder="例如：我的 Harness" value="' + esc(w.form.label || '') + '"></label><details class="connection-advanced"><summary>高级：自定义联系人 ID</summary><input id="connId" maxlength="24" placeholder="留空自动生成，小写英文和数字" value="' + esc(w.form.id || '') + '"></details>';
 }
 function connectionArgsMarkup(w) {
   const values = Array.isArray(w.form.args) ? w.form.args : w.form.localDriver === 'acp' ? ['acp'] : ['-p','{prompt}'];
@@ -638,19 +633,19 @@ function connectionArgsMarkup(w) {
 function renderConnectionSetup(w) {
   const title = w.type === 'local' ? '本机 Harness · CLI 端' : w.type === 'external' && !w.initialContact
     ? (w.device === 'remote' ? '其他设备上的 Harness' : '本机 Harness') + (w.memberMode === 'manual' ? ' · 桌面端' : ' · CLI 端')
-    : CONNECTION_TYPES[w.type][0];
+    : w.legacyDirect ? '旧版 API 直连（已停用）' : CONNECTION_TYPES[w.type][0];
   let content = '<h3>' + title + '</h3>';
   if (w.type === 'mydevice') {
-    content += '<p class="hint">个人设备链接可在不同浏览器打开。持有链接的人可使用你的身份，请妥善保管。</p>'
+    content += '<p class="hint">这台主机签发连接凭证。持有链接的人可以你的身份访问这台主机，请只在自己的设备上打开。</p>'
       + '<label>设备名称<input id="connDeviceName" maxlength="40" placeholder="例如：我的 iPhone" value="' + esc(w.form.deviceName || '') + '"></label>'
       + '<label>接入地址<select id="connDeviceBase"></select></label><input id="connDeviceCustomBase" type="url" placeholder="https://example.ts.net" aria-label="自定义接入地址" hidden>'
       + '<p class="hint" id="connDeviceBaseHint"></p>'
       + '<label>链接有效期<select id="connDeviceDuration">' + DEVICE_LINK_DURATIONS.map(([value, label]) =>
         '<option value="' + value + '"' + (value === '2592000' ? ' selected' : '') + '>' + label + '</option>').join('') + '</select></label>'
       + '<label class="contact-pick"><input type="checkbox" id="connDeviceDefaultDispatch"><span>新建会话时默认允许这台设备派活和审批</span></label>'
-      + '<button id="connDeviceCreate" class="pri">生成个人设备链接</button>'
+      + '<button id="connDeviceCreate" class="pri">生成主机连接链接</button>'
       + '<div id="connDeviceResult"></div>'
-      + '<h4>已接入的设备</h4><div id="connDeviceList">正在读取…</div>';
+      + '<h4>已连接本机的设备</h4><div id="connDeviceList">正在读取…</div>';
   } else if (w.type === 'user') {
     w.target = w.target || ((ROOMS.find(r => !r.archived) || {}).id || '__new__');
     if (!w.guestPermissionsReady) {
@@ -677,14 +672,7 @@ function renderConnectionSetup(w) {
     content += '<p><button type="button" id="connCustomHttp">连接自建 Harness 服务</button></p>';
   } else {
     content += connectionNameFields(w);
-    if (w.type === 'direct') {
-      const remote = agCat.local_workspace === false;
-      content += remote ? '<p class="hint">请在运行 AnY 的设备上修改模型连接和 API Key。</p>' :
-        '<label>模型服务地址<input id="connEndpoint" type="url" placeholder="https://api.openai.com/v1" value="' + esc(w.form.endpoint || '') + '"></label>'
-        + '<label>模型名称<input id="connModelName" maxlength="200" placeholder="服务商提供的模型 ID" value="' + esc(w.form.model || '') + '"></label>'
-        + '<label>API Key<input id="connServiceKey" type="password" autocomplete="off" placeholder="' + (w.saved ? '留空使用已保存的 Key' : '粘贴服务商提供的 Key') + '"></label>';
-      content += '<p class="hint">这是文字模型。测试会发一句短消息，可能使用少量额度。加入会话后，讨论文字会发送给该服务商。</p><button id="connCheck" class="pri">测试模型回复</button>';
-    } else if (w.type === 'http') {
+    if (w.type === 'http') {
       content += w.saved ? '<p class="hint">使用此联系人已保存的回调地址和服务密钥。</p>' : '<label>Harness 回调地址<input id="connEndpoint" placeholder="http://127.0.0.1:9100/bridge" value="' + esc(w.form.endpoint || '') + '"></label><label>服务密钥（可选）<input id="connServiceKey" type="password" autocomplete="off" value="' + esc(w.form.serviceKey || '') + '"></label>';
       content += '<p class="hint">测试会向服务发送一条只需简短回复的验证消息，可能消耗少量模型额度，不授予工具或文件权限。</p><button id="connCheck" class="pri">测试连接与回复</button><details class="connection-advanced"><summary>查看服务需要实现的协议</summary><p>接收 POST JSON，其中包含 prompt、speaker、mode、permissions。返回 <code>{"text":"连接成功"}</code>。</p></details>';
     } else {
@@ -700,14 +688,21 @@ function renderConnectionSetup(w) {
         + (w.status && w.status.has_key ? '<button id="connRevoke">撤销现有密钥 / 邀请</button><p class="hint">已有密钥不会再次显示明文；重新生成会使旧密钥和旧邀请失效。</p>' : '') + '<div id="connCredentials"></div>';
     }
   }
-  if (['mydevice', 'user'].includes(w.type)) {
+  if (w.legacyDirect) {
+    content = '<h3>' + title + '</h3>' + connectionNameFields(w)
+      + '<div class="connection-evidence failure"><b>API Key 直连已停用</b><p>这个旧联系人使用已取消的 API Key 直连。已有会话、历史消息和联系人数据都会保留，但不能再验证、编辑或新建这种连接。请改用本机 Harness、其他设备上的 Harness 或 HTTP 服务。</p></div>'
+      + '<div class="btns connection-actions"><button id="connLegacyClose" class="pri">知道了</button></div>';
+  } else if (['mydevice', 'user'].includes(w.type)) {
     content += '<div class="btns connection-actions"><button id="connNext" class="pri">完成</button></div>';
   } else {
-    content += '<div id="connEvidence" class="connection-evidence" aria-live="polite"></div><div class="btns connection-actions">' + (w.type === 'direct' ? '' : '<button id="connLater">稍后验证，先分配会话</button>') + '<button id="connNext" class="pri" disabled>下一步：会话与权限</button></div>';
+    content += '<div id="connEvidence" class="connection-evidence" aria-live="polite"></div><div class="btns connection-actions"><button id="connLater">稍后验证，先分配会话</button><button id="connNext" class="pri" disabled>下一步：会话与权限</button></div>';
   }
   wizardFrame(w, content);
   if (document.getElementById('connLater')) document.getElementById('connLater').onclick = () => advanceConnection(w);
-  document.getElementById('connNext').onclick = () => advanceConnection(w);
+  const nextButton = document.getElementById('connNext');
+  if (nextButton) nextButton.onclick = () => advanceConnection(w);
+  const legacyClose = document.getElementById('connLegacyClose');
+  if (legacyClose) legacyClose.onclick = () => connectionLeaveModal();
   if (w.type === 'mydevice') {
     renderDeviceSetup(w);
   }
@@ -774,12 +769,6 @@ function renderConnectionSetup(w) {
     };
   }
   const check = document.getElementById('connCheck'); if (check) check.onclick = () => checkConnection(w);
-  if (w.type === 'direct') {
-    for (const id of ['connEndpoint','connModelName','connServiceKey']) {
-      const input = document.getElementById(id);
-      if (input) input.oninput = () => updateConnectionEvidence(w);
-    }
-  }
   const generate = document.getElementById('connGenerate'); if (generate) generate.onclick = () => generateConnection(w);
   const revoke = document.getElementById('connRevoke'); if (revoke) revoke.onclick = async () => {
     if (w.busy || !await connConfirm('撤销后，此联系人的现有密钥和邀请立即失效，继续？', {title:'撤销密钥',confirmText:'撤销密钥',danger:true})) return;
@@ -800,7 +789,7 @@ function localAgentChoices() {
 }
 function captureConnectionForm(w) {
   const value = id => { const e = document.getElementById(id); return e ? e.value.trim() : undefined; };
-  for (const [field, id] of Object.entries({label:'connName', id:'connId', localDriver:'connLocalDriver', command:'connCommand', endpoint:'connEndpoint', model:'connModelName', serviceKey:'connServiceKey', deviceName:'connDeviceName'})) {
+  for (const [field, id] of Object.entries({label:'connName', id:'connId', localDriver:'connLocalDriver', command:'connCommand', endpoint:'connEndpoint', serviceKey:'connServiceKey', deviceName:'connDeviceName'})) {
     const v = value(id); if (v !== undefined) w.form[field] = v;
   }
   const args = document.getElementById('connArgs');
@@ -809,19 +798,12 @@ function captureConnectionForm(w) {
 }
 async function saveConnectionContact(w) {
   captureConnectionForm(w);
-  if (w.saved && w.type !== 'direct') return;
-  if (w.saved && !w.form.serviceKey) {
-    if ((w.form.endpoint || '') !== w.directSaved.endpoint || w.form.model !== w.directSaved.model) {
-      throw Error('修改服务地址或模型时，请重新填写 API Key');
-    }
-    return;
-  }
-  if (w.saved) w.form.label = (connectionContact(w) || {}).label;
-  if (w.type === 'direct' && !w.form.label) w.form.label = (w.form.model || '').slice(0, 40);
+  if (w.legacyDirect) throw Error('API Key 直连已停用，不能保存这种连接');
+  if (w.saved) return;
   if (!w.form.label) throw Error('请填写联系人名称');
-  const prefix = w.type === 'user' ? 'person' : w.type === 'local' ? 'agent' : w.type === 'direct' ? 'model' : 'harness';
-  const id = w.saved ? w.id : w.form.id || prefix + '-' + crypto.getRandomValues(new Uint32Array(1))[0].toString(36);
-  if (!w.saved && CONTACTS.some(a => a.id === id)) throw Error('此联系人 ID 已存在，请换一个或从联系人列表继续接入');
+  const prefix = w.type === 'user' ? 'person' : w.type === 'local' ? 'agent' : 'harness';
+  const id = w.form.id || prefix + '-' + crypto.getRandomValues(new Uint32Array(1))[0].toString(36);
+  if (CONTACTS.some(a => a.id === id)) throw Error('此联系人 ID 已存在，请换一个或从联系人列表继续接入');
   const localDrv = w.form.localDriver === 'acp' ? 'acp' : 'cli';
   const spec = {id, label: w.form.label, kind: w.type === 'user' ? 'user' : 'agent', driver: ['user','external'].includes(w.type) ? 'external' : w.type === 'local' ? localDrv : 'http', enabled: true};
   if (w.type === 'local') {
@@ -831,18 +813,7 @@ async function saveConnectionContact(w) {
     spec.bin = [w.form.command]; spec.args = localDrv === 'acp' ? {acp: args} : {base: args}; spec.context = 'full'; delete spec.enabled;
   }
   if (w.type === 'http') { const u = new URL(w.form.endpoint); if (!['http:','https:'].includes(u.protocol)) throw Error('回调地址必须以 http:// 或 https:// 开头'); spec.endpoint = w.form.endpoint; spec.token = w.form.serviceKey || ''; }
-  if (w.type === 'direct') {
-    if (!w.form.endpoint || !w.form.model || !w.form.serviceKey) throw Error('请填写模型服务地址、模型名称和 API Key');
-    Object.assign(spec, {http_protocol:'openai_chat', endpoint:w.form.endpoint, token:w.form.serviceKey, default:[w.form.model, '']});
-  }
   const [ok, j] = await post('/api/agents/add', {spec}); if (!ok) throw Error(j.error || '联系人保存失败');
-  if (w.type === 'direct') {
-    w.directSaved = {endpoint:w.form.endpoint, model:w.form.model};
-    w.status = null;
-    w.form.serviceKey = '';
-    const input = wizardCurrent(w) && document.getElementById('connServiceKey');
-    if (input) input.value = '';
-  }
   w.id = id; w.saved = true; await refreshContacts();
 }
 function setConnectionBusy(w, busy) {
@@ -861,7 +832,7 @@ async function checkConnection(w) {
       await refreshContacts();
     }
     await saveConnectionContact(w); if (!wizardCurrent(w)) return;
-    const box = document.getElementById('connEvidence'); box.textContent = ['http','direct'].includes(w.type) ? '正在等待服务回复…' : '正在验证程序能否启动…';
+    const box = document.getElementById('connEvidence'); box.textContent = w.type === 'http' ? '正在等待服务回复…' : '正在验证程序能否启动…';
     const [ok, j] = await post('/api/contacts/check', {id: w.id}); if (!ok) throw Error(j.error || '验证失败');
     if (!wizardCurrent(w)) return; w.status = j.connection;
     await refreshContacts(); if (!wizardCurrent(w)) return;
@@ -875,10 +846,6 @@ function updateConnectionEvidence(w) {
   if (member && member.standby) status = {state:'connected', label:'MCP 待命中', detail:'已在软件内开启待命模式（'+member.device+'）。'+(member.roundtrip?'任务闭环已验证。':'尚未完成首次任务闭环；心跳只证明通道在线。')+'在会话中 @ 它即可派发任务。执行端按会话选择；离线后需手动切回本机程序。'};
   else if (w.type === 'external' && member && member.automatic) status = {state:'connected', label:'自动响应已连接', detail:'成员设备：'+member.device+'。被 @ 后会自动处理并回复原会话。'};
   else if (w.type === 'external' && status.state === 'connected') status = {...status, label:'消息通道已连接', detail:'可以手动参与；在该软件里输入 /any_standby 或开启成员连接端后，才能自动响应会议室任务。'};
-  const address = document.getElementById('connEndpoint');
-  const dirtyDirect = w.type === 'direct' && address && w.directSaved && (address.value.trim() !== w.directSaved.endpoint
-    || document.getElementById('connModelName').value.trim() !== w.directSaved.model || !!document.getElementById('connServiceKey').value.trim());
-  if (dirtyDirect) status = {state:'unchecked', label:'设置已改动，请重新测试'};
   const good = ['ready','connected'].includes(status.state) && !(w.type === 'external' && w.memberMode !== 'manual' && !(member && member.automatic));
   const extraBtns = [];
   if (member && member.standby) extraBtns.push('<button type="button" id="connStopStandby">停止待命</button>');
@@ -978,7 +945,7 @@ function renderGuestInviteResult(w) {
   if (!box) return;
   const issue = connectionBaseWarning(w.base);
   box.innerHTML = (issue ? '<p class="hint connection-base-warning">' + esc(issue) + ' 先换一个对方能打开的地址。</p>' : '')
-    + '<input id="connGuestUrl" readonly aria-label="邀请链接"><button id="connGuestCopy">复制邀请链接</button>'
+    + '<div class="connection-link-row"><input id="connGuestUrl" readonly aria-label="邀请链接"><button id="connGuestCopy">复制邀请链接</button></div>'
     + (issue ? '' : '<div id="connGuestQr" class="connection-qr" aria-label="邀请二维码"></div>');
   document.getElementById('connGuestUrl').value = w.inviteUrl;
   document.getElementById('connGuestCopy').onclick = async event => { await copyText(w.inviteUrl); event.target.textContent = '已复制'; };
@@ -1080,7 +1047,6 @@ function renderPermissionChoices(w) {
   if (w.type === 'user') {
     return HUMAN_ROOM_PERM_GROUPS.map(g => '<label><input type="checkbox" data-connection-permission="' + g.id + '"' + (w.permissions[g.id] ? ' checked' : '') + '><span>' + esc(g.label) + '<small class="perm-sub">' + esc(g.hint) + '</small></span></label>').join('');
   }
-  if (w.type === 'direct') return '<p class="hint">这个模型只参与房间文字讨论。</p>';
   if (typeof PERM_GROUPS !== 'undefined' && typeof groupPermValue === 'function') {
     return PERM_GROUPS.map(g => '<label><input type="checkbox" data-connection-permission-group="' + g.id + '"' + (groupPermValue(w.permissions, g) ? ' checked' : '') + '><span>' + esc(g.label) + '<small class="perm-sub">' + esc(g.hint) + '</small></span></label>').join('');
   }
@@ -1114,9 +1080,7 @@ async function updateConnectionAssignment(w) {
 async function assignConnection(w) {
   if (w.busy) return;
   const groupBoxes = [...mbox.querySelectorAll('[data-connection-permission-group]')];
-  if (w.type === 'direct') {
-    w.permissions = {read:true,post:true,trigger:false,board:false,files:false,work:false};
-  } else if (groupBoxes.length && typeof expandGroupedPerms === 'function') {
+  if (groupBoxes.length && typeof expandGroupedPerms === 'function') {
     w.permissions = expandGroupedPerms(Object.fromEntries(groupBoxes.map(i => [i.dataset.connectionPermissionGroup, i.checked])));
   } else {
     w.permissions = Object.fromEntries([...mbox.querySelectorAll('[data-connection-permission]')].map(i => [i.dataset.connectionPermission, i.checked]));
@@ -1189,14 +1153,14 @@ function renderDiscoveryModal(disc) {
   const detected = (disc && disc.detected) || [];
   const rows = detected.map(item => {
     const member = ((agCat || {}).members || {})[item.id] || {};
-    const direct = item.level === 'direct';
+    const cliDirect = item.level === 'direct';
     const desktop = item.level === 'mcp' || item.kind === 'desktop' || item.kind === 'both';
     const bridge = item.level === 'bridge';
     const binfo = item.bridge || {};
     const label = bridge
       ? (item.connected ? '桥协议已验证接入' : !binfo.trusted ? '发现桥接 Harness，待信任' : !binfo.paired ? '清单已信任，待配对' : '已配对，待验证')
-      : member.standby ? 'MCP 待命中' : member.automatic ? '自动响应端在线' : direct && item.connected ? 'CLI 已验证' : item.mcp_installed ? 'MCP 已配置，等待待命' : '已检测，待配置';
-    const actions = (direct ? '<button data-disc-config="'+esc(item.id)+'" data-via="'+esc(item.via)+'">配置 CLI</button>' : '')
+      : member.standby ? 'MCP 待命中' : member.automatic ? '自动响应端在线' : cliDirect && item.connected ? 'CLI 已验证' : item.mcp_installed ? 'MCP 已配置，等待待命' : '已检测，待配置';
+    const actions = (cliDirect ? '<button data-disc-config="'+esc(item.id)+'" data-via="'+esc(item.via)+'">配置 CLI</button>' : '')
       + (desktop && item.mcp_host ? '<button data-disc-config="'+esc(item.id)+'" data-via="mcp">配置桌面 / MCP</button>' : '')
       + (bridge && !item.connected ? '<button data-disc-bridge="'+esc(item.id)+'" class="'+(binfo.trusted?'pri':'')+'">' + (binfo.trusted ? '配对接入' : '查看并信任') + '</button>' : '')
       + (item.level === 'unsupported' ? '<span class="hint">暂未适配自动接入</span>' : '');

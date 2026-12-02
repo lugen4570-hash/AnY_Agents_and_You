@@ -19,7 +19,7 @@ r"""参与者注册表：会议室里能有哪些 AI、每一个怎么叫。
 import copy, glob, json, os, re, shutil, threading
 from typing import Any
 
-from . import common, direct_model, pal
+from . import common, pal
 from .common import LOG_DIR, find_executable, get_logger, read_json, resolve_cmd, write_json
 
 _DEFAULT_FIND_EXECUTABLE = find_executable
@@ -34,6 +34,7 @@ SHORTCUT_CACHE_MAX = 128
 ID_RE = re.compile(r"^[a-z][a-z0-9_\-]{0,23}$")
 RESERVED = {"user", "system", "me", "room", "bridge"}
 CANT_MENTION = ("用户", "user")          # @用户 是叫人，不给 agent 用
+LEGACY_DIRECT_ERROR = "API Key 直连模型功能已取消；旧联系人已跳过，配置未被修改"
 
 COLORS = ["#d97757", "#10a37f", "#4285f4", "#a855f7", "#f59e0b", "#06b6d4", "#ec4899", "#84cc16"]
 
@@ -181,6 +182,8 @@ def _norm(raw, idx=0):
     if pid in RESERVED:
         raise ValueError("id %r 是会议室自己用的名字" % pid)
     driver = str(raw.get("driver") or "cli").strip().lower()
+    if driver == "direct":
+        raise ValueError(LEGACY_DIRECT_ERROR)
     if driver not in DRIVER_CAPS:
         raise ValueError("driver 只能是 claude / codex / acp / cli / http / bridge / external，给的是 %r" % driver)
     if raw.get("kind") == "user" and driver != "external":
@@ -243,7 +246,6 @@ def _norm(raw, idx=0):
         "caps": caps,
         "handoff": str(raw.get("handoff") or ""),
         "endpoint": str(raw.get("endpoint") or "").strip(),
-        "http_protocol": str(raw.get("http_protocol") or "").strip(),
         "token": str(raw.get("token") or ""),
         "headers": {str(k): str(v) for k, v in (raw.get("headers") or {}).items()} if isinstance(raw.get("headers"), dict) else {},
         "bridge": copy.deepcopy(raw.get("bridge") or {}) if isinstance(raw.get("bridge"), dict) else {},
@@ -274,18 +276,8 @@ def _norm(raw, idx=0):
             raise ValueError(str(error)) from error
         if spec["bridge"].get("protocol") not in (None, "", harness_bridge.PROTOCOL):
             raise ValueError("bridge.protocol 必须是 " + harness_bridge.PROTOCOL)
-    if spec["http_protocol"]:
-        if driver != "http" or spec["http_protocol"] != direct_model.PROTOCOL:
-            raise ValueError("不支持的模型直连协议")
-        spec["endpoint"] = direct_model.endpoint(spec["endpoint"])
-        spec["token"] = direct_model.key_from_config(raw)
-        model = spec["default"][0].strip()
-        if not model or len(model) > 200 or any(ord(ch) < 32 for ch in model):
-            raise ValueError("请填写服务商提供的模型名称")
-        spec["default"] = [model, ""]
-        spec["models"] = [model]
-        spec["caps"] = dict(DRIVER_CAPS["http"])
-        spec["context"] = "full"
+    if str(raw.get("http_protocol") or "").strip():
+        raise ValueError(LEGACY_DIRECT_ERROR)
     if driver in ("cli", "acp") and not spec["bin"]:
         raise ValueError("driver=%s 得写 bin" % driver)
     for k in ("id", "label"):
@@ -311,7 +303,7 @@ def _norm(raw, idx=0):
     return spec
 
 
-def _read_file(path, *, migrate_key=False):
+def _read_file(path):
     with open(path, encoding="utf-8") as f:
         data = json.load(f)
     if isinstance(data, dict) and isinstance(data.get("agents"), list):
@@ -319,15 +311,6 @@ def _read_file(path, *, migrate_key=False):
     elif isinstance(data, list):
         out = data
     elif isinstance(data, dict) and data.get("id"):
-        if migrate_key and data.get("http_protocol") == direct_model.PROTOCOL and data.get("token"):
-            saved = direct_model.stored_config(data, direct_model.key_from_config(data))
-            try:
-                write_json(path, saved)
-            except Exception:
-                direct_model.discard_saved_key(saved)
-                raise
-            direct_model.discard_saved_key(data)
-            data = saved
         out = [data]
     else:
         raise ValueError("看不懂这个文件的结构（要 {\"agents\": [...]} 或 [ ... ] 或单个对象）")
@@ -388,7 +371,7 @@ def load():
         for where, files in _sources():
             for path in files:
                 try:
-                    for i, raw in enumerate(_read_file(path, migrate_key=(where == "agents.d"))):
+                    for i, raw in enumerate(_read_file(path)):
                         spec = _norm(agent_settings.overlay(raw, saved), len(specs))
                         spec["source"] = raw.get("source") or os.path.basename(path)
                         spec["user"] = (where == "agents.d")
@@ -447,7 +430,6 @@ def public(spec):
     if not spec:
         return None
     return {"id": spec["id"], "label": spec["label"], "letter": spec["letter"], "color": spec["color"], "driver": spec["driver"],
-            "http_protocol": spec.get("http_protocol", ""),
             "kind": spec["kind"],
             "enabled": spec["enabled"], "caps": dict(spec["caps"]), "models": list(spec["models"]),
             "configured": bool(spec.get("settings_fields")),
@@ -508,17 +490,9 @@ def save_agent(raw):
             d = os.path.join(LOG_DIR, "agents.d")
             os.makedirs(d, exist_ok=True)
             path = os.path.join(d, spec["id"] + ".json")
-            previous = read_json(path)
-            saved = direct_model.stored_config(raw, spec["token"]) if spec.get("http_protocol") == direct_model.PROTOCOL else raw
-            try:
-                write_json(path, saved)
-            except Exception:
-                if saved is not raw:
-                    direct_model.discard_saved_key(saved)
-                raise
+            write_json(path, raw)
         except Exception as e:
             return False, str(e)
-        direct_model.discard_saved_key(previous)
         hidden = _hidden_ids()
         if spec["id"] in hidden:      # 重新接入被删掉的预置联系人 = 解除隐藏
             _set_hidden([x for x in hidden if x != spec["id"]])
@@ -542,7 +516,6 @@ def _remove_agent(pid):
         return False, "内置的不能删"
     path = os.path.join(LOG_DIR, "agents.d", pid + ".json")
     if os.path.isfile(path):
-        previous = read_json(path)
         # Removing a user override must not reveal the same bundled contact again.
         hidden = _hidden_ids()
         bundled = os.path.isfile(os.path.join(PRESET_DIR, pid + ".json"))
@@ -554,7 +527,6 @@ def _remove_agent(pid):
             if bundled and pid not in hidden:
                 _set_hidden(hidden)
             raise
-        direct_model.discard_saved_key(previous)
         load()
         return True, ""
     source = str(cur.get("source") or "")

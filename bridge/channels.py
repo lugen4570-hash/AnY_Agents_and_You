@@ -10,7 +10,7 @@ Channel 是稳定的执行路径身份。同一个联系人可以同时拥有多
     desktop  桌面原生会话接管（验证过的待命 worker 续接同一条原生会话）
     member   远程成员连接端
     bridge   any-harness-bridge/1 本机 Harness 桥
-    http     自建 HTTP 服务 / 直连模型协议
+    http     自建 HTTP 服务
 
 注意 endpoint 一词在代码里有两个意思：联系人 spec 里的 endpoint 是服务地址（URL）；
 execution 绑定里的 endpoint 是执行端兼容视图。这里管的是后者，与服务地址无关。

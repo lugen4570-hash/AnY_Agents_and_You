@@ -145,8 +145,6 @@ def save(pid, changes, revision):
             if revision != _revision(spec):
                 raise ValueError("配置已在其他窗口更新，请重新打开设置")
             patch = validate(changes)
-            if spec.get("http_protocol") and "endpoint" in patch and patch["endpoint"] != spec["endpoint"]:
-                raise ValueError("修改模型服务地址时请在接入向导中重新填写 API Key")
             saved = patches()
             previous = saved.get(pid, {})
             merged = dict(previous, **patch)

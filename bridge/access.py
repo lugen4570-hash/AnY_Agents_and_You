@@ -45,9 +45,7 @@ def human(pid: str) -> bool:
 
 
 def guest_model(pid: str) -> dict[str, Any] | None:
-    spec = registry.get(pid)
-    if spec and spec.get("driver") == "http" and spec.get("http_protocol"):
-        return cast(dict[str, Any], spec)
+    """能证明外部讨论不接触屋主私有上下文的联系人；当前没有剩余类型满足。"""
     return None
 
 
@@ -160,7 +158,7 @@ def normalize_policies(room: Any, users: Any, agents: Any) -> tuple[dict[str, An
         if "accept_users" in value:
             value["accept_users"] = selected(value["accept_users"], human_ids)
             if value["accept_users"] and guest_model(pid) is None:
-                raise ValueError("当前仅直连模型支持隔离的外部讨论")
+                raise ValueError("当前没有可隔离开放给外部成员的 Agent")
         if "accept_handoff" in value and type(value["accept_handoff"]) is not bool:
             raise ValueError("接收转派必须是开关")
         for field in ("accept_agents", "handoff_targets"):
@@ -223,8 +221,6 @@ def permissions(room: Any, pid: str) -> dict[str, Any]:
     effective = dict(defaults, **room.meta.get("permissions", {}).get(pid, {}))
     if is_human:
         effective.update(work=False, board=False, files=False)
-    if (registry.get(pid) or {}).get("http_protocol"):
-        effective.update(work=False, board=False, files=False, trigger=False)
     return effective
 
 
