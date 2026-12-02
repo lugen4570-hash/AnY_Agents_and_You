@@ -84,10 +84,24 @@ function roomGone(){
   showModal('<h3>这场会议不在了</h3><div class="hint">它被删了（移进了回收站），或者会议号不对。</div><div class="btns"><button type="button" id="gList" class="pri">去会话管理</button></div>');
   document.getElementById('gList').onclick=()=>{goneShown=false;hideModal();RID=null;resetRoomView();pickRoom()};
 }
+let initialRoomLoadFailed=false;
+let pickingRoom=false;
 async function pickRoom(){
+  if(pickingRoom)return;
+  pickingRoom=true;
   const j=await pollRooms();
-  const rooms=(j&&j.rooms)||[];
-  const id=(j&&j.last&&rooms.some(m=>m.id===j.last)&&j.last)||((rooms.find(m=>!m.archived)||rooms[0]||{}).id);
+  pickingRoom=false;
+  if(RID)return;
+  initialRoomLoadFailed=!j;
+  if(!j){
+    if(document.getElementById('retryRooms'))return;
+    drawState();
+    feed.innerHTML='<div class="workspace-empty" role="status"><h2>暂时无法读取项目和会话</h2><p>请确认电脑上的 AnY 还在运行，然后重试。</p><button type="button" id="retryRooms">重新加载</button></div>';
+    document.getElementById('retryRooms').onclick=()=>location.reload();
+    return;
+  }
+  const rooms=j.rooms||[];
+  const id=(j.last&&rooms.some(m=>m.id===j.last)&&j.last)||((rooms.find(m=>!m.archived)||rooms[0]||{}).id);
   if(id)switchRoom(id,true);
   else {drawState();feed.innerHTML='<div class="workspace-empty"><h2>开始一场新会话</h2><p>直接新建会话即可协作，也可按项目整理工作目录与成员。</p><button id="emptyNew">＋ 新建会话</button></div>';document.getElementById('emptyNew').onclick=()=>openNew(true)}
 }
@@ -114,7 +128,7 @@ if(typeof window!=='undefined'&&window.visualViewport){
 }
 if(document.addEventListener)document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(RID){if(since)markSeen(RID,since);poll()}pollRooms()}});
 setInterval(()=>{if(!document.hidden&&RID)poll()},1500);
-setInterval(()=>{if(!document.hidden)pollRooms()},3000);
+setInterval(()=>{if(!document.hidden){if(initialRoomLoadFailed&&!RID)pickRoom();else pollRooms()}},3000);
 pollContacts().catch(e=>console.error(e));
 setInterval(()=>{if(!document.hidden)pollContacts().catch(()=>{})},10000);
 if(RID)switchRoom(RID,true);else pickRoom();

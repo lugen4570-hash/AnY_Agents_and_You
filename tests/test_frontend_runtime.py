@@ -1225,6 +1225,46 @@ vm.runInContext(js, context);
         result = subprocess.run(['node', '-e', script], cwd=root, capture_output=True, text=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    @unittest.skipUnless(shutil.which('node'), 'Node is needed to test the initial workspace load')
+    def test_initial_room_list_failure_recovers_without_showing_an_empty_workspace(self):
+        root = Path(__file__).resolve().parents[1]
+        script = r'''
+const fs = require('fs'), vm = require('vm'), assert = require('assert/strict');
+const source = fs.readFileSync('static/app-runtime.js', 'utf8');
+const picker = source.slice(source.indexOf('let initialRoomLoadFailed'), source.indexOf("document.getElementById('rNew')"));
+const interval = source.split('\n').find(line => line.startsWith('setInterval') && line.includes('3000'));
+const feed = { innerHTML: '' }, retry = {};
+let next = null, timer, reloads = 0, opened = null;
+const ctx = vm.createContext({
+  RID: null, feed,
+  document: { hidden: false, getElementById(id) { return feed.innerHTML.includes('id="' + id + '"') ? retry : null; } },
+  location: { reload() { reloads++; } },
+  pollRooms: async () => next,
+  drawState() {},
+  switchRoom(id, replace) { opened = [id, replace]; ctx.RID = id; feed.innerHTML = ''; },
+  setInterval(fn) { timer = fn; }
+});
+vm.runInContext(picker + interval, ctx);
+(async () => {
+  await ctx.pickRoom();
+  assert.match(feed.innerHTML, /无法读取项目和会话/);
+  assert.doesNotMatch(feed.innerHTML, /开始一场新会话/);
+  retry.onclick();
+  assert.equal(reloads, 1);
+  next = { rooms: [{ id: 'archive', archived: true }, { id: 'existing' }], last: '' };
+  timer();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(opened, ['existing', true]);
+  assert.equal(feed.innerHTML, '');
+  ctx.RID = null;
+  next = { rooms: [] };
+  await ctx.pickRoom();
+  assert.match(feed.innerHTML, /开始一场新会话/);
+})().catch(error => { console.error(error); process.exitCode = 1; });
+'''
+        result = subprocess.run(['node', '-e', script], cwd=root, capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     @unittest.skipUnless(shutil.which('node'), 'Node is needed to test visibility polling')
     def test_background_tab_pauses_polling_and_resumes_on_visibilitychange(self):
         root = Path(__file__).resolve().parents[1]
@@ -1245,6 +1285,7 @@ const counts = { markSeen: 0, poll: 0, pollRooms: 0, refresh: 0 };
 const ctx = vm.createContext({
   document: doc,
   RID: 'r1',
+  initialRoomLoadFailed: false,
   since: 5,
   markSeen() { counts.markSeen++; },
   poll() { counts.poll++; },
@@ -1274,6 +1315,44 @@ assert.equal(counts.pollRooms, 2);
 
 
 class FrontendModularStructure(unittest.TestCase):
+    @unittest.skipUnless(shutil.which('node'), 'Node is needed to test workspace script recovery')
+    def test_workspace_retries_a_failed_script_download_once(self):
+        root = Path(__file__).resolve().parents[1]
+        script = r'''
+const fs = require('fs'), vm = require('vm'), assert = require('assert/strict');
+const source = fs.readFileSync('static/workspace-bootstrap.js', 'utf8');
+const stored = new Map();
+let reloads = 0;
+function load(failedAsset) {
+  const listeners = {}, feed = { innerHTML: '' }, button = {};
+  vm.runInNewContext(source, {
+    addEventListener(type, handler) { listeners[type] = handler; },
+    document: { getElementById(id) { return id === 'feed' ? feed : button; } },
+    sessionStorage: { getItem: key => stored.get(key), setItem: (key, value) => stored.set(key, value),
+      removeItem: key => stored.delete(key) },
+    location: { reload() { reloads++; } }
+  });
+  if (failedAsset) listeners.error({ target: { tagName: failedAsset, getAttribute: () => '/static/app-core.js' } });
+  listeners.DOMContentLoaded();
+  return { feed, button };
+}
+assert.equal(load('IMG').feed.innerHTML, '');
+assert.equal(reloads, 0);
+assert.match(load('SCRIPT').feed.innerHTML, /AnY 页面加载不完整/);
+assert.equal(reloads, 1);
+const failedAgain = load('SCRIPT');
+assert.equal(reloads, 1);
+failedAgain.button.onclick();
+assert.equal(reloads, 2);
+load('SCRIPT');
+assert.equal(reloads, 3);
+load();
+load('SCRIPT');
+assert.equal(reloads, 4);
+'''
+        result = subprocess.run(['node', '-e', script], cwd=root, capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_index_html_has_no_inline_style_or_script_and_valid_static_refs(self):
         import re
         root = Path(__file__).resolve().parents[1]
@@ -1289,6 +1368,7 @@ class FrontendModularStructure(unittest.TestCase):
             self.assertTrue((root / 'static' / name).is_file(), href)
         scripts = re.findall(r'<script([^>]*)>([\s\S]*?)</script>', html)
         expected_scripts = [
+            '/static/workspace-bootstrap.js',
             '/static/theme-start.js',
             '/static/workspace.js',
             '/static/qrcode.min.js',
