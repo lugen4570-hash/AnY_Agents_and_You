@@ -30,6 +30,8 @@ let heartbeat;
 let heartbeatTimer;
 let closing = false;
 let mayClose = false;
+let updating = false;
+let updatePoll = null;
 let workspaceQuery = `?owner_tab=${tab}&native_shell=1`;
 
 function setStatus(phase, message) {
@@ -53,7 +55,7 @@ function rememberWorkspace() {
 }
 
 function connect(message = '正在连接本机核心…') {
-  if (connection || closing) return;
+  if (connection || closing || updating) return;
   connection = (async () => {
     setStatus('starting', message);
     try {
@@ -72,9 +74,9 @@ function connect(message = '正在连接本机核心…') {
 }
 
 function tick() {
-  if (heartbeat || closing) return;
+  if (heartbeat || closing || updating) return;
   heartbeat = core.lease(tab, 'open').catch(async () => {
-    if (closing) return;
+    if (closing || updating) return;
     clearInterval(heartbeatTimer);
     rememberWorkspace();
     const message = '与本机核心的连接中断，正在重新连接…';
@@ -83,6 +85,55 @@ function tick() {
     connect(message);
   }).catch(error => setStatus('error', error.message))
     .finally(() => { heartbeat = null; });
+}
+
+function stopUpdatePoll() {
+  clearInterval(updatePoll);
+  updatePoll = null;
+}
+
+// An in-app update replaces the shell executable, so the shell must leave once
+// the installer takes over. Reconnecting here would spawn a stale core and lock
+// the files the installer needs to replace.
+async function quitForUpdate() {
+  if (updating) return;
+  updating = true;
+  if (!core) { updating = false; return; }
+  await new Promise(resolve => setTimeout(resolve, 400));
+  let confirmed;
+  try {
+    const response = await core.request('/api/update/status');
+    confirmed = response.ok && (await response.json()).state === 'installing';
+  } catch {
+    confirmed = true;  // The core is already exiting, which only the installer causes here.
+  }
+  if (!confirmed) { updating = false; return; }
+  clearInterval(heartbeatTimer);
+  stopUpdatePoll();
+  closing = true;
+  mayClose = true;
+  if (window && !window.isDestroyed()) window.close();
+  app.quit();
+}
+
+async function pollUpdateState() {
+  if (updating) { stopUpdatePoll(); return; }
+  try {
+    const response = await core.request('/api/update/status');
+    if (!response.ok) return;
+    const data = await response.json();
+    if (data.state === 'installing') void quitForUpdate();
+    else if (data.state !== 'downloading') stopUpdatePoll();
+  } catch { /* keep polling while a download is in flight */ }
+}
+
+function watchUpdateState(state) {
+  if (updating) return;
+  if (state === 'installing') { void quitForUpdate(); return; }
+  if (state === 'downloading' && !updatePoll) {
+    updatePoll = setInterval(pollUpdateState, 1500);
+    if (typeof updatePoll.unref === 'function') updatePoll.unref();
+  }
 }
 
 async function fileResponse(filename) {
@@ -121,26 +172,21 @@ async function serve(request) {
   if (!core || status.phase !== 'ready') return Response.json({ error: '本机核心未连接' }, { status: 503 });
   const updateRead = request.method === 'GET' &&
     (route === '/api/update/check' || route === '/api/update/status');
-  const updateDownload = request.method === 'POST' && route === '/api/update/download';
-  if ((route.startsWith('/api/update/') && !updateRead && !updateDownload) || route === '/api/ui/session') {
+  const updateWrite = request.method === 'POST' &&
+    (route === '/api/update/download' || route === '/api/update/install');
+  if ((route.startsWith('/api/update/') && !updateRead && !updateWrite) || route === '/api/ui/session') {
     return new Response(null, { status: 403 });
   }
   const headers = new Headers();
   for (const name of ['content-type', 'range']) {
     if (request.headers.has(name)) headers.set(name, request.headers.get(name));
   }
-  // Electron can download verified updates, then the user closes AnY and runs the installer.
-  // Do not pass an implicit auto-install request through to a shared core.
-  const body = updateDownload ? '{}' : request.body ? Buffer.from(await request.arrayBuffer()) : undefined;
-  if (updateDownload) headers.set('content-type', 'application/json');
+  const body = request.body ? Buffer.from(await request.arrayBuffer()) : undefined;
   if (body?.length > 25 * 1024 * 1024) return Response.json({ error: '文件超过 25 MB' }, { status: 413 });
   try {
     const response = await core.request(route + url.search, {
       method: request.method, headers, body, signal: request.signal,
     });
-    if (updateRead || updateDownload) {
-      return Response.json({ ...await response.json(), can_install: false }, { status: response.status });
-    }
     const result = new Headers(response.headers);
     result.delete('set-cookie');
     return new Response(response.body, { status: response.status, headers: result });
@@ -158,6 +204,7 @@ function external(value) {
 
 async function closeWindow(event) {
   if (mayClose) return;
+  if (updating) { mayClose = true; return; }
   event.preventDefault();
   if (closing) return;
   closing = true;
@@ -188,19 +235,54 @@ async function closeWindow(event) {
   window.close();
 }
 
+function captionOverlay(theme) {
+  const dark = theme === 'dark';
+  return {
+    color: dark ? '#121110' : '#f4f3f0',
+    symbolColor: dark ? '#eceae3' : '#1d1c1a',
+    height: 40,
+  };
+}
+
+function sendWindowState() {
+  if (!window || window.isDestroyed()) return;
+  window.webContents.send('desktop:window-state', {
+    maximized: window.isMaximized(),
+    fullScreen: window.isFullScreen(),
+  });
+}
+
+function workspaceEventAllowed(event, allowedPath) {
+  const frame = event.senderFrame;
+  const url = new URL(frame?.url || 'about:blank');
+  return event.sender === window.webContents && frame === event.sender.mainFrame &&
+    url.protocol === scheme + ':' && url.host === 'app' && (!allowedPath || url.pathname === allowedPath);
+}
+
 function registerIpc() {
   function handle(name, action, allowedPath) {
     ipcMain.handle(`desktop:${name}`, event => {
-      const frame = event.senderFrame;
-      const url = new URL(frame?.url || 'about:blank');
-      if (event.sender !== window.webContents || frame !== event.sender.mainFrame ||
-          url.protocol !== scheme + ':' || url.host !== 'app' || (allowedPath && url.pathname !== allowedPath)) {
+      if (!workspaceEventAllowed(event, allowedPath)) {
         throw Error('此窗口无法调用 AnY 桌面功能。');
       }
       return action();
     });
   }
+  ipcMain.on('desktop:titlebar-theme', (event, theme) => {
+    if (!workspaceEventAllowed(event, '/') || (theme !== 'light' && theme !== 'dark')) return;
+    if (window && !window.isDestroyed() && typeof window.setTitleBarOverlay === 'function') {
+      try { window.setTitleBarOverlay(captionOverlay(theme)); } catch { /* unsupported on this platform */ }
+    }
+  });
+  ipcMain.on('desktop:update-state', (event, state) => {
+    if (!workspaceEventAllowed(event, '/') || typeof state !== 'string') return;
+    watchUpdateState(state);
+  });
   handle('status', () => status);
+  handle('window-state', () => ({
+    maximized: window.isMaximized(),
+    fullScreen: window.isFullScreen(),
+  }), '/');
   handle('retry', () => { if (status.phase === 'error') connect(); }, '/renderer/startup.html');
   handle('logs', async () => {
     if (!core) return false;
@@ -247,10 +329,18 @@ else {
     });
     window = new BrowserWindow({
       title: 'AnY', width: 1280, height: 860, minWidth: 800, minHeight: 600,
-      backgroundColor: '#070a0f',
+      backgroundColor: '#f4f3f0',
+      autoHideMenuBar: true,
+      titleBarStyle: 'hidden',
+      titleBarOverlay: captionOverlay('light'),
       webPreferences: { session: profile, preload: path.join(__dirname, 'preload.cjs'),
         contextIsolation: true, sandbox: true, nodeIntegration: false },
     });
+    window.setMenuBarVisibility(false);
+    window.on('maximize', sendWindowState);
+    window.on('unmaximize', sendWindowState);
+    window.on('enter-full-screen', sendWindowState);
+    window.on('leave-full-screen', sendWindowState);
     Menu.setApplicationMenu(Menu.buildFromTemplate([
       ...(process.platform === 'darwin' ? [{ role: 'appMenu' }] : []),
       { label: '编辑', submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' },

@@ -1,11 +1,11 @@
 /* T2 companion pages follow the device light or dark setting. */
 :root{
  font-family:system-ui,"Microsoft YaHei",sans-serif;color-scheme:light dark;
- --bg:light-dark(#f0f4f8,#0d131b);--side:light-dark(#e2e9f0,#101720);--paper:light-dark(#f9fbfd,#151d27);
- --ink:light-dark(#202b37,#e6eef6);--muted:light-dark(#4d5d6f,#a6b6c7);--line:light-dark(#bac8d6,#354352);
- --soft:light-dark(#e5ecf3,#18222e);--chrome:light-dark(#d4dce5,#070a0f);
- --btn:light-dark(#25374a,#c0d5e4);--btn-fg:light-dark(#f7fbff,#0b0e13);--accent:light-dark(#315673,#b7d0dc);
- --ai:light-dark(#794d0a,#f4cf6c);--ai-edge:light-dark(#945d08,#e4a832);--danger:light-dark(#a42e39,#ff7a85);
+ --bg:light-dark(#ffffff,#1d1c1a);--side:light-dark(#f4f3f0,#121110);--paper:light-dark(#ffffff,#232220);
+ --ink:light-dark(#1d1c1a,#eceae3);--muted:light-dark(#6f6a61,#ada89c);--line:light-dark(rgba(26,25,23,.08),rgba(236,234,227,.07));
+ --soft:light-dark(#f0efeb,#262522);--chrome:light-dark(#f4f3f0,#121110);
+ --btn:light-dark(#1d1c1a,#eceae3);--btn-fg:light-dark(#ffffff,#191816);--accent:light-dark(#1d1c1a,#ada89c);
+ --ai:light-dark(#6f6a61,#ada89c);--ai-edge:light-dark(#c08d1e,rgba(236,234,227,.18));--danger:light-dark(#c24e3a,#d97557);
  background:var(--bg);color:var(--ink)
 }
 body{grid-template-columns:264px minmax(0,1fr);font-size:14px;line-height:1.7}

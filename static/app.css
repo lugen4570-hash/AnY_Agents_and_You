@@ -1,21 +1,22 @@
 /* ===== 颜色 / 字体：浅色默认，深色跟系统 ===== */
 :root{
-  --bg:#FAF9F5;--side:#EFECE6;--bar:#FFFFFF;--fg:#141413;--mut:#5E5B55;--faint:#78746C;--line:#DFDAD0;--soft:#F3F0E9;--hover:#E7E2D8;
-  --btn:#141413;--btn-fg:#FAF9F5;--me:#141413;--me-line:#141413;--me-fg:#FAF9F5;--me-mut:#CFCAC0;--accent:#D94E28;--code:#F0EDE6;
-  --claude:#d97757;--codex:#10a37f;--work:#D94E28;--danger:#B83227;
-  --shadow:0 1px 2px rgba(20,20,19,.04),0 4px 16px rgba(20,20,19,.06);--shadow-lg:0 12px 40px rgba(20,20,19,.18);
+  --bg:#FFFFFF;--side:#F7F6F4;--bar:#FFFFFF;--fg:#1D1C1A;--mut:#6F6A61;--faint:#9B968C;--line:rgba(26,25,23,.08);--soft:#F0EFEB;--hover:#F0EFEB;
+  --btn:#1D1C1A;--btn-fg:#FFFFFF;--me:#F0EFEB;--me-line:transparent;--me-fg:#1D1C1A;--me-mut:#6F6A61;--accent:#1D1C1A;--code:#F7F6F4;
+  --claude:#ad5137;--codex:#3d7a4f;--work:#c24e3a;--danger:#c24e3a;
+  --shadow:0 1px 2px rgba(0,0,0,.04);--shadow-lg:0 8px 30px rgba(0,0,0,.12);
   --font:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei UI","Microsoft YaHei",sans-serif;--mono:ui-monospace,"Cascadia Code",Consolas,monospace;
 }
 @media(prefers-color-scheme:dark){:root{
-  --bg:#111214;--side:#17181B;--bar:#202226;--fg:#EFECE6;--mut:#A3A09A;--faint:#7D7A74;--line:#2B2D33;--soft:#1B1D21;--hover:#26292F;
-  --btn:#EFECE6;--btn-fg:#141413;--me:#26282E;--me-line:#383B43;--me-fg:#EFECE6;--me-mut:#A3A09A;--accent:#F17B59;--code:#16181C;
-  --claude:#e5896a;--codex:#2fbf94;--work:#F17B59;--danger:#F87171;
-  --shadow:0 1px 2px rgba(0,0,0,.35),0 4px 16px rgba(0,0,0,.35);--shadow-lg:0 12px 40px rgba(0,0,0,.55);
+  --bg:#191816;--side:#191816;--bar:#232220;--fg:#ECEAE3;--mut:#ADA89C;--faint:#7A766C;--line:rgba(236,234,227,.07);--soft:#262522;--hover:#262522;
+  --btn:#ECEAE3;--btn-fg:#191816;--me:#2E2C28;--me-line:transparent;--me-fg:#ECEAE3;--me-mut:#ADA89C;--accent:#ADA89C;--code:#211F1D;
+  --claude:#d98a70;--codex:#8ec06a;--work:#d97557;--danger:#d97557;
+  --shadow:0 1px 2px rgba(0,0,0,.14);--shadow-lg:0 8px 30px rgba(0,0,0,.35);
 }}
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 html,body{height:100%;margin:0}
 body{height:100dvh;background:var(--bg);color:var(--fg);font:15px/1.6 var(--font);display:flex;flex-direction:column;overflow-x:hidden;-webkit-font-smoothing:antialiased}
-button{font-family:inherit;cursor:pointer;transition:background .15s,border-color .15s,color .15s,opacity .15s}
+button{font-family:inherit;cursor:pointer;transition:background .12s ease,border-color .12s ease,color .12s ease,opacity .12s ease}
 button:disabled{cursor:default}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 
@@ -104,17 +105,17 @@ body.work header{box-shadow:inset 0 -2px 0 var(--work)}
 .agF input,.agF select{margin-bottom:0}
 
 /* ===== 弹窗 ===== */
-#modal{display:none;position:fixed;inset:0;z-index:50;background:rgba(10,10,12,.4);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);align-items:center;justify-content:center;padding:16px}
+#modal{display:none;position:fixed;inset:0;z-index:50;background:rgba(14,10,7,.45);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);align-items:center;justify-content:center;padding:16px}
 #modal.show{display:flex;animation:fade .15s ease-out}
 @keyframes fade{from{opacity:0}to{opacity:1}}
-#mbox{background:var(--bar);color:var(--fg);border:1px solid var(--line);border-radius:16px;padding:20px;width:100%;max-width:480px;max-height:82vh;overflow-y:auto;box-shadow:var(--shadow-lg);animation:pop .18s ease-out}
+#mbox{background:var(--bar);color:var(--fg);border:1px solid var(--line);border-radius:14px;padding:20px;width:100%;max-width:480px;max-height:82vh;overflow-y:auto;box-shadow:var(--shadow-lg);animation:pop .18s ease-out}
 @keyframes pop{from{transform:translateY(6px) scale(.98);opacity:0}to{transform:none;opacity:1}}
 #mbox h3{margin:0 0 10px;font-size:16px;font-weight:650;letter-spacing:-.01em}
-#mbox input,#mbox textarea,#mbox select,#mbox .mi{width:100%;font-size:15px;font-family:inherit;padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--fg);margin-bottom:10px;transition:border-color .15s,box-shadow .15s}
+#mbox input,#mbox textarea,#mbox select,#mbox .mi{width:100%;font-size:15px;font-family:inherit;padding:9px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg);margin-bottom:10px;transition:border-color .12s ease,box-shadow .12s ease}
 #mbox input:focus,#mbox textarea:focus,#mbox select:focus{outline:0;border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 16%,transparent)}
 #mbox textarea{min-height:90px;max-height:40vh}
 #mbox .btns{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
-#mbox button{font-size:14px;padding:7px 16px;border:1px solid var(--line);background:var(--bar);color:var(--fg);border-radius:9px}
+#mbox button{font-size:14px;padding:7px 16px;border:1px solid var(--line);background:var(--bar);color:var(--fg);border-radius:8px}
 #mbox button:hover:not(:disabled){background:var(--soft)}
 #mbox button.pri{background:var(--btn);color:var(--btn-fg);border-color:var(--btn);font-weight:600}
 #mbox button.pri:hover:not(:disabled){background:color-mix(in srgb,var(--btn) 84%,var(--bg))}
@@ -133,7 +134,7 @@ body.work header{box-shadow:inset 0 -2px 0 var(--work)}
 /* ===== 右边面板（像桌面版右侧那一栏）：目标、看板、正在改的文件、环境、上下文、工具、产出，一张张卡片，标题点一下收起 ===== */
 #side{position:fixed;top:0;right:0;bottom:0;z-index:40;width:min(380px,100vw);background:var(--side);border-left:1px solid var(--line);overflow-y:auto;padding:calc(12px + env(safe-area-inset-top)) 12px calc(16px + env(safe-area-inset-bottom));transform:translateX(105%);transition:transform .2s ease-out;box-shadow:var(--shadow-lg);display:flex;flex-direction:column;gap:10px}
 #side.on{transform:none}
-#sideBg{display:none;position:fixed;inset:0;z-index:39;background:rgba(10,10,12,.3)}
+#sideBg{display:none;position:fixed;inset:0;z-index:39;background:rgba(14,10,7,.35)}
 #sideBg.on{display:block}
 #side .sh{display:flex;align-items:center;font-size:11.5px;font-weight:600;color:var(--faint);letter-spacing:.08em;padding:2px 4px}
 #sideX{margin-left:auto;border:0;background:transparent;color:var(--mut);font-size:22px;line-height:1;padding:0 4px}
@@ -284,9 +285,9 @@ body.work header{box-shadow:inset 0 -2px 0 var(--work)}
 #quote.on{display:flex}
 #quote .qtx{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #quote button{border:0;background:transparent;color:var(--mut);font-size:18px;line-height:1;padding:0 4px}
-#cmenu{display:none;position:fixed;z-index:60;min-width:160px;background:var(--bar);color:var(--fg);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow-lg);padding:5px;font-size:14px}
+#cmenu{display:none;position:fixed;z-index:60;min-width:160px;background:var(--bar);color:var(--fg);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow-lg);padding:6px;font-size:14px}
 #cmenu.on{display:block;animation:pop .12s ease-out}
-#cmenu button{display:block;width:100%;text-align:left;border:0;background:transparent;color:inherit;padding:7px 12px;border-radius:7px;font-size:14px}
+#cmenu button{display:block;width:100%;text-align:left;border:0;background:transparent;color:inherit;padding:6px 10px;border-radius:6px;font-size:14px}
 #cmenu button:hover{background:var(--soft)}
 #cmenu button.danger{color:var(--danger)}
 #cmenu button.danger:hover{background:color-mix(in srgb,var(--danger) 12%,transparent)}
@@ -411,10 +412,10 @@ textarea{flex:1;min-width:0;font-size:15px;font-family:inherit;line-height:1.5;p
   #jump button.dim{opacity:.35}
 }
 /* 看图 / 标注 */
-#viewer{display:none;position:fixed;inset:0;z-index:60;background:rgba(8,8,10,.94);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);color:#ececf1;flex-direction:column}
+#viewer{display:none;position:fixed;inset:0;z-index:60;background:rgba(12,9,7,.94);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);color:#f3ede4;flex-direction:column}
 #viewer.on{display:flex}
 #viewer .vbar{display:flex;align-items:center;gap:6px;padding:8px 10px;flex-wrap:wrap;flex:none}
-#viewer .vbar .grow{flex:1;min-width:0;font-size:13px;color:#a1a1aa;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#viewer .vbar .grow{flex:1;min-width:0;font-size:13px;color:#b8ad9e;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #viewer button,#viewer a.vb{background:rgba(255,255,255,.08);color:#ececf1;border:1px solid rgba(255,255,255,.12);border-radius:9px;padding:6px 11px;font-size:13px;cursor:pointer;text-decoration:none;line-height:1.3}
 #viewer button:hover,#viewer a.vb:hover{background:rgba(255,255,255,.16)}
 #viewer button.on{background:#D94E28;border-color:#D94E28;color:#fff}
@@ -438,7 +439,7 @@ textarea{flex:1;min-width:0;font-size:15px;font-family:inherit;line-height:1.5;p
 #vTools .sw{width:24px;height:24px;padding:0;border-radius:50%;border:2px solid rgba(255,255,255,.25)}
 #vTools .sw.on{border-color:#fff;box-shadow:0 0 0 2px #D94E28}
 #vTools .sep{width:1px;height:22px;background:rgba(255,255,255,.15);margin:0 2px}
-#vHint{font-size:12px;color:#a1a1aa;padding:0 12px 8px;text-align:center;flex:none}
+#vHint{font-size:12px;color:#b8ad9e;padding:0 12px 8px;text-align:center;flex:none}
 @media (max-width:700px){
   #viewer .vbar{padding:6px 8px;gap:5px}
   #viewer button,#viewer a.vb{padding:6px 9px}
@@ -467,7 +468,7 @@ textarea{flex:1;min-width:0;font-size:15px;font-family:inherit;line-height:1.5;p
   #tocList li{padding:11px 12px;font-size:14px}
 }
 /* 应用内桌面确认/提示弹窗 */
-#anyDialog{display:none;position:fixed;inset:0;z-index:90;background:rgba(10,10,12,.45);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);align-items:center;justify-content:center;padding:16px}
+#anyDialog{display:none;position:fixed;inset:0;z-index:90;background:rgba(14,10,7,.5);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);align-items:center;justify-content:center;padding:16px}
 #anyDialog.show{display:flex;animation:fade .15s ease-out}
 .any-dialog-box{background:var(--bar);color:var(--fg);border:1px solid var(--line);border-radius:16px;padding:20px;width:100%;max-width:420px;box-shadow:var(--shadow-lg);animation:pop .16s ease-out;outline:none}
 .any-dialog-title{margin:0 0 8px;font-size:16px;font-weight:650;letter-spacing:-.01em}

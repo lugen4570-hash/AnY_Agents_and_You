@@ -53,6 +53,21 @@ if(typeof window!=='undefined'){
 }
 
 // Contacts belong to the application. Membership and permissions belong to a conversation.
+function initFocusModalityTracking(){
+  if(typeof document==='undefined'||typeof document.addEventListener!=='function')return;
+  const keyboard=event=>{
+    const key=event&&event.key||'';
+    if(key==='Tab'||key==='Enter'||key===' '||key==='Escape'||key==='Home'||key==='End'||key==='PageUp'||key==='PageDown'||key.startsWith('Arrow')){
+      document.body?.classList.add('any-keyboard-nav');
+    }
+  };
+  const pointer=()=>document.body?.classList.remove('any-keyboard-nav');
+  document.addEventListener('keydown',keyboard,true);
+  document.addEventListener('pointerdown',pointer,true);
+  document.addEventListener('mousedown',pointer,true);
+  document.addEventListener('touchstart',pointer,true);
+}
+initFocusModalityTracking();
 let PROJECTS=[],CONTACTS=[],contactMode='global';
 function uiIcon(name){const paths={folder:'M3 7V5a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V7Z',message:'M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6 3V6a2 2 0 0 1 2-2Z',members:'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M16 3a4 4 0 0 1 0 8M22 21v-2a4 4 0 0 0-3-3.87M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z',panel:'M4 3h16a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1ZM15 3v18',arrow:'M5 12h14M13 6l6 6-6 6',terminal:'m5 7 4 5-4 5M13 17h6',device:'M4 3h16v13H4ZM8 21h8M12 16v5',link:'m10 13 4-4M8 15l-1 1a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 0M13 9l1-1a4 4 0 0 1 6 6l-4 4a4 4 0 0 1-6 0',user:'M20 21v-2a6 6 0 0 0-6-6h-4a6 6 0 0 0-6 6v2M16 5a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z'};return '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+(paths[name]||paths.message)+'"/></svg>'}
 const PERM_LABELS={read:'读取会话',post:'发言',trigger:'唤起其他 AI',board:'编辑看板',files:'分享本机文件',work:'允许干活'};
@@ -118,9 +133,11 @@ async function loadContactPanel(title,ready,retry){
     return false;
   }
 }
-function contactStatusLabel(a){const c=(agCat.connections||{})[a.id]||{},m=(agCat.members||{})[a.id]||{};if(m.standby)return 'MCP 待命中';if(m.automatic)return '自动响应已连接';if(a.kind==='user'&&c.state==='waiting')return '邀请已生成，从未连接';return c.label||'未验证'}
+function isLegacyDirectContact(a){return !!(a&&a.http_protocol==='openai_chat')}
+function contactStatusLabel(a){const c=(agCat.connections||{})[a.id]||{},m=(agCat.members||{})[a.id]||{};if(a&&a.http_protocol==='openai_chat')return 'API Key 直连已停用';if(m.standby)return 'MCP 待命中';if(m.automatic)return '自动响应已连接';if(a.kind==='user'&&c.state==='waiting')return '邀请已生成，从未连接';return c.label||'未验证'}
 function contactChannelLabel(a){
   const c=(agCat.connections||{})[a.id]||{},m=(agCat.members||{})[a.id]||{};
+  if(a&&a.http_protocol==='openai_chat')return '旧版 API 直连（不可用）';
   if(a.kind==='user')return '网页接入'+(c.client?' · '+c.client:'');
   if(m.standby)return 'MCP 待命'+((m.device)?' · '+m.device:'');   // Claude/Codex 桌面端也能待命，不只 external
   if(a.driver==='external')return (m.automatic?'自动响应端':'外部接入')+((m.device||c.client)?' · '+(m.device||c.client):'');

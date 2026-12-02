@@ -1,28 +1,29 @@
-/* AnY Electron Startup / Reconnect / Error Page — T2 Optical Cockpit */
+/* AnY Electron Startup / Reconnect / Error Page — warm-neutral modern shell */
 :root {
-  color-scheme: light dark;
-  --bg: light-dark(#eef2f6, #0d131b);
-  --chrome: light-dark(#dfe6ee, #070a0f);
-  --bar: light-dark(#ffffff, #151d27);
-  --side: light-dark(#e4eaf1, #101720);
-  --soft: light-dark(#e5ecf3, #18222e);
-  --hover: light-dark(#d9e4ee, #222f3d);
-  --fg: light-dark(#202b37, #e6eef6);
-  --mut: light-dark(#4d5d6f, #a6b6c7);
-  --faint: light-dark(#596b7e, #8e9bab);
-  --line: light-dark(#b6c4d2, #2b3847);
-  --btn: light-dark(#25374a, #c0d5e4);
-  --btn-fg: light-dark(#f7fbff, #0b0e13);
-  --accent: light-dark(#2e5a7b, #7db8dc);
-  --ok: light-dark(#15805d, #3fd09c);
-  --warn: light-dark(#945d08, #f4cf6c);
-  --danger: light-dark(#a42e39, #ff7a85);
-  --shadow-lg: 0 24px 72px light-dark(rgba(27, 42, 69, 0.18), rgba(0, 0, 0, 0.62));
+  color-scheme: light;
+  --bg: #ffffff;
+  --chrome: #f4f3f0;
+  --bar: #ffffff;
+  --side: #f7f6f4;
+  --soft: #f0efeb;
+  --hover: #f0efeb;
+  --fg: #1d1c1a;
+  --mut: #6f6a61;
+  --faint: #9b968c;
+  --line: rgba(26, 25, 23, .08);
+  --btn: #1d1c1a;
+  --btn-fg: #ffffff;
+  --accent: #1d1c1a;
+  --ok: #3f7f45;
+  --warn: #8a6212;
+  --danger: #c24e3a;
+  --shadow-lg: 0 8px 30px rgba(0, 0, 0, .12);
   --font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
   --mono: ui-monospace, "Cascadia Code", Consolas, monospace;
 }
 
-html[data-theme="dark"] { color-scheme: dark; }
+/* Startup and reconnect stay white even when the workspace preference is dark. */
+html[data-theme="dark"],
 html[data-theme="light"] { color-scheme: light; }
 
 * { box-sizing: border-box; }
@@ -34,7 +35,7 @@ html, body {
 
 body {
   min-height: 100vh;
-  background: radial-gradient(ellipse 75% 55% at 50% 0%, color-mix(in srgb, var(--accent) 13%, transparent), transparent 72%), var(--chrome);
+  background: var(--chrome);
   color: var(--fg);
   font: 14px/1.6 var(--font);
   -webkit-font-smoothing: antialiased;
@@ -187,7 +188,7 @@ body {
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
   border: 1px solid var(--line);
-  border-radius: 18px;
+  border-radius: 14px;
   padding: 26px 28px 24px;
   box-shadow: var(--shadow-lg);
 }
@@ -468,7 +469,7 @@ body[data-phase="error"] .status-message {
   font-family: inherit;
   font-size: 13px;
   font-weight: 600;
-  border-radius: 9px;
+  border-radius: 8px;
   padding: 8px 15px;
   border: 1px solid var(--line);
   background: var(--bar);

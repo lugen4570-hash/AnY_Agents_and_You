@@ -248,7 +248,36 @@
     observer.observe(feed, { childList: true, subtree: true });
   }
 
+  /* 6. Frameless-window chrome state: caption colors and maximized hairline */
+  function initWindowChrome() {
+    const root = document.documentElement;
+    const darkMedia = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)') : null;
+    const effectiveTheme = () => {
+      const explicit = root.dataset.theme;
+      if (explicit === 'dark' || explicit === 'light') return explicit;
+      return darkMedia?.matches ? 'dark' : 'light';
+    };
+    const syncTheme = () => {
+      window.anyDesktop?.syncTheme?.(effectiveTheme());
+    };
+    syncTheme();
+    if (typeof MutationObserver === 'function') {
+      new MutationObserver(syncTheme).observe(root, { attributes: true, attributeFilter: ['data-theme'] });
+    }
+    darkMedia?.addEventListener?.('change', syncTheme);
+
+    const applyWindowState = state => {
+      root.classList.toggle('any-window-maximized', !!(state && (state.maximized || state.fullScreen)));
+    };
+    window.anyDesktop?.getWindowState?.().then(applyWindowState).catch(() => {});
+    const unsubscribeWindowState = window.anyDesktop?.onWindowState?.(applyWindowState);
+    window.addEventListener('beforeunload', () => {
+      if (typeof unsubscribeWindowState === 'function') unsubscribeWindowState();
+    });
+  }
+
   function boot() {
+    initWindowChrome();
     initConnectionPill();
     initDropOverlay();
     initShortcuts();

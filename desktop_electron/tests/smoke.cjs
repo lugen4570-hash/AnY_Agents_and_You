@@ -64,7 +64,14 @@ async function run() {
     assert.notEqual(update.state, 'cli_only');
     assert.equal(update.can_install, false);
     assert.equal(await evaluate('anyDesktop.showDownloadedUpdate()'), false);
-    assert.equal(await evaluate('fetch("/api/update/install",{method:"POST",body:"{}"}).then(r=>r.status)'), 403);
+    // The shell passes install requests through; the uninstalled dev core refuses them itself.
+    assert.equal(await evaluate('fetch("/api/update/install",{method:"POST",body:"{}"}).then(r=>r.status)'), 409);
+    // A renderer-reported install must not quit the shell while the core denies installing.
+    await evaluate('anyDesktop.reportUpdateState("installing")');
+    await new Promise(resolve => setTimeout(resolve, 1600));
+    assert.equal(await evaluate('fetch("/api/rooms").then(r=>r.status)'), 200);
+    assert.equal(window.isDestroyed(), false);
+    assert.equal(await evaluate('anyDesktop.reportUpdateState("downloading")'), undefined);
     const room = await evaluate(`post('/api/rooms/new', {title:'Electron history test', participants:[]}).then(([ok,result])=>ok && result.id)`);
     assert.ok(room);
     const route = `/api/r/${encodeURIComponent(room)}`;

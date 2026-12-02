@@ -206,13 +206,13 @@
   }
 
   function getThemePref() {
-    const v = safeStorageGet(THEME_KEY, 'dark');
-    return (v === 'light' || v === 'dark' || v === 'system') ? v : 'dark';
+    const v = safeStorageGet(THEME_KEY, 'light');
+    return (v === 'light' || v === 'dark' || v === 'system') ? v : 'light';
   }
 
-  function applyTheme(pref) {
+  function applyTheme(pref, persist = true) {
     const value = (pref === 'light' || pref === 'dark') ? pref : 'system';
-    safeStorageSet(THEME_KEY, value);
+    if (persist) safeStorageSet(THEME_KEY, value);
     if (typeof document === 'undefined') return value;
     const el = document.documentElement;
     if (value === 'system') delete el.dataset.theme;
@@ -1354,13 +1354,15 @@
       const desktop = isDesktopManaged(state, id);
       const name = agentDisplayName(state, contacts, id);
       const color = typeof agentColor === 'function' ? agentColor(id) : '#888';
-      const endpointLabel = desktop ? t('composer.desktopManaged') : ((state.execution && state.execution[id] && state.execution[id].endpoint) || 'CLI').toUpperCase();
-      const modelDesc = desktop
-        ? (mo.observed && mo.observed.model ? '实际回报：' + mo.observed.model : t('composer.desktopManaged'))
-        : ((mo.model || mo.observed?.model) ? (mo.label || mo.model || mo.observed.model) : '跟随接入设置');
+      const legacyDirect = state.agents?.some(agent => agent.id === id && typeof isLegacyDirectContact === 'function' && isLegacyDirectContact(agent));
+      const endpointLabel = legacyDirect ? '已停用' : desktop ? t('composer.desktopManaged') : ((state.execution && state.execution[id] && state.execution[id].endpoint) || 'CLI').toUpperCase();
+      const modelDesc = legacyDirect
+        ? 'API Key 直连已停用'
+        : desktop
+          ? (mo.observed && mo.observed.model ? '实际回报：' + mo.observed.model : t('composer.desktopManaged'))
+          : ((mo.model || mo.observed?.model) ? (mo.label || mo.model || mo.observed.model) : '跟随接入设置');
       const ctxDesc = typeof ctxTitle === 'function' ? ctxTitle(x) : '';
-      const isDirectModel = state.agents?.some(agent => agent.id === id && agent.http_protocol === 'openai_chat');
-      const permBlocked = !isDirectModel && state.mode === 'work' && state.permissions && state.permissions[id] && state.permissions[id].work === false;
+      const permBlocked = state.mode === 'work' && state.permissions && state.permissions[id] && state.permissions[id].work === false;
       const [activity, activityClass] = x.approval ? ['等你确认', 'is-approval']
         : x.busy ? ['运行中', 'is-running'] : x.failure != null ? ['执行失败', 'is-failed'] : [];
       return '<div class="side-agent-card" data-side-agent="' + esc(id) + '">'
@@ -1369,7 +1371,7 @@
         + '<span class="side-agent-badge' + (desktop ? ' desktop' : '') + '">' + esc(endpointLabel) + '</span></div>'
         + (activity ? '<p class="side-agent-meta side-agent-activity ' + activityClass + '">' + esc(activity) + '</p>' : '')
         + (permBlocked ? '<p class="side-agent-meta" style="color:var(--work)">当前会议已切到干活模式，但此成员未开启「允许干活」权限，仍将只读。</p>' : '')
-        + '<p class="side-agent-meta">' + esc(modelDesc) + (isDirectModel ? '<br>仅参与文字讨论' : ctxDesc ? '<br>' + esc(ctxDesc) : '') + '</p>'
+        + '<p class="side-agent-meta">' + esc(modelDesc) + (legacyDirect ? '<br>仅保留历史数据，不能再参与讨论' : ctxDesc ? '<br>' + esc(ctxDesc) : '') + '</p>'
         + '<div class="side-agent-actions">'
         + (permBlocked ? '<button type="button" data-open-perms="' + esc(id) + '">开启允许干活</button>' : '')
         + '<button type="button" data-open-ai="' + esc(id) + '">模型与执行端</button>'
@@ -2235,7 +2237,11 @@
         }
       };
       loadStatus('/api/update/status');
-      if (checkBtn) checkBtn.onclick = () => loadStatus('/api/update/check');
+      if (checkBtn) checkBtn.onclick = () => {
+        // The update modal owns the whole flow and keeps the sidebar entry in sync.
+        if (window.anyUpdate && typeof window.anyUpdate.open === 'function') window.anyUpdate.open();
+        else loadStatus('/api/update/check');
+      };
     }
   }
 
@@ -2291,8 +2297,8 @@
   root.openAppSettings = openAppSettings;
   root.openInspectorTab = openInspectorTab;
 
-  // Apply persisted preferences immediately
-  applyTheme(getThemePref());
+  // Apply persisted preferences immediately without turning the factory default into a manual choice.
+  applyTheme(getThemePref(), false);
   applyLang(getLangPref());
   root.anyCloudAccount?.start({
     read: key => key === 'theme' ? getThemePref() : getLangPref(),
