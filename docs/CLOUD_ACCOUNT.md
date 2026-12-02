@@ -81,7 +81,7 @@ node tests/cloud_account_integration.mjs
 
 2026-12-01 至 12-02 在 Windows 默认浏览器分别实测 Google、Microsoft 和 GitHub 授权，Supabase 返回的授权码通过 PKCE 换取会话。Google 的一次拒绝授权回调也已识别为取消。自定义 SMTP 已实际投递到测试邮箱，Outlook 收到的八位验证码已通过 Supabase Auth 验证；真实服务上的错误验证码也被拒绝。这些验证覆盖到 Supabase Auth，尚未通过新版 `any-cloud` 在线验证 AnY 云设备登记、偏好同步或真实过期验证码。
 
-新增的账号设备配对已进入本地联调。手机 OAuth 使用配对页的 HTTPS 回调，桌面 OAuth 继续走环回地址。新版云函数、数据库迁移、手机页和安装包尚未一起部署，实体手机扫码及跨网联调待完成。
+账号设备配对已通过本地浏览器联调。手机 OAuth 使用配对页的 HTTPS 回调，桌面 OAuth 继续走环回地址。2026-12-02 官网已部署配对页，Windows 2.8.52 安装包含客户端代码。新版云函数、数据库迁移和手机回调尚待测试部署，安装包默认关闭云账号测试入口。实体手机扫码及跨网联调待完成。[2.8.52 发布记录](HANDOFF.md#any-2852-windows-官网更新)
 
 联调时，先用同一个已验证邮箱登录，登记一台设备并开启偏好同步。分别用同一 Supabase 用户下已关联的 Google、Microsoft 和 GitHub 登录，核对 Auth Users 中的用户 UUID、AnY 设备列表与偏好。使用第二台设备核对下线，再验证本地打开工作区。分别验证错误邮件码、超过配置有效期的邮件码，以及在服务商授权页拒绝的回调。 [Supabase 身份关联](https://supabase.com/docs/guides/auth/auth-identity-linking)
 
