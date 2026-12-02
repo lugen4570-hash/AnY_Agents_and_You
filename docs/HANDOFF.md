@@ -1,5 +1,12 @@
 # AnY 交接摘要
 
+## AnY 2.8.53 Windows 手机项目与会话加载修复
+
+- 2026-12-02，在实际 Tailscale Serve HTTPS 路径上复现 2.8.52 的工作区空白。多个初始化脚本请求返回 HTTP 502，导致项目与会话列表未发起加载。配对设备页面现按顺序加载脚本，单个下载失败会重试，主机也提高了监听队列容量。列表接口暂时失败时显示重新加载入口，连接恢复后自动打开现有会话。
+- 用模拟手机对实际 Tailscale HTTPS 做了三次全新浏览器会话测试，每次都显示 1 个项目和 18 个测试会话，脚本请求均未出现 502。使用发布的 2.8.53 便携版再验证一次，主动中断核心脚本后成功重试并打开最后一个会话。实体手机待复测。
+- 构建源码为 `cde5c1614db460f9477ca1e2bc4344863e2fc8ea`。Windows 674 项回归通过，桌面启动、恢复、运行期间安装与卸载保护和数据保留检查通过。最终未签名安装包通过从官网 2.8.52 覆盖升级的检查。[Windows 构建](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/46810526730) · [安装与发布校验](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/46811349499)
+- 官网提交 `67796a129587e7780a8488fd4fabba242c3786ca` 已部署。首页、下载页、更新清单和下载清单均指向 2.8.53。重新下载七项附件验证大小与 SHA-256，并检验三个 ZIP 的完整性与资源。官网安装包为 154808950 字节，SHA-256 为 `ad0086829fb4f10f712572d0af9df34599bc89d95ca352ffbd5928ca09e6d47c`。便携版为 13666009 字节，SHA-256 为 `ba408e6180dc7309eccb379b6e4eb95e109bc8c3be701129ed6de6514260be13`。[Pages 部署](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/46811644894) · [GitHub Release 与构建报告](https://github.com/lugen4570-hash/AnY_Agents_and_You/releases/tag/v2.8.53-unsigned-windows)
+
 ## AnY 2.8.52 Windows 官网更新
 
 - 2026-12-02，Windows 官网安装版和便携版切换到 2.8.52 未签名版。构建源码为 `323f0ce84b0d3ea7ea6b53efac78cd0e7e889a36`。Windows 跑完 672 项回归，Electron 启动、恢复、运行期间安装与卸载保护、覆盖安装及卸载保留数据均通过。最终安装包通过从线上 2.8.51 未签名版的覆盖升级检查。[Windows 构建](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/46803259678) · [覆盖升级与发布校验](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/46804017598)
