@@ -1,10 +1,10 @@
 {
   "app": "AnY",
-  "version": "2.8.51",
-  "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-Setup-2.8.51.exe",
-  "sha256": "ca8b5a41462b3cb36f7ecfa0aa71a20fc3e89eef8d4993e3dda4f5bf5cb3120b",
-  "size": 154794903,
-  "notes": "Windows 2.8.51 修复桌面主进程在读取本机响应时可能崩溃的问题，支持加入其他会议室和选择个人设备链接有效期。本次 Windows 安装包未签名。",
-  "windows_release": "v2.8.51-unsigned-windows",
+  "version": "2.8.52",
+  "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-Setup-2.8.52.exe",
+  "sha256": "1f153b4891fde2f615d564192d55e2b160ecba69c6a213d8548f3d1b62c22777",
+  "size": 154805901,
+  "notes": "Windows 2.8.52 区分账号设备、主机连接与会话邀请。打开主机链接时先确认目标主机和权限。云账号设备配对仍为可选测试功能。Windows 安装包未签名。",
+  "windows_release": "v2.8.52-unsigned-windows",
   "companion_version": "2.8.50"
 }
