@@ -9,10 +9,24 @@ const wechatSecret = env("ANY_WECHAT_TEST_APP_SECRET");
 const wechatToken = env("ANY_WECHAT_TEST_CALLBACK_TOKEN");
 const wechat = Boolean(callback && wechatId && wechatSecret && wechatToken);
 const sms = env("ANY_TEST_SMS_ENABLED") === "1";
+const supabaseAuth = env("ANY_CLOUD_SUPABASE_AUTH_ENABLED") === "1" && Boolean(supabase && anon);
+const oauthProviders = ["google", "azure", "github"];
+const loopbackCallback = /^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/cloud\/oauth\/callback\/[\w-]{43}$/;
+const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const testEnabled = testKey.length >= 32;
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const phonePattern = /^\+[1-9]\d{7,14}$/;
 const consentVersion = "2026-11-test";
+const pairPage = (() => {
+  try {
+    const url = new URL(env("ANY_CLOUD_PAIR_PAGE"));
+    const local = url.protocol === "http:" && url.hostname === "127.0.0.1" && env("ANY_TEST_PORT");
+    if ((url.protocol === "https:" || local) && !url.username && !url.password && !url.search && !url.hash) return url;
+  } catch { /* Pairing is opt-in. */ }
+})();
+const pairCode = /^[a-f\d-]{72}$/i;
+const mobileActions = new Set(["pair_check", "pair_oauth_start", "pair_oauth_exchange",
+  "pair_email_send", "pair_email_verify", "pair_session", "pair_logout"]);
 const encoder = new TextEncoder();
 const secret = () => crypto.randomUUID() + crypto.randomUUID();
 const json = (data: unknown, status = 200) => Response.json(data, {
@@ -42,6 +56,8 @@ const qr = (p_action: string, p_data: Obj) => rpc("any_cloud_qr", { p_action, p_
 const device = (p_action: string, p_token: string, p_data: Obj = {}) => rpc("any_cloud_device", {
   p_action, p_token, p_data,
 });
+const pair = (p_action: string, p_token: string, p_data: Obj) =>
+  rpc("any_cloud_device_pair", { p_action, p_token, p_data });
 
 async function auth(action: string, payload: Obj) {
   return await fetch(supabase + "/auth/v1/" + action, {
@@ -49,6 +65,22 @@ async function auth(action: string, payload: Obj) {
     headers: { apikey: anon, "content-type": "application/json" },
     body: JSON.stringify(payload),
   });
+}
+
+async function enrollSupabaseUser(proof: Response, installation: string, name: string, invalid: string, pairing = "") {
+  if (!proof.ok) {
+    if (proof.status === 429) return json({ error: "auth_wait" }, 429);
+    if (proof.status >= 500) return json({ error: "cloud_unavailable" }, 503);
+    return json({ error: invalid }, 400);
+  }
+  const subject = (await proof.json()).user?.id;
+  if (typeof subject !== "string" || !uuid.test(subject)) return json({ error: invalid }, 400);
+  if (pairing) return json(await pair("claim", "", { pairing, subject: subject.toLowerCase(), installation, name }));
+  // All linked Supabase identities return the same user UUID. Only Auth's
+  // successful verification/exchange response is trusted, never client claims.
+  return json(await rpc("any_cloud_login", {
+    p_provider: "supabase", p_subject: subject.toLowerCase(), p_install: installation, p_label: name,
+  }));
 }
 
 let access: { token: string; expires: number } | undefined;
@@ -157,7 +189,12 @@ async function handle(req: Request) {
     if (!data || typeof data !== "object" || Array.isArray(data)) throw Error();
   } catch { return json({ error: "invalid_request" }, 400); }
 
-  const action = field(data, "action");
+  const requested = field(data, "action");
+  const mobile = mobileActions.has(requested);
+  const origin = req.headers.get("origin");
+  if (origin && (origin !== pairPage?.origin || !mobile)) return json({ error: "invalid_request" }, 403);
+  if (mobile && (!supabaseAuth || !pairPage)) return json({ error: "channel_unavailable" }, 400);
+  const action = mobile ? requested.slice(5) : requested;
   const name = field(data, "name").trim();
   const installation = field(data, "installation");
   const token = req.headers.get("authorization")?.match(/^Bearer ([\da-f-]{64,72})$/i)?.[1] || "";
@@ -166,7 +203,62 @@ async function handle(req: Request) {
   const allowed = testEnabled && secureEqual(req.headers.get("x-any-test-key") || "", testKey);
   const fixture = allowed && env("ANY_TEST_FIXTURES") === "1";
   if (action === "capabilities") {
-    return json({ wechat: allowed && wechat, sms: allowed && sms, test: true, consent_version: consentVersion });
+    return json({ wechat: allowed && wechat, sms: allowed && sms, email: supabaseAuth,
+      oauth: supabaseAuth ? oauthProviders : [], pairing: Boolean(supabaseAuth && pairPage),
+      test: true, consent_version: consentVersion });
+  }
+  if (action === "pair_create" && supabaseAuth && pairPage) {
+    if (!token) return json({ error: "signed_out" }, 401);
+    const pairing = secret();
+    const result = await pair("create", token, { pairing });
+    if (result.error) return json(result, result.error === "signed_out" ? 401 : 400);
+    const link = new URL(pairPage);
+    link.hash = new URLSearchParams({ pairing }).toString();
+    return json({ url: link.href, expires: result.expires });
+  }
+  let pairing = "";
+  if (mobile && !["session", "logout"].includes(action)) {
+    pairing = field(data, "pairing");
+    if (!pairCode.test(pairing)) return json({ error: "pair_expired" }, 400);
+    const check = await pair("check", "", { pairing });
+    if (action === "check" || check.error) return json(check);
+  }
+  if (supabaseAuth && action === "oauth_start" && consent) {
+    const provider = field(data, "provider");
+    const redirect = field(data, "redirect_to");
+    const challenge = field(data, "code_challenge");
+    const expectedCallback = mobile ? redirect === pairPage?.href : loopbackCallback.test(redirect);
+    if (!oauthProviders.includes(provider) || !expectedCallback || !/^[\w-]{43}$/.test(challenge)) {
+      return json({ error: "invalid_request" }, 400);
+    }
+    const authorize = new URL(supabase + "/auth/v1/authorize");
+    authorize.search = new URLSearchParams({
+      provider, redirect_to: redirect, code_challenge: challenge, code_challenge_method: "s256",
+    }).toString();
+    if (provider === "azure") authorize.searchParams.set("scopes", "email");
+    return json({ authorize: authorize.href });
+  }
+  if (supabaseAuth && action === "oauth_exchange" && enrollment) {
+    const code = field(data, "code");
+    const verifier = field(data, "verifier");
+    if (!uuid.test(code) || !/^[\w-]{64}$/.test(verifier)) return json({ error: "invalid_callback" }, 400);
+    return await enrollSupabaseUser(await auth("token?grant_type=pkce", {
+      auth_code: code, code_verifier: verifier,
+    }), installation, name, "invalid_callback", pairing);
+  }
+  if (supabaseAuth && ["email_send", "email_verify"].includes(action) && consent) {
+    const email = field(data, "email").trim().toLowerCase();
+    if (email.length > 254 || !emailPattern.test(email)) return json({ error: "invalid_request" }, 400);
+    if (action === "email_send") {
+      const sent = await auth("otp", { email, create_user: !mobile });
+      if (sent.status === 429) return json({ error: "auth_wait", retry_after: 60 }, 429);
+      return sent.ok ? json({ ok: true, retry_after: 60 }) : json({ error: "email_failed" }, 502);
+    }
+    const code = field(data, "code");
+    if (!enrollment || !/^\d{6,10}$/.test(code)) return json({ error: "invalid_request" }, 400);
+    return await enrollSupabaseUser(await auth("verify", {
+      type: "email", email, token: code,
+    }), installation, name, "invalid_code", pairing);
   }
   if (action === "qr_create" && (allowed && wechat || fixture) && enrollment) {
     const key = secret();
@@ -221,6 +313,7 @@ async function handle(req: Request) {
     await notify(result.notify);
     delete result.notify;
   }
+  if (mobile && action === "session" && !result.error) return json({ ok: true });
   if (action === "session" && result.topic && anon && supabase.startsWith("https://")) {
     result.realtime = supabase.replace(/^https:/, "wss:") + "/realtime/v1/websocket?" +
       new URLSearchParams({ apikey: anon, vsn: "1.0.0" });
@@ -228,11 +321,26 @@ async function handle(req: Request) {
   return json(result, result.error === "signed_out" ? 401 : result.error === "conflict" ? 409 : 200);
 }
 
-Deno.serve({ port: Number(env("ANY_TEST_PORT") || 8000) }, async (req) => {
+const testPort = env("ANY_TEST_PORT");
+Deno.serve(testPort ? { hostname: "127.0.0.1", port: Number(testPort) } : { port: 8000 }, async (req) => {
+  const origin = req.headers.get("origin");
+  const cors = origin && origin === pairPage?.origin;
+  if (req.method === "OPTIONS") {
+    return new Response(null, { status: cors ? 204 : 403, headers: cors ? {
+      "access-control-allow-origin": origin,
+      "access-control-allow-methods": "POST",
+      "access-control-allow-headers": "authorization, content-type",
+      vary: "Origin",
+    } : { vary: "Origin" } });
+  }
+  let response;
   try {
-    return await handle(req);
+    response = await handle(req);
   } catch {
     // Provider payloads, credentials and session tokens stay out of logs.
-    return json({ error: "cloud_unavailable" }, 503);
+    response = json({ error: "cloud_unavailable" }, 503);
   }
+  response.headers.append("vary", "Origin");
+  if (cors) response.headers.set("access-control-allow-origin", origin);
+  return response;
 });

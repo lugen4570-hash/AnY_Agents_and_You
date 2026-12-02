@@ -1,18 +1,25 @@
 """Local owner-only relay for optional cloud accounts."""
 from __future__ import annotations
 
+import base64
+from contextlib import nullcontext
+from dataclasses import dataclass
+import hashlib
 import json
 import os
 from pathlib import Path
 import platform
+import re
 import secrets
 import tempfile
 import threading
+import time
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from uuid import uuid4
+import webbrowser
 
 from .common import LOG_DIR
 
@@ -20,12 +27,32 @@ _LOCK = threading.RLock()
 _ACTION_FIELDS = {
     "capabilities": (), "qr_create": ("consent",), "qr_poll": (),
     "sms_send": ("phone", "consent"), "sms_verify": ("phone", "code", "consent"),
+    "email_send": ("email", "consent"), "email_verify": ("email", "code", "consent"),
+    "oauth_start": (), "oauth_poll": (), "oauth_cancel": (),
     "sms_bind": ("phone", "code", "consent"), "session": (), "devices": (),
     "rename": ("name",), "revoke": ("id",), "logout": (), "preferences": (),
-    "sync": ("version", "preferences"),
+    "sync": ("version", "preferences"), "pair_create": (),
 }
 _PREFERENCES = {"theme": ("system", "light", "dark"), "language": ("auto", "zh-CN", "en")}
 _attempt: dict[str, Any] | None = None
+_OAUTH_ACTIONS = ("oauth_start", "oauth_poll", "oauth_cancel")
+_LOGIN_ACTIONS = ("qr_poll", "sms_verify", "email_verify", *_OAUTH_ACTIONS)
+OAUTH_CALLBACK = "/cloud/oauth/callback/"
+
+
+@dataclass
+class OAuthAttempt:
+    id: str
+    nonce: str
+    endpoint: str
+    consent: str
+    verifier: str
+    expires: float
+    code: str = ""
+    error: str = ""
+
+
+_oauth: OAuthAttempt | None = None
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -99,8 +126,100 @@ def _call(url: str, payload: dict[str, Any], token: str):
     return status, result
 
 
-def handle(data: dict[str, Any]) -> tuple[int, dict[str, Any]]:
-    global _attempt
+def accept_oauth_callback(nonce: str, query: dict[str, list[str]]) -> bool:
+    with _LOCK:
+        attempt = _oauth
+        if (not attempt or attempt.expires <= time.monotonic() or attempt.code or attempt.error
+                or not re.fullmatch(r"[\w-]{43}", nonce, re.ASCII)
+                or not secrets.compare_digest(attempt.nonce, nonce)):
+            return False
+        codes, errors = query.get("code", []), query.get("error", [])
+        if len(codes) == 1 and not errors and re.fullmatch(r"[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}", codes[0], re.I | re.ASCII):
+            attempt.code = codes[0]
+            return True
+        if not codes and len(errors) == 1 and errors[0]:
+            attempt.error = "oauth_cancelled" if errors[0] == "access_denied" else "oauth_failed"
+            return True
+        return False
+
+
+def _open_oauth_browser(attempt: OAuthAttempt, authorize: str) -> None:
+    try:
+        if webbrowser.open(authorize):
+            return
+    except (OSError, webbrowser.Error):
+        pass
+    with _LOCK:
+        if _oauth is attempt and not attempt.code and not attempt.error:
+            attempt.error = "browser_unavailable"
+
+
+def _handle_oauth(action: str, data: dict[str, Any], url: str, port: int) -> tuple[int, dict[str, Any]]:
+    global _oauth, _attempt
+    attempt: OAuthAttempt | None
+    if action == "oauth_start":
+        provider, consent = data.get("provider"), data.get("consent")
+        if provider not in ("google", "azure", "github") or not isinstance(consent, str) or not port:
+            return 400, {"error": "invalid_request"}
+        state = _state()
+        if state.get("endpoint") == url and state.get("token"):
+            return 409, {"error": "already_signed_in"}
+        attempt = OAuthAttempt(secrets.token_urlsafe(18), secrets.token_urlsafe(32), url,
+                               consent, secrets.token_urlsafe(48), time.monotonic() + 300)
+        challenge = base64.urlsafe_b64encode(hashlib.sha256(attempt.verifier.encode()).digest()).decode().rstrip("=")
+        status, result = _call(url, {
+            "action": "oauth_start", "provider": provider, "consent": consent,
+            "redirect_to": f"http://127.0.0.1:{port}{OAUTH_CALLBACK}{attempt.nonce}",
+            "code_challenge": challenge,
+        }, "")
+        if result.get("error"):
+            return status, {"error": result["error"]}
+        authorize = result.get("authorize", "")
+        if not isinstance(authorize, str):
+            return 502, {"error": "cloud_unavailable"}
+        parsed = urlsplit(authorize)
+        local_http = parsed.scheme == "http" and parsed.hostname == "127.0.0.1" and urlsplit(url).scheme == "http"
+        if (not parsed.hostname or parsed.username or parsed.password or parsed.fragment
+                or parsed.path != "/auth/v1/authorize" or not (parsed.scheme == "https" or local_http)):
+            return 502, {"error": "cloud_unavailable"}
+        _oauth = attempt
+        _attempt = None
+        threading.Thread(target=_open_oauth_browser, args=(attempt, authorize), daemon=True).start()
+        return 200, {"attempt": attempt.id}
+
+    attempt = _oauth
+    if not attempt or attempt.endpoint != url or attempt.id != data.get("attempt"):
+        return 200, {"error": "oauth_expired"}
+    if action == "oauth_cancel":
+        _oauth = None
+        return 200, {"ok": True}
+    if not attempt.error and not attempt.code and attempt.expires > time.monotonic():
+        return 200, {"status": "pending"}
+    _oauth = None
+    if attempt.error:
+        return 200, {"error": attempt.error}
+    if attempt.expires <= time.monotonic():
+        return 200, {"error": "oauth_expired"}
+    state = _state()
+    status, result = _call(url, {
+        "action": "oauth_exchange", "code": attempt.code, "verifier": attempt.verifier,
+        "consent": attempt.consent, "installation": state["installation"], "name": state["name"],
+    }, "")
+    _finish_login(state, url, result)
+    return status, result
+
+
+def _finish_login(state: dict[str, Any], url: str, result: dict[str, Any]) -> None:
+    global _attempt, _oauth
+    token = result.pop("token", None)
+    if token and not result.get("error"):
+        state.update(token=token, endpoint=url)
+        _save(state)
+        _attempt = _oauth = None
+        result["signed_in"] = True
+
+
+def handle(data: dict[str, Any], *, callback_port: int = 0) -> tuple[int, dict[str, Any]]:
     action = data.get("action")
     if not isinstance(action, str) or action not in _ACTION_FIELDS:
         return 400, {"error": "invalid_request"}
@@ -109,6 +228,19 @@ def handle(data: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         if action == "capabilities":
             return 200, {"enabled": False}
         return 503, {"error": "channel_unavailable"}
+    try:
+        # Serialize claims on this installation so concurrent sign-ins cannot
+        # rotate the device token out from under a successful response.
+        with _LOCK if action in _LOGIN_ACTIONS else nullcontext():
+            if action in _OAUTH_ACTIONS:
+                return _handle_oauth(action, data, url, callback_port)
+            return _relay(action, data, url)
+    except (OSError, ValueError, URLError):
+        return 503, {"error": "cloud_unavailable"}
+
+
+def _relay(action: str, data: dict[str, Any], url: str) -> tuple[int, dict[str, Any]]:
+    global _attempt
     payload = {key: data[key] for key in _ACTION_FIELDS[action] if key in data}
     if action == "sync":
         prefs = payload.get("preferences")
@@ -137,8 +269,10 @@ def handle(data: dict[str, Any]) -> tuple[int, dict[str, Any]]:
                         or attempt["local_id"] != data.get("attempt") or "id" not in attempt):
                     return 200, {"status": "expired"}
                 payload.update(id=attempt["id"], key=attempt["key"])
-            if action in ("qr_create", "sms_verify", "sms_bind"):
+            if action in ("qr_create", "sms_verify", "sms_bind", "email_verify"):
                 payload.update(installation=state["installation"], name=state["name"])
+            if action == "email_verify" and old_token:
+                return 409, {"error": "already_signed_in"}
             if action == "session" and not old_token:
                 return 401, {"error": "signed_out"}
         status, result = _call(url, payload, old_token)
@@ -155,14 +289,12 @@ def handle(data: dict[str, Any]) -> tuple[int, dict[str, Any]]:
                     return 200, {"status": "expired"}
                 attempt.update(id=result.pop("id"), key=result.pop("key"))
                 result["attempt"] = attempt["local_id"]
-            token = result.pop("token", None)
-            if token and action in ("qr_poll", "sms_verify"):
+            if action in ("qr_poll", "sms_verify", "email_verify"):
                 if action == "qr_poll" and (attempt is not _attempt or (old_token and not same_session)):
                     return 200, {"status": "expired"}
-                state.update(token=token, endpoint=url)
-                _save(state)
-                _attempt = None
-                result["signed_in"] = True
+                _finish_login(state, url, result)
+            else:
+                result.pop("token", None)
             if same_session and result.get("ok"):
                 if action == "logout" or (action == "revoke" and result.get("current")):
                     state.pop("token", None)

@@ -9,7 +9,7 @@ async function checkConnectionBackend(signal) {
     if (!response.ok) throw Error();
     info = await response.json();
   } catch (e) { if (signal && signal.aborted) throw e; throw Error('无法连接 AnY 后台，请重新打开 AnY 后重试。'); }
-  if (info.app !== 'AI Bridge' || info.version !== '2.8.51' || info.api_revision !== 3)
+  if (info.app !== 'AI Bridge' || info.version !== '2.8.52' || info.api_revision !== 3)
     throw Error('界面与后台版本不一致。请重新打开最新的 AnY，再刷新此页面。');
   return info;
 }
@@ -45,12 +45,12 @@ function connectionBaseWarning(base) {
   return '';
 }
 const CONNECTION_TYPES = {
-  mydevice: ['我的设备', '手机、平板或另一台电脑获得完整界面，并以「我」的身份参与。', uiIcon('device')],
+  mydevice: ['连接我的主机', '让手机、平板或另一台电脑通过可达的网络连接这台主机。', uiIcon('device')],
   local: ['本机 Harness', '接入运行在这台设备上的 CLI 或桌面软件。', uiIcon('terminal')],
   external: ['其他设备上的 Harness', '先填写对方能打开的 AnY 地址，再选择那台设备上的 CLI 或桌面端。', uiIcon('device')],
   http: ['HTTP 服务', '填写你自己的 Harness 服务地址，由本应用主动调用并测试回复。', uiIcon('link')],
   direct: ['API Key 直连', '用服务商提供的 API Key 直接参与文字讨论，无需安装命令行工具。', uiIcon('link')],
-  user: ['用户接入', '生成邀请链接，让其他人以自己的身份加入指定会话。', uiIcon('user')]
+  user: ['邀请加入会话', '生成邀请链接或二维码，让其他人加入指定会话。', uiIcon('user')]
 };
 const DEVICE_LINK_DURATIONS = [
   ['300', '5 分钟'], ['900', '15 分钟'], ['3600', '1 小时'], ['86400', '24 小时'],
@@ -641,16 +641,16 @@ function renderConnectionSetup(w) {
     : CONNECTION_TYPES[w.type][0];
   let content = '<h3>' + title + '</h3>';
   if (w.type === 'mydevice') {
-    content += '<p class="hint">个人设备链接可在不同浏览器打开。持有链接的人可使用你的身份，请妥善保管。</p>'
+    content += '<p class="hint">这台主机签发连接凭证。持有链接的人可以你的身份访问这台主机，请只在自己的设备上打开。</p>'
       + '<label>设备名称<input id="connDeviceName" maxlength="40" placeholder="例如：我的 iPhone" value="' + esc(w.form.deviceName || '') + '"></label>'
       + '<label>接入地址<select id="connDeviceBase"></select></label><input id="connDeviceCustomBase" type="url" placeholder="https://example.ts.net" aria-label="自定义接入地址" hidden>'
       + '<p class="hint" id="connDeviceBaseHint"></p>'
       + '<label>链接有效期<select id="connDeviceDuration">' + DEVICE_LINK_DURATIONS.map(([value, label]) =>
         '<option value="' + value + '"' + (value === '2592000' ? ' selected' : '') + '>' + label + '</option>').join('') + '</select></label>'
       + '<label class="contact-pick"><input type="checkbox" id="connDeviceDefaultDispatch"><span>新建会话时默认允许这台设备派活和审批</span></label>'
-      + '<button id="connDeviceCreate" class="pri">生成个人设备链接</button>'
+      + '<button id="connDeviceCreate" class="pri">生成主机连接链接</button>'
       + '<div id="connDeviceResult"></div>'
-      + '<h4>已接入的设备</h4><div id="connDeviceList">正在读取…</div>';
+      + '<h4>已连接本机的设备</h4><div id="connDeviceList">正在读取…</div>';
   } else if (w.type === 'user') {
     w.target = w.target || ((ROOMS.find(r => !r.archived) || {}).id || '__new__');
     if (!w.guestPermissionsReady) {

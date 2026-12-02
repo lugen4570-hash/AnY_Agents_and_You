@@ -4,19 +4,47 @@
 
 ## 已实现的范围
 
-- 设置页默认打开微信扫码。测试入口可生成、刷新二维码，并在服务端收到扫码事件后显示待确认。用户在微信内打开确认链接并确认后，桌面才能领取会话。
-- 测试短信复用 Supabase Auth 的发码和验码。客户端显示 60 秒重发倒计时，服务端也限制同一号码的发送频率。已登录的测试微信账号可以绑定未被占用的测试手机号。
+- 开启 Supabase Auth 后，设置页显示 Google、Microsoft、GitHub 和邮箱验证码四个入口。OAuth 在默认系统浏览器完成，浏览器回调本机后，设置页自动显示结果。邮箱验证码在 AnY 内输入。
+- OAuth 每次生成独立的 PKCE S256 验证信息和随机回调路径，有效期为五分钟。回调只接受发起登录的本机端口，结果只能领取一次。Microsoft 走 Supabase `azure` provider，申请 `email` scope。
+- 四个入口都以 Supabase Auth 返回的用户 UUID 归属同一个 AnY 云账号。只要 Supabase 已把这些身份关联到同一用户，设备列表和偏好就会复用。旧微信、手机测试身份继续使用原有账号，云登录与工作区配对凭据分别校验。
+- 旧配置仍可测试微信扫码和短信登录。已登录的测试微信账号可以绑定未被占用的测试手机号。启用四个新入口的设置页使用新的登录选项。
 - 每份本地数据目录保存一个随机 UUID 和可修改的设备名，服务端默认允许同一账号登录 3 台设备。新登录会轮换同一设备的旧会话。正式通道上线后还需另行确认设备上限策略。
+- 配置手机配对页后，电脑可在「我的设备 → 添加设备」生成一次性二维码。手机扫码后用相同云账号登录，登记为独立设备，电脑可刷新列表或单独将它下线。授权工作区另走「连接我的主机」。
 - 单台设备撤销后，所有读取、写入及同步都要重新通过服务端会话校验。Realtime 广播只发送会话状态变化的通知，客户端收到后重新校验。断网重连、窗口聚焦及周期性检查也会重新校验。
 - 用户明确开启后才同步外观主题、界面语言。新设备优先恢复已有云偏好，首次启用时从当前设备初始化。设备修改不同字段时会自动合并，同一字段有冲突时由用户选保留哪份。断网期间的待同步项以账号为范围保存在本地。
 - 本地请求只会转交明确列出的云账号字段，数据库再次验证偏好字段和值。模型密钥、客户端访问令牌、本机路径、会议正文和附件留在本机。云账号本身使用单独的会话凭据，服务端只保存其摘要。
 
-## 接入独立 Supabase 测试项目
+## 配置四个登录入口
 
-将 `supabase/migrations/202611240001_any_cloud.sql` 应用到独立测试项目，部署 `any-cloud` Edge Function。账号、会话和偏好表在私有 schema，API RPC 只对服务角色开放。
+本轮在线只读检查的项目为 `vyqpldzqagrcmcebrlye`。三个第三方应用都填同一个服务商回调地址。
+
+```text
+https://vyqpldzqagrcmcebrlye.supabase.co/auth/v1/callback
+```
+
+| 入口 | 服务商后台 | Supabase Authentication → Sign In / Providers |
+| --- | --- | --- |
+| Google | Google Auth Platform → Clients → Create client，选 **Web application**。在 **Authorized redirect URIs** 填上面的回调。应用处于 Testing 时，在 Audience 中添加联调用户。 | 启用 **Google**，填写 **Client ID** 和 **Client Secret**。 |
+| Microsoft | Microsoft Entra ID → App registrations → New registration，按测试范围选 **Supported account types**，添加 **Web Redirect URI**。在 Certificates & secrets → Client secrets 创建密钥。 | 启用 **Azure**，填 **Application (client) ID** 和密钥 **Value**。单租户填 **Azure Tenant URL** `https://login.microsoftonline.com/<tenant-id>`，个人与组织账号按应用支持类型使用 `https://login.microsoftonline.com/common`。 |
+| GitHub | GitHub → Settings → Developer settings → OAuth Apps → New OAuth App，填 **Application name**、**Homepage URL**，在 **Authorization callback URL** 填上面的回调。 | 启用 **GitHub**，填写 **Client ID** 和 **Client Secret**。 |
+| 邮箱验证码 | 邮件服务商确认发件域名并提供 SMTP 凭据。 | 启用 **Email**，保留邮箱确认，OTP 长度可配置为 6 至 10 位。Authentication → Emails → SMTP Settings 开启 **Custom SMTP**，填写 **Sender email address**、**Sender name**、**Host**、**Port**、**Username**、**Password**。 |
+
+在 Supabase 的 **Authentication → Emails → Templates**，将 **Magic Link / OTP** 模板正文设为包含 `<p>Your AnY verification code is: {{ .Token }}</p>`。如果项目启用邮箱确认，同样把 **Confirm signup** 模板改成显示 `{{ .Token }}`，以覆盖首次注册。验证码有效期在 Email provider 的 **Email OTP expiration** 设置。错误和过期验证码都提示重新核对或获取新码。Supabase 内置邮件服务仅向项目团队成员地址发信，普通联调邮箱使用自定义 SMTP。 [邮箱验证码](https://supabase.com/docs/guides/auth/auth-email-passwordless) [自定义 SMTP](https://supabase.com/docs/guides/auth/auth-smtp)
+
+在 Supabase 的 **Authentication → URL Configuration → Redirect URLs** 加入下面这条。AnY 默认使用本机 `8765` 端口，通配符覆盖每次生成的单段随机值。自定义 `ROUNDTABLE_PORT` 的联调实例可加一条对应实际端口的规则。服务商后台填写上面的 HTTPS 回调。 [Supabase 回调白名单](https://supabase.com/docs/guides/auth/redirect-urls)
+
+```text
+http://127.0.0.1:8765/cloud/oauth/callback/*
+```
+
+## 接入 Supabase 测试环境
+
+在获准接入的测试环境按顺序应用 `supabase/migrations/`，部署新版 `any-cloud`，在 Edge Function 环境设 `ANY_CLOUD_SUPABASE_AUTH_ENABLED=1`。本机启动前把 `ANY_TEST_CLOUD_URL` 指向该测试函数。账号、会话和偏好表在私有 schema，API RPC 只对服务角色开放。旧微信和短信夹具的密钥仅用于原有的测试通道。
 
 | 测试配置 | 放置位置 |
 | --- | --- |
+| `ANY_CLOUD_SUPABASE_AUTH_ENABLED=1` | 测试环境 Edge Function 密钥，配置好四个 Auth provider 后开启 |
+| `ANY_CLOUD_PAIR_PAGE` | 手机配对页的完整 HTTPS 地址。填写后才显示添加设备入口 |
 | `ANY_TEST_KEY` | Edge Function 密钥，设为随机 32 字符以上 |
 | `ANY_WECHAT_TEST_APP_ID`、`ANY_WECHAT_TEST_APP_SECRET`、`ANY_WECHAT_TEST_CALLBACK_TOKEN` | Edge Function 密钥，仅用公众号测试号 |
 | `ANY_WECHAT_TEST_CALLBACK_URL` | 测试回调公网 HTTPS URL，以 `/any-cloud/wechat` 结尾 |
@@ -27,9 +55,17 @@
 
 `ANY_TEST_FIXTURES=1` 只用于下面的本地自动化，允许持测试密钥的夹具触发模拟扫码与确认。接真实测试号时使用单独部署并保持夹具关闭。不要把服务角色密钥、微信密钥或测试访问密钥放进网页、安装包或提交。
 
+官网的手机页为 `website/pair-device.html`，静态资源和它同目录。官网构建会复制桌面端的云账号测试协议和隐私政策。另行部署时也将 `static/cloud-terms.html` 和 `static/cloud-privacy.html` 复制到配对页同目录。将页面实际的 HTTPS 地址同时配置为 `ANY_CLOUD_PAIR_PAGE` 和 Supabase Redirect URLs 的精确回调地址。页面目前指向现有 Supabase 测试项目。使用其他项目时，把 HTML 中的公开函数 URL 和 CSP 的 `connect-src` 一起改为对应地址。Edge Function 只向配对页来源开放手机端接口。
+
+```text
+https://lugen4570-hash.github.io/AnY_Agents_and_You/pair-device.html
+```
+
+配对码在链接片段中传递，数据库仅存摘要；重新生成会替换该电脑的旧码。只有服务端验证为相同 Supabase 用户、设备登记成功后才核销。手机会话凭据保存在浏览器，使用官网测试时与该域名下其他页面同源。正式上线时应将配对页放在独立域名或子域，并再次确认浏览器会话存储方案。
+
 ## 本地复验
 
-本地测试通过真实 Python 后台和 Edge Function HTTP 接口，使用 PGlite 执行同一份 PostgreSQL 迁移。微信扫码、短信和 Supabase 网关由本地夹具模拟。
+本地测试通过实际 Python 后台、Edge Function HTTP 接口和 PGlite 上的 PostgreSQL 迁移。第三方 OAuth、邮件投递、Supabase Auth 网关、微信和短信由本地夹具模拟。OAuth 夹具按 S256 验证 verifier，并为已关联的入口返回同一用户 UUID。
 
 ```powershell
 npm.cmd install --prefix .test-tmp/cloud-tools --no-audit --no-fund @electric-sql/pglite deno playwright-core
@@ -37,10 +73,16 @@ $env:ANY_CLOUD_TEST_DENO = 'deno'
 node tests/cloud_account_integration.mjs
 ```
 
-可以将 `ANY_CLOUD_TEST_DENO` 设为 Deno 可执行文件路径，并设置 `ANY_CLOUD_TEST_CHROME` 为本机 Chromium 或 Chrome 路径以开启浏览器验收。测试启动多个不同数据目录和端口的 AnY 客户端，核对二维码状态、偏好恢复、并发冲突、超限、跨账号隔离、下线后的请求拒绝以及短信倒计时所需的服务端响应。
+可以将 `ANY_CLOUD_TEST_DENO` 设为 Deno 可执行文件路径，并设置 `ANY_CLOUD_TEST_CHROME` 为本机 Chromium 或 Chrome 路径以开启浏览器验收。测试覆盖三个 OAuth 入口和邮箱验证码、同账号配对、不同账号拒绝、过期和旧码拒绝、并发仅能登记一次、设备下线，以及本地免登录。浏览器额外验证手机浏览器独立登记、电脑刷新与下线、主机授权确认和撤销范围。
 
-## 正式入口状态
+## 线上检查与真实联调
 
-Windows/macOS 正式包继续支持免登录；微信扫码、手机号登录、绑定手机号、云设备管理和同步还未正式开放。还缺独立 Supabase 测试项目接入、微信测试号实测、真实 Realtime 广播验收、正式微信网站应用和短信渠道，以及正式协议及隐私政策。生产微信适配需要采用正式身份授权，以真实端到端结果确定可展示的扫码状态。
+2026-11-30 只读检查显示项目健康，`any-cloud` 线上版本为 1，仅应用 `202611240001` 迁移。
+
+2026-12-01 至 12-02 在 Windows 默认浏览器分别实测 Google、Microsoft 和 GitHub 授权，Supabase 返回的授权码通过 PKCE 换取会话。Google 的一次拒绝授权回调也已识别为取消。自定义 SMTP 已实际投递到测试邮箱，Outlook 收到的八位验证码已通过 Supabase Auth 验证；真实服务上的错误验证码也被拒绝。这些验证覆盖到 Supabase Auth，尚未通过新版 `any-cloud` 在线验证 AnY 云设备登记、偏好同步或真实过期验证码。
+
+新增的账号设备配对已进入本地联调。手机 OAuth 使用配对页的 HTTPS 回调，桌面 OAuth 继续走环回地址。新版云函数、数据库迁移、手机页和安装包尚未一起部署，实体手机扫码及跨网联调待完成。
+
+联调时，先用同一个已验证邮箱登录，登记一台设备并开启偏好同步。分别用同一 Supabase 用户下已关联的 Google、Microsoft 和 GitHub 登录，核对 Auth Users 中的用户 UUID、AnY 设备列表与偏好。使用第二台设备核对下线，再验证本地打开工作区。分别验证错误邮件码、超过配置有效期的邮件码，以及在服务商授权页拒绝的回调。 [Supabase 身份关联](https://supabase.com/docs/guides/auth/auth-identity-linking)
 
 参考 [Supabase 数据库函数](https://supabase.com/docs/guides/database/functions)、[Supabase Realtime 广播](https://supabase.com/docs/guides/realtime/broadcast)。

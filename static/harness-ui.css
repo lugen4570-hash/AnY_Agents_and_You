@@ -1154,6 +1154,8 @@ footer {
 .cloud-qr img { padding:6px; background:white; border:1px solid var(--line); border-radius:8px; }
 .cloud-devices { display:grid; gap:6px; padding:0; list-style:none; }
 .cloud-devices li { justify-content:space-between; padding-block:5px; border-bottom:1px solid var(--line); }
+.cloud-pairing .connection-qr { padding: 20px; }
+.cloud-pairing .connection-qr :is(img, canvas) { width: 200px !important; height: 200px !important; }
 
 .msg.sys.awaiting-confirmation{border-inline-start:2px solid var(--work);background:var(--studio-coral);color:var(--fg)}
 .msg.sys.execution-failed{border-inline-start:2px solid var(--danger);color:var(--fg)}

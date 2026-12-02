@@ -38,7 +38,8 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $version = (Select-String '^VERSION = "(.*)"' bridge/version.py).Matches[0].Groups[1].Value
           $candidate = Join-Path $env:RUNNER_TEMP 'candidate'
-          $report = Get-Content "$candidate/build-report-$version.json" -Raw | ConvertFrom-Json
+          $reportPath = "$candidate/build-report-$version.json"
+          $report = Get-Content $reportPath -Raw | ConvertFrom-Json -AsHashtable
           $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:WINDOWS_RUN" | ConvertFrom-Json
           if ($LASTEXITCODE -or $run.conclusion -ne 'success' -or $run.head_sha -ne $report.source_commit -or
               $report.version -ne $version -or $report.source_dirty -or $report.signed -or
@@ -49,7 +50,8 @@ jobs:
           if ($LASTEXITCODE) { throw 'Build source differs from the current product source' }
           $zip = "AnY-Desktop-$version-win64.zip"
           $portable = "AnY-Portable-$version.exe"
-          foreach ($name in @($zip, $portable)) {
+          $packages = @($zip, $portable, "AnY-$version-win64.zip", "AnY-Member-$version.zip")
+          foreach ($name in $packages) {
             $entry = $report.artifacts | Where-Object file -CEQ $name
             $file = Join-Path $candidate $name
             if (-not $entry -or (Get-Item $file).Length -ne $entry.bytes -or
@@ -65,15 +67,34 @@ jobs:
           if ($LASTEXITCODE) { throw 'Production-layout installer build failed' }
           $stable = Get-Content website/update.json -Raw | ConvertFrom-Json
           $previous = "AnY-Setup-$($stable.version).exe"
-          gh release download "v$($stable.version)" --pattern $previous --dir $candidate
+          $stableTag = if ($stable.windows_release) { $stable.windows_release } else { "v$($stable.version)" }
+          if ($stableTag -cnotin @("v$($stable.version)", "v$($stable.version)-unsigned-windows") -or
+              [version]$stable.version -ge [version]$version) { throw 'Invalid previous Windows release' }
+          gh release download $stableTag --pattern $previous --dir $candidate
           if ($LASTEXITCODE -or (Get-Item "$candidate/$previous").Length -ne $stable.size -or
               (Get-FileHash "$candidate/$previous" -Algorithm SHA256).Hash -ne $stable.sha256) { throw 'Previous installer checksum mismatch' }
           $setup = "AnY-Setup-$version.exe"
           node desktop_electron/tests/install-windows.cjs "dist/$setup" --production "$candidate/$previous"
           if ($LASTEXITCODE) { throw 'Unsigned production-layout upgrade test failed' }
           Copy-Item -LiteralPath "dist/$setup" -Destination $candidate
-          @($setup, $portable) | ForEach-Object {
-            "$( (Get-FileHash "$candidate/$_" -Algorithm SHA256).Hash.ToLowerInvariant() )  $_"
+          $report.artifacts = foreach ($name in (@($setup) + $packages)) {
+            $file = Join-Path $candidate $name
+            [ordered]@{
+              file = $name
+              bytes = (Get-Item -LiteralPath $file).Length
+              sha256 = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+            }
+          }
+          $signature = Get-AuthenticodeSignature -LiteralPath "dist/$setup"
+          $report.signatures.Remove("dist/AnY-Setup-$version-test.exe")
+          $report.signatures["dist/$setup"] = @{ status = [string]$signature.Status; timestamped = [bool]$signature.TimeStamperCertificate }
+          $report.validation.unsigned_installer_smoke = $true
+          $report.validation.unsigned_installer_previous_upgrade = $true
+          $report['upgrade_from_windows_release'] = $stableTag
+          $report['installer_built_at_utc'] = [DateTime]::UtcNow.ToString('o')
+          $report | ConvertTo-Json -Depth 8 | Set-Content $reportPath -Encoding utf8NoBOM
+          $report.artifacts | ForEach-Object {
+            "$($_.sha256)  $($_.file)"
           } | Set-Content "$candidate/SHA256SUMS-$version.txt" -Encoding utf8NoBOM
       - name: Publish verified website packages
         shell: pwsh
@@ -85,10 +106,10 @@ jobs:
           $candidate = Join-Path $env:RUNNER_TEMP 'candidate'
           $report = Get-Content "$candidate/build-report-$version.json" -Raw | ConvertFrom-Json
           $tag = "v$version-unsigned-windows"
-          $names = @("AnY-Setup-$version.exe", "AnY-Portable-$version.exe", "SHA256SUMS-$version.txt")
+          $names = @($report.artifacts.file) + @("SHA256SUMS-$version.txt", "build-report-$version.json")
           $paths = @($names | ForEach-Object { Join-Path $candidate $_ })
           gh release create $tag --target $report.source_commit --draft --prerelease --latest=false `
-            --title "AnY $version Windows (unsigned)" --notes '未签名 Windows 版本。已验证覆盖安装和数据保留。' @paths
+            --title "AnY $version Windows (unsigned)" --notes '未签名 Windows 版本。已验证覆盖安装和数据保留。云账号设备配对为可选测试功能。' @paths
           if ($LASTEXITCODE) { throw 'Draft upload failed' }
           $releases = gh api "repos/$env:GITHUB_REPOSITORY/releases" | ConvertFrom-Json
           $release = $releases | Where-Object tag_name -CEQ $tag
