@@ -145,10 +145,11 @@ def accept_oauth_callback(nonce: str, query: dict[str, list[str]]) -> bool:
 
 def _open_oauth_browser(attempt: OAuthAttempt, authorize: str) -> None:
     try:
-        if webbrowser.open(authorize):
-            return
+        opened = webbrowser.open(authorize)
     except (OSError, webbrowser.Error):
-        pass
+        opened = False
+    if opened:
+        return
     with _LOCK:
         if _oauth is attempt and not attempt.code and not attempt.error:
             attempt.error = "browser_unavailable"
