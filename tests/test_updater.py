@@ -203,6 +203,34 @@ class Updates(unittest.TestCase):
                 launch.return_value.terminate.assert_called_once()
                 self.assertEqual(updater.STATE['state'],'downloaded')
 
+    def test_electron_layout_install_targets_application_root(self):
+        payload=b'verified-electron-installer'
+        release=updater.parse_manifest(self.manifest(payload))
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp,'AnY Electron');root.mkdir()
+            (root/'AnY.exe').write_bytes(b'shell')
+            core_dir=root/'resources'/'core';core_dir.mkdir(parents=True)
+            core=core_dir/'AnYCore.exe';core.write_bytes(b'core')
+            installer=Path(tmp,'AnY-Setup-99.0.0.exe');installer.write_bytes(payload)
+            old_state=dict(updater.STATE);old_release=updater.RELEASE
+            self.addCleanup(lambda: (updater.STATE.clear(),updater.STATE.update(old_state),setattr(updater,'RELEASE',old_release)))
+            updater.STATE.update(state='downloaded',path=str(installer));updater.RELEASE=release
+            with patch.object(updater.sys,'platform','win32'), patch.object(updater.sys,'frozen',True,create=True), \
+                 patch.object(updater.sys,'executable',str(core)), patch.object(updater.subprocess,'Popen') as launch, \
+                 patch.object(updater,'_watch_install'):
+                self.assertTrue(updater.can_install())
+                self.assertEqual(updater.start_install(lambda: True)['state'],'installing')
+                env=launch.call_args.kwargs['env']
+                self.assertEqual(Path(env['ANY_UPDATE_DIRECTORY']),root.resolve())
+                self.assertEqual(env['ANY_UPDATE_CORE_EXECUTABLE'],str(core.resolve()))
+            # Portable builds unpack to a temporary directory, so overwriting them never updates the real program.
+            with patch.dict('os.environ',{'PORTABLE_EXECUTABLE_DIR':str(root)}), \
+                 patch.object(updater.sys,'platform','win32'), patch.object(updater.sys,'frozen',True,create=True), \
+                 patch.object(updater.sys,'executable',str(core)):
+                self.assertFalse(updater.can_install())
+                with self.assertRaisesRegex(ValueError,'Windows 桌面版'):
+                    updater.start_install(lambda: True)
+
     def test_install_requires_local_owner_and_idle(self):
         self.assertEqual(support.call('/api/update/install', {})[0],403)
         self.assertEqual(support.call('/api/update/install', {}, owner=True,

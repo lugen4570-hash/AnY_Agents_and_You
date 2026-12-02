@@ -105,12 +105,16 @@ def _open(url, headers=None):
     return urllib.request.build_opener(NoRedirect).open(target, timeout=20)
 
 
-def can_install():
-    return pal.can_install_desktop_update(
+def install_root():
+    return pal.desktop_update_install_root(
         platform=sys.platform,
         frozen=getattr(sys, 'frozen', False),
         executable=sys.executable,
     )
+
+
+def can_install():
+    return install_root() is not None
 
 
 def parse_manifest(data, *, macos=False, macos_arch=None):
@@ -203,7 +207,8 @@ def start_download(directory=None, auto_install=False, busy=None, stop_backend=N
 def start_install(stop_backend=None):
     """Launch the verified installer for this installation, without force closing apps."""
     global CHECK_REVISION
-    if not can_install():
+    root = install_root()
+    if root is None:
         raise ValueError('应用内安装仅支持 Windows 桌面版，请手动运行安装程序。')
     if stop_backend is None:
         raise ValueError('无法安全退出当前后台，请手动运行安装程序。')
@@ -223,7 +228,7 @@ def start_install(stop_backend=None):
             if digest.hexdigest() != release['sha256']:
                 raise ValueError('安装包校验失败，请重新下载。')
             environment = dict(os.environ, ANY_UPDATE_CORE_PID=str(os.getpid()), ANY_UPDATE_CORE_EXECUTABLE=str(core),
-                               ANY_UPDATE_INSTALLER=str(installer), ANY_UPDATE_DIRECTORY=str(core.parent))
+                               ANY_UPDATE_INSTALLER=str(installer), ANY_UPDATE_DIRECTORY=str(root))
             encoded = base64.b64encode(_INSTALL_HELPER.encode('utf-16le')).decode('ascii')
             proc = pal.launch_hidden_powershell(encoded, environment, popen=subprocess.Popen)
         except OSError as error:

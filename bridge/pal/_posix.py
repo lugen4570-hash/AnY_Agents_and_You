@@ -110,18 +110,28 @@ def apply_exclusive_socket(sock: socket.socket) -> None:
     del sock
 
 
+def desktop_update_install_root(
+    frozen: bool | None = None,
+    executable: str | None = None,
+    *,
+    platform: str | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> Path | None:
+    if platform == "win32":
+        from ._win32 import desktop_update_install_root as win_install_root
+
+        return win_install_root(frozen=frozen, executable=executable, platform=platform, environ=environ)
+    del frozen, executable, environ
+    return None
+
+
 def can_install_desktop_update(
     frozen: bool | None = None,
     executable: str | None = None,
     *,
     platform: str | None = None,
 ) -> bool:
-    if platform == "win32":
-        from ._win32 import can_install_desktop_update as win_can_install
-
-        return win_can_install(frozen=frozen, executable=executable, platform=platform)
-    del frozen, executable
-    return False
+    return desktop_update_install_root(frozen=frozen, executable=executable, platform=platform) is not None
 
 
 def launch_hidden_powershell(

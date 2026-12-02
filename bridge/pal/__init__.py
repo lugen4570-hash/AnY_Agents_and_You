@@ -86,6 +86,16 @@ def apply_exclusive_socket(sock: socket.socket) -> None:
     _impl.apply_exclusive_socket(sock)
 
 
+def desktop_update_install_root(
+    frozen: bool | None = None,
+    executable: str | None = None,
+    *,
+    platform: str | None = None,
+    environ: Mapping[str, str] | None = None,
+):
+    return _impl.desktop_update_install_root(frozen=frozen, executable=executable, platform=platform, environ=environ)
+
+
 def can_install_desktop_update(
     frozen: bool | None = None,
     executable: str | None = None,
@@ -114,6 +124,7 @@ __all__ = [
     "can_install_desktop_update",
     "cli_shell_command",
     "codex_platform_args",
+    "desktop_update_install_root",
     "find_command_path",
     "installed_app_names",
     "is_macos",

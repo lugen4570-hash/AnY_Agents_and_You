@@ -456,18 +456,43 @@ def apply_exclusive_socket(sock: socket.socket) -> None:
         sock.setsockopt(socket.SOL_SOCKET, option, 1)
 
 
+def desktop_update_install_root(
+    frozen: bool | None = None,
+    executable: str | None = None,
+    *,
+    platform: str | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> Path | None:
+    """Install root passed to the update installer, or None when in-app install is unsupported."""
+    plat = sys.platform if platform is None else platform
+    is_frozen = getattr(sys, "frozen", False) if frozen is None else bool(frozen)
+    if plat != "win32" or not is_frozen:
+        return None
+    env = os.environ if environ is None else environ
+    # Portable builds unpack to a temporary directory, so overwriting it never updates the real program.
+    if env.get("PORTABLE_EXECUTABLE_DIR"):
+        return None
+    core = Path(sys.executable if executable is None else executable).resolve()
+    if core.name.lower() != "anycore.exe":
+        return None
+    # Electron desktop: <root>/resources/core/AnYCore.exe with the shell at <root>/AnY.exe.
+    if core.parent.name.lower() == "core" and core.parent.parent.name.lower() == "resources":
+        root = core.parent.parent.parent
+        if (root / "AnY.exe").is_file():
+            return root
+    # Classic desktop: core and shell side by side in the install root.
+    if (core.parent / "AnY.exe").is_file():
+        return core.parent
+    return None
+
+
 def can_install_desktop_update(
     frozen: bool | None = None,
     executable: str | None = None,
     *,
     platform: str | None = None,
 ) -> bool:
-    plat = sys.platform if platform is None else platform
-    is_frozen = getattr(sys, "frozen", False) if frozen is None else bool(frozen)
-    if plat != "win32" or not is_frozen:
-        return False
-    core = Path(sys.executable if executable is None else executable).resolve()
-    return core.name.lower() == "anycore.exe" and (core.parent / "AnY.exe").is_file()
+    return desktop_update_install_root(frozen=frozen, executable=executable, platform=platform) is not None
 
 
 def launch_hidden_powershell(

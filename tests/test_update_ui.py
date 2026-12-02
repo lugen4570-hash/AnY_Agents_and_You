@@ -80,5 +80,32 @@ vm.runInContext(fs.readFileSync('static/update.js','utf8'),ctx);
         r=subprocess.run(['node','-e',code],cwd=root,capture_output=True,text=True,timeout=15)
         self.assertEqual(r.returncode,0,r.stdout+r.stderr)
 
+    @unittest.skipUnless(shutil.which('node'), 'Node is needed for the update UI test')
+    def test_modal_entry_is_exposed_and_shell_is_notified(self):
+        root=Path(__file__).resolve().parents[1]
+        code=r'''
+const fs=require('fs'),vm=require('vm'),assert=require('assert/strict');
+const elements={};function node(id){return elements[id]||=({innerHTML:'',disabled:false,hidden:true,classList:{toggle(){}},insertAdjacentHTML(){}})}
+const reported=[];
+const fakeWindow={anyDesktop:{reportUpdateState:state=>reported.push(state)}};
+let shown=false;
+const ctx=vm.createContext({document:{getElementById:node},esc:String,window:fakeWindow,
+ showModal(){shown=true},hideModal(){shown=false},
+ setTimeout:()=>1,clearTimeout(){},
+ fetch:async()=>({ok:true,json:async()=>({state:'available',current:'2.8.5',latest:'2.8.6',size:100,can_install:true})}),
+ post:async()=>[true,{}]});
+vm.runInContext(fs.readFileSync('static/update.js','utf8'),ctx);
+(async()=>{
+ assert.equal(typeof fakeWindow.anyUpdate,'object');
+ assert.equal(typeof fakeWindow.anyUpdate.open,'function');
+ fakeWindow.anyUpdate.open();
+ assert.equal(shown,true);
+ await new Promise(r=>setTimeout(r,10));
+ assert.ok(reported.includes('available'),'shell should hear about the available update');
+})().catch(e=>{console.error(e);process.exitCode=1});
+'''
+        r=subprocess.run(['node','-e',code],cwd=root,capture_output=True,text=True,timeout=15)
+        self.assertEqual(r.returncode,0,r.stdout+r.stderr)
+
 
 if __name__ == '__main__': unittest.main()

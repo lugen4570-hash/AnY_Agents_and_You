@@ -9,6 +9,11 @@
     const visible=!!(data && VISIBLE_STATES.has(data.state));
     entry.hidden=!visible;
     entry.classList.toggle('has-update',visible);
+    // The desktop shell coordinates its own exit with the installer once installation begins.
+    try{
+      const shell=typeof window!=='undefined'&&window.anyDesktop;
+      if(shell&&typeof shell.reportUpdateState==='function'&&data&&data.state)shell.reportUpdateState(data.state);
+    }catch(e){}
   }
   syncEntry(null);
   async function get(path){const r=await fetch(path,{cache:'no-store'});const data=await r.json();if(!r.ok)throw Error(data.error||'更新请求失败');return data}
@@ -58,7 +63,14 @@
   }
   function poll(){clearTimeout(timer);timer=setTimeout(async()=>{try{render(await get('/api/update/status'))}catch(e){const box=document.getElementById('updateContent');if(box)box.textContent='无法获取下载状态，请检查后台是否运行。'}},1000)}
   async function check(){try{render(await get('/api/update/check'))}catch(e){render({state:'error',current:latest&&latest.current,error:e.message})}}
-  function scheduleBackgroundCheck(delay){clearTimeout(bgTimer);bgTimer=setTimeout(async()=>{try{const data=await get('/api/update/check');latest=data;syncEntry(data);}catch(e){}finally{scheduleBackgroundCheck(3600000);}},delay)}
-  entry.onclick=()=>{showModal('<h3>AnY 更新</h3><div id="updateContent" aria-live="polite"><p>正在检查更新…</p></div><div class="btns"><button id="updateRefresh">重新检查</button><button id="updateClose">关闭</button></div>');document.getElementById('updateClose').onclick=()=>{clearTimeout(timer);hideModal()};document.getElementById('updateRefresh').onclick=check;check()};
+  function scheduleBackgroundCheck(delay){clearTimeout(bgTimer);bgTimer=setTimeout(async()=>{let failed=false;try{const data=await get('/api/update/check');latest=data;syncEntry(data);}catch(e){failed=true}finally{scheduleBackgroundCheck(failed?900000:3600000);}},delay)}
+  function openUpdateModal(){
+    showModal('<h3>AnY 更新</h3><div id="updateContent" aria-live="polite"><p>正在检查更新…</p></div><div class="btns"><button id="updateRefresh">重新检查</button><button id="updateClose">关闭</button></div>');
+    document.getElementById('updateClose').onclick=()=>{clearTimeout(timer);hideModal()};
+    document.getElementById('updateRefresh').onclick=check;
+    check();
+  }
+  entry.onclick=openUpdateModal;
+  if(typeof window!=='undefined')window.anyUpdate={open:openUpdateModal};
   scheduleBackgroundCheck(5000);
 })();
