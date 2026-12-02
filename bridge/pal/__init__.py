@@ -7,6 +7,7 @@ import socket
 import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
 IS_WINDOWS: bool = os.name == "nt"
@@ -92,7 +93,7 @@ def desktop_update_install_root(
     *,
     platform: str | None = None,
     environ: Mapping[str, str] | None = None,
-):
+) -> Path | None:
     return _impl.desktop_update_install_root(frozen=frozen, executable=executable, platform=platform, environ=environ)
 
 
