@@ -4,11 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#070A0F">
-  <meta name="description" content="下载 AnY：选择 Windows、macOS 或 CLI 终端方式，装好即可开始多人与多 Agent 协作。">
+  <meta name="description" content="下载 AnY：选择 Windows、macOS、终端 CLI 或 MCP。">
   <title>下载 AnY</title>
   <link rel="icon" href="assets/logo.svg?v=t2">
   <link rel="stylesheet" href="style.css?v=2.8.51.1">
-  <script src="site.js?v=2.8.51.1" defer></script>
+  <script src="site.js?v=2.8.51.2" defer></script>
 </head>
 <body class="page-download">
   <header class="topbar">
@@ -28,7 +28,7 @@
     <section class="wrap download-center" data-download-selector>
       <div class="dl-heading">
         <h1>下载 AnY</h1>
-        <p>选择安装包、终端命令或 MCP。</p>
+        <p>选择桌面安装包、终端 CLI 或 MCP。</p>
       </div>
 
       <div class="platform-tiles" role="tablist" aria-label="下载选项">
@@ -67,8 +67,8 @@
 
       <div class="wechat-tip-banner" data-wechat-banner hidden>
         <div>
-          <b>检测到手机或微信内置浏览器</b>
-          <p>桌面端安装包需要在电脑上打开安装，请复制链接后发到电脑浏览器打开：</p>
+          <b>当前为手机或内置浏览器</b>
+          <p>桌面安装包请在电脑浏览器中打开下载：</p>
         </div>
         <div class="wechat-tip-actions">
           <code data-share-url>https://lugen4570-hash.github.io/AnY_Agents_and_You/download.html</code>
@@ -84,16 +84,16 @@
             <span>下载安装版</span>
             <i aria-hidden="true">↓</i>
           </a>
-          <p class="dl-subnote">Windows 2.8.51 未签名。安装版和便携版都无需额外安装 Python。</p>
+          <p class="dl-subnote">2.8.51 · 未签名，安装版与便携版均无需另装 Python。</p>
           <div class="platform-links">
             <a href="downloads/AnY-Portable-2.8.51.exe" download data-dl-target="win-portable" data-guide-trigger="windows">下载便携版 ↓</a>
-            <a href="support.html#install-win">Windows 安装说明 ↗</a>
+            <a href="support.html#install-win">安装说明 ↗</a>
           </div>
         </div>
 
         <div class="platform-panel" id="macos" role="tabpanel" aria-labelledby="tab-macos" data-platform-panel="macos" hidden>
           <h2>macOS</h2>
-          <p class="platform-requirements">打开下载的文件，把 AnY 拖到「应用程序」。无需另装 Python。</p>
+          <p class="platform-requirements">内置运行环境，拖入「应用程序」即可使用，无需另装 Python。</p>
           <div class="mac-arch-actions">
             <a class="dl-primary-btn" href="downloads/AnY-macOS-arm64.dmg" download data-dl-target="mac-arm64" data-guide-trigger="macos">
               <span>Apple 芯片 (.dmg)</span>
@@ -104,16 +104,16 @@
               <i aria-hidden="true">↓</i>
             </a>
           </div>
-          <p class="dl-subnote">不确定芯片型号？点左上角  苹果菜单 →「关于本机」，看「芯片」（M 系列选 Apple 芯片）或「处理器」（选 Intel 芯片）。</p>
+          <p class="dl-subnote">当前为 2.8.50（未经过 Apple 公证；Windows 桌面版为 2.8.51）。</p>
           <div class="platform-links">
-            <a href="support.html#install-mac">Mac 安装与开启指南 ↗</a>
-            <a href="downloads/AnY-macOS-Python.zip" download data-dl-target="mac-python">高级：Python 源码包 ↓</a>
+            <a href="support.html#install-mac">macOS 安装说明 ↗</a>
+            <a href="downloads/AnY-macOS-Python.zip" download data-dl-target="mac-python">Python 源码包 ↓</a>
           </div>
         </div>
 
         <div class="platform-panel" id="cli" role="tabpanel" aria-labelledby="tab-cli" data-platform-panel="cli" hidden>
           <h2>CLI 终端</h2>
-          <p class="platform-requirements">macOS / Linux / Windows · 复制一行命令即可安装（无需先装 Python）</p>
+          <p class="platform-requirements">macOS / Linux / Windows · 一行命令安装（无 Python 3.11+ 时自动准备环境）</p>
           <div class="cli-card" data-installer>
             <div class="cli-card-bar">
               <div class="platform-picker" aria-label="终端系统">
@@ -127,19 +127,21 @@
             <noscript><p class="noscript-tip">Windows 请在 PowerShell 执行 <code>irm https://lugen4570-hash.github.io/AnY_Agents_and_You/install-cli.ps1 | iex</code>，或在 CMD 执行 <code>powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://lugen4570-hash.github.io/AnY_Agents_and_You/install-cli.ps1 | iex"</code>。</p></noscript>
           </div>
           <p class="copy-status" data-copy-status role="status" aria-live="polite"></p>
-          <div class="platform-links"><a href="support.html#install-cli">CLI 安装与使用说明 ↗</a></div>
+          <p class="dl-subnote">当前 CLI 版本 2.8.43（独立于桌面端版本更新）。</p>
+          <div class="platform-links"><a href="support.html#install-cli">CLI 使用说明 ↗</a></div>
         </div>
 
         <div class="platform-panel" id="mcp" role="tabpanel" aria-labelledby="tab-mcp" data-platform-panel="mcp" hidden>
           <h2>AnY MCP</h2>
-          <p class="platform-requirements">将支持 STDIO MCP 的 Harness 接入 AnY 会话。使用 Python 3.11 或更高版本。</p>
+          <p class="platform-requirements">将支持 STDIO MCP 的 Harness 接入 AnY 会话，需 Python 3.11+。</p>
           <a class="dl-primary-btn" href="downloads/AnY-MCP.zip" download>
             <span>下载 MCP ZIP</span>
             <i aria-hidden="true">↓</i>
           </a>
+          <p class="dl-subnote">当前为 2.8.50。</p>
           <div class="platform-links">
-            <a href="mcp.html">复制配置提示词或查看安装说明 ↗</a>
-            <a href="downloads/AnY-MCP.zip.sha256">查看 SHA-256 ↗</a>
+            <a href="mcp.html">配置说明与提示词 ↗</a>
+            <a href="downloads/AnY-MCP.zip.sha256">SHA-256 校验值 ↓</a>
           </div>
         </div>
       </div>
@@ -151,24 +153,13 @@
         <button type="button" class="guide-close-btn" data-guide-close aria-label="关闭引导">✕</button>
       </div>
       <div class="install-guide-body" data-guide-body="windows" hidden>
-        <p class="guide-lead">安装程序正在下载。由于目前尚未购买商业代码签名证书，首次运行按下面两步放行即可：</p>
-        <ol class="doc-steps">
-          <li>若弹出蓝色「Windows 已保护你的电脑」提示，点击「更多信息」→「仍要运行」。</li>
-          <li>按向导完成安装后，从桌面或开始菜单启动 AnY（升级时历史对话会完整保留）。</li>
-        </ol>
-        <p class="doc-note">如系统提示红色恶意软件警告或企业策略禁止运行，请停止打开并前往 <a href="support.html#install-win">Windows 安装说明</a> 核对校验值。</p>
+        <p class="guide-lead">当前 2.8.51 安装包未签名。若 Windows 弹出 SmartScreen 提示，点「更多信息 → 仍要运行」；如出现红色恶意软件告警，请停止运行并前往 <a href="support.html#install-win">安装说明</a> 核对校验值。升级前先退出旧版并安装到原目录，历史会话会保留。</p>
       </div>
       <div class="install-guide-body" data-guide-body="macos" hidden>
-        <p class="guide-lead">安装包正在下载。打开 <code>.dmg</code> 后按以下三步完成首次开启：</p>
-        <ol class="doc-steps">
-          <li>双击下载好的 <code>.dmg</code>，把 <b>AnY</b> 图标拖进旁边的「应用程序（Applications）」文件夹。</li>
-          <li>从「应用程序」打开 AnY；因暂未购买苹果商业公证，首次会提示「无法验证开发者」。</li>
-          <li>打开 Mac「系统设置 → 隐私与安全性」，向下滚动找到拦截提示，点击「仍要打开」并输入开机密码即可（此后不再拦截）。</li>
-        </ol>
-        <p class="doc-note">旧版系统也可在「应用程序」中按住 <code>Control</code> 键点击 AnY →「打开」。如遇提示“文件已损坏”，请查看 <a href="support.html#install-mac">Mac 安装与开启指南</a>。</p>
+        <p class="guide-lead">打开 .dmg 后将 AnY 拖入「应用程序」。当前 2.8.50 未经过 Apple 公证，首次打开若被拦截，在「系统设置 → 隐私与安全性」点「仍要打开」即可。</p>
       </div>
       <div class="install-guide-foot">
-        <a class="button" href="support.html#install" data-guide-support-link>查看完整图文教程 ↗</a>
+        <a class="button" href="support.html#install" data-guide-support-link>安装说明 ↗</a>
         <button type="button" class="button primary" data-guide-close>我知道了</button>
       </div>
     </dialog>
@@ -179,7 +170,7 @@
       <div class="footer-brand">
         <img src="assets/wordmark.svg?v=t2-sig" alt="AnY" width="92" height="33" loading="lazy">
         <p><b>Agents</b> <i>and</i> <strong>You</strong></p>
-        <span>让多个 Agent 和你在本地同席协作。</span>
+        <span>多 Agent 与多人的本地协作工作台。</span>
       </div>
       <nav class="footer-links" aria-label="页脚导航">
         <div>
@@ -189,8 +180,8 @@
           <a href="mcp.html">AnY MCP</a>
         </div>
         <div>
-          <h2>上手</h2>
-          <a href="support.html#install">安装指南</a>
+          <h2>文档</h2>
+          <a href="support.html#install">安装说明</a>
           <a href="support.html#install-cli">终端 CLI</a>
           <a href="support.html#faq">常见问题</a>
         </div>

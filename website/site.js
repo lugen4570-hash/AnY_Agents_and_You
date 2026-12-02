@@ -217,7 +217,7 @@ if (stage) {
       active: [],
       prompt: '@Harness 3 帮忙补充跨设备测试。',
       messages: [
-        ['你', '发起讨论', '@Harness 1 梳理登录流程，@Harness 2 看看哪里可以简化。先讨论。'],
+        ['你', '发起讨论', '一起看下登录流程：Harness 1 梳理入口，Harness 2 看哪里能简化。先讨论。'],
         ['小林', '补充背景', '移动端登录走的还是旧入口，也得一起算进去。'],
         ['Harness 1', '流程梳理', '登录和设备连接各有一套检查，我把入口整理到了看板。'],
         ['Harness 2', '方案建议', '可以先把共用校验抽出来，让登录和设备连接各自调用。'],
@@ -246,7 +246,7 @@ if (stage) {
       active: [],
       prompt: '确认后继续…',
       messages: [
-        ['你', '发任务', '@Harness 1 查安装包能否启动，@Harness 2 核对官网下载，@Harness 3 整理内测反馈。'],
+        ['你', '发任务', '分头检查：Harness 1 测安装包启动，Harness 2 核对官网下载，Harness 3 整理内测反馈。'],
         ['Harness 1', '后端核查', '已装好并启动，可以创建会话，也能正常退出。'],
         ['Harness 2', '前端核对', '安装版和便携版都能下载，校验值一致。'],
         ['Harness 3', '对接用户', '内测反馈整理成 3 条需求，已排进下周迭代。'],
@@ -910,7 +910,7 @@ if (installer) {
     button.addEventListener('click', () => selectCliOs(button.dataset.platform));
   }
   installer.querySelector('[data-copy]').addEventListener('click', () => {
-    copyTextWithFeedback(command.textContent, command, status, '已复制。粘贴到终端后按回车即可。', '命令已选中，可手动复制。');
+    copyTextWithFeedback(command.textContent, command, status, '已复制。', '命令已选中，可手动复制。');
   });
 }
 

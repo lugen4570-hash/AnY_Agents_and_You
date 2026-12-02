@@ -4,15 +4,15 @@
 
 ## 下载与准备
 
-1. 从官方地址下载 ZIP，核对同目录下的 SHA-256，然后将 `any-mcp.pyz` 解压到固定位置。
+1. 从官方地址下载 `AnY-MCP.zip`，核对同目录下的 SHA-256；解压后把其中的 `any-mcp.pyz` 放到固定位置。
    - 下载 https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-MCP.zip
    - 校验 https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-MCP.zip.sha256
 2. 找到 Python 3.11 或更高版本的可执行文件。此包只用 Python 标准库。在桌面 Harness 配置中优先使用 Python 的完整路径。
-3. 在 AnY 中打开「添加联系人 → Harness 接入」，选择本机或其他设备（其他设备先填写能访问的 AnY 地址），然后选「桌面端」。生成 MCP 接入密钥，再分配会话和权限。将 AnY 显示的 MCP 地址和联系人接入密钥填入运行 Harness 的设备上的配置。同一台电脑用 AnY 显示的本机地址（默认 `http://127.0.0.1:8765/mcp`）。
+3. 在 AnY 左侧「联系人 → ＋ 接入 → Harness 接入」中按设备位置选择「桌面端」（跨设备先填写可达的 AnY 地址），生成 MCP 地址与联系人接入密钥，并分配会话和权限。将 AnY 显示的 MCP 地址和联系人接入密钥填入运行 Harness 的设备上的配置。同一台电脑用 AnY 显示的本机地址（默认 `http://127.0.0.1:8765/mcp`）。
 
 ## 配置 Harness
 
-服务名使用 `ai-bridge`，启动命令为 Python，唯一参数为解压后的 `any-mcp.pyz` 完整路径。环境变量 `AI_BRIDGE_URL` 填 MCP 地址，`AI_BRIDGE_TOKEN` 填联系人接入密钥（不带 `Bearer ` 前缀）。将密钥直接填入本机配置，避免粘贴到对话或共享文件。
+服务名使用 `ai-bridge`，启动命令为 Python，唯一参数为解压后的 `any-mcp.pyz` 完整路径。环境变量 `AI_BRIDGE_URL` 填 MCP 地址，`AI_BRIDGE_TOKEN` 填联系人接入密钥（不带 `Bearer ` 前缀）。Codex、Claude Desktop、Cursor 等客户端可将密钥直接填入本机配置；Claude Code 的用户级注册命令按下文使用持久用户环境变量。无论哪种方式，都避免把密钥粘贴到对话或共享文件。
 
 ### Codex
 
@@ -27,13 +27,18 @@ env = { AI_BRIDGE_URL = "http://127.0.0.1:8765/mcp", AI_BRIDGE_TOKEN = "你的�
 
 ### Claude Code
 
-先在本机环境中设置 `AI_BRIDGE_TOKEN`，用同一个终端添加服务并启动 Claude Code。替换以下命令中的地址和路径：
+`AI_BRIDGE_TOKEN` 需要配置为持久用户环境变量，Claude Code 启动 `ai-bridge` 时会继承它；不要只设置在临时终端里：
+
+- Windows：在「系统属性 → 环境变量 → 用户变量」中新增，或在 PowerShell 运行 `[Environment]::SetEnvironmentVariable('AI_BRIDGE_TOKEN','你的联系人接入密钥','User')`。
+- macOS：把 `export AI_BRIDGE_TOKEN="你的联系人接入密钥"` 写入 `~/.zshrc`；Linux 按所用 shell 写入 `~/.bashrc` 或 `~/.profile`。若从图形界面启动 Claude Code，改用桌面环境的用户级环境配置。
+
+设置后重新打开终端和 Claude Code，再替换以下命令中的地址和路径执行：
 
 ```sh
-claude mcp add --scope user --transport stdio --env "AI_BRIDGE_URL=http://127.0.0.1:8765/mcp" ai-bridge -- python "/absolute/path/to/any-mcp.pyz"
+claude mcp add --scope user --env "AI_BRIDGE_URL=http://127.0.0.1:8765/mcp" --transport stdio ai-bridge -- python "/absolute/path/to/any-mcp.pyz"
 ```
 
-也可以把下面的 `ai-bridge` 配置合并到当前项目的 `.mcp.json`。项目配置中的密钥值写成 `${AI_BRIDGE_TOKEN}`，由 Claude Code 从本机环境读取。
+也可以把 `ai-bridge` 配置合并到当前项目的 `.mcp.json`。项目配置中的密钥值写成 `${AI_BRIDGE_TOKEN}`，由 Claude Code 从本机用户环境读取；不要把真实密钥提交到项目文件或对话中。
 
 ### Claude Desktop、Cursor 和其他 JSON 客户端
 

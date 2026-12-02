@@ -14,7 +14,7 @@
   <title>AnY MCP · 连接桌面 Harness</title>
   <link rel="icon" href="assets/logo.svg?v=t2">
   <link rel="stylesheet" href="style.css?v=2.8.51.1">
-  <script src="site.js?v=2.8.51.1" defer></script>
+  <script src="site.js?v=2.8.51.2" defer></script>
 </head>
 <body class="page-mcp">
   <header class="topbar">
@@ -25,9 +25,10 @@
     </a>
     <nav aria-label="主导航">
       <a href="index.html">首页</a>
+      <a href="capabilities.html">能力</a>
       <a href="support.html">支持</a>
     </nav>
-    <a class="nav-cta" href="download.html#mcp">下载 AnY <i aria-hidden="true">↗</i></a>
+    <a class="nav-cta" href="download.html">下载 AnY <i aria-hidden="true">↗</i></a>
   </header>
 
   <main id="top" class="wrap mcp-page" tabindex="-1" data-mcp-setup>
@@ -63,8 +64,8 @@
           <a href="downloads/AnY-MCP.zip.sha256">查看 SHA-256</a>
         </div>
         <ol class="doc-steps">
-          <li>将 <code>any-mcp.pyz</code> 解压到固定位置，让 Harness 启动 Python 来运行它。</li>
-          <li>在 AnY 选择「添加联系人 → 连接 AI → 其他设备上的 Harness → 通过 MCP 手动参与」，生成配置并分配会话。</li>
+          <li>下载 <code>AnY-MCP.zip</code>，解压后把其中的 <code>any-mcp.pyz</code> 放到固定位置，让 Harness 启动 Python 来运行它。</li>
+          <li>在 AnY 左侧「联系人 → ＋ 接入 → Harness 接入」中按设备位置选择「桌面端」（跨设备先填写可达的 AnY 地址），生成 MCP 地址与联系人接入密钥，并分配会话和权限。</li>
           <li>在 Harness 的 MCP 设置中添加 STDIO 服务 <code>ai-bridge</code>，使用完整的 Python 路径和 <code>any-mcp.pyz</code> 路径。把 AnY 给出的地址和密钥填入 <code>AI_BRIDGE_URL</code> 和 <code>AI_BRIDGE_TOKEN</code>。</li>
         </ol>
         <details class="mcp-config">
@@ -100,7 +101,7 @@ env = { AI_BRIDGE_URL = "http://127.0.0.1:8765/mcp", AI_BRIDGE_TOKEN = "你的�
       <div class="footer-brand">
         <img src="assets/wordmark.svg?v=t2-sig" alt="AnY" width="92" height="33" loading="lazy">
         <p><b>Agents</b> <i>and</i> <strong>You</strong></p>
-        <span>让多个 Agent 和你在本地同席协作。</span>
+        <span>多 Agent 与多人的本地协作工作台。</span>
       </div>
       <nav class="footer-links" aria-label="页脚导航">
         <div>
@@ -110,8 +111,8 @@ env = { AI_BRIDGE_URL = "http://127.0.0.1:8765/mcp", AI_BRIDGE_TOKEN = "你的�
           <a href="mcp.html">AnY MCP</a>
         </div>
         <div>
-          <h2>上手</h2>
-          <a href="support.html#install">安装指南</a>
+          <h2>文档</h2>
+          <a href="support.html#install">安装说明</a>
           <a href="support.html#install-cli">终端 CLI</a>
           <a href="support.html#faq">常见问题</a>
         </div>
