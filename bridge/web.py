@@ -176,6 +176,10 @@ class Handler(BaseHTTPRequestHandler):
         if html is None:
             with open(INDEX, "rb") as f:
                 html = f.read()
+        if token.startswith("dev_"):
+            html = html.replace(b'<script data-workspace-script src=',
+                                b'<script type="application/x-any-workspace" data-src=')
+            html = html.replace(b"</head>", b'<script src="/static/workspace-bootstrap.js" defer></script>\n</head>', 1)
         html = html.replace(b"__RT_TOKEN__", token.encode("ascii"))
         return self._send(200, html, "text/html; charset=utf-8", extra)
 
@@ -1354,6 +1358,8 @@ class ExclusiveServer(ThreadingHTTPServer):
     """端口独占：已经有会议室在跑时绑定失败，而不是两个进程悄悄共用一个端口。"""
     allow_reuse_address = pal.socket_reuse_allowed()   # Windows 的 SO_REUSEADDR 会允许重复绑定；别的系统上它只管 TIME_WAIT，留着
     daemon_threads = True
+    # A browser behind an HTTPS proxy can open many upstream sockets during a cold page load.
+    request_queue_size = 64
     lan_url: str | None = None
     tailscale_url: str | None = None
     tailscale_serve_url: str | None = None

@@ -1,5 +1,20 @@
 # AnY 交接摘要
 
+## AnY 2.8.53 Windows 手机项目与会话加载修复
+
+- 2026-12-02，本机已从 2.8.52 覆盖安装到 2.8.53，并启动桌面端。安装前后 410 个数据文件的路径、大小及 SHA-256 一致。启动后确认核心使用原数据目录，本机接口返回 2 个项目和 8 个会话，现有 Tailscale HTTPS 入口报告版本为 2.8.53。实体手机刷新后能否正常显示列表仍待确认。
+- 2026-12-02，在实际 Tailscale Serve HTTPS 路径上复现 2.8.52 的工作区空白。多个初始化脚本请求返回 HTTP 502，导致项目与会话列表未发起加载。配对设备页面现按顺序加载脚本，单个下载失败会重试，主机也提高了监听队列容量。列表接口暂时失败时显示重新加载入口，连接恢复后自动打开现有会话。
+- 用模拟手机对实际 Tailscale HTTPS 做了三次全新浏览器会话测试，每次都显示 1 个项目和 18 个测试会话，脚本请求均未出现 502。使用发布的 2.8.53 便携版再验证一次，主动中断核心脚本后成功重试并打开最后一个会话。实体手机待复测。
+- 构建源码为 `cde5c1614db460f9477ca1e2bc4344863e2fc8ea`。Windows 674 项回归通过，桌面启动、恢复、运行期间安装与卸载保护和数据保留检查通过。最终未签名安装包通过从官网 2.8.52 覆盖升级的检查。[Windows 构建](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/46810526730) · [安装与发布校验](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/46811349499)
+- 官网提交 `67796a129587e7780a8488fd4fabba242c3786ca` 已部署。首页、下载页、更新清单和下载清单均指向 2.8.53。重新下载七项附件验证大小与 SHA-256，并检验三个 ZIP 的完整性与资源。官网安装包为 154808950 字节，SHA-256 为 `ad0086829fb4f10f712572d0af9df34599bc89d95ca352ffbd5928ca09e6d47c`。便携版为 13666009 字节，SHA-256 为 `ba408e6180dc7309eccb379b6e4eb95e109bc8c3be701129ed6de6514260be13`。[Pages 部署](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/46811644894) · [GitHub Release 与构建报告](https://github.com/lugen4570-hash/AnY_Agents_and_You/releases/tag/v2.8.53-unsigned-windows)
+
+## AnY 2.8.52 Windows 官网更新
+
+- 2026-12-02，Windows 官网安装版和便携版切换到 2.8.52 未签名版。构建源码为 `323f0ce84b0d3ea7ea6b53efac78cd0e7e889a36`。Windows 跑完 672 项回归，Electron 启动、恢复、运行期间安装与卸载保护、覆盖安装及卸载保留数据均通过。最终安装包通过从线上 2.8.51 未签名版的覆盖升级检查。[Windows 构建](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/46803259678) · [覆盖升级与发布校验](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/46804017598)
+- Release 上传后核对了七项附件的大小和 SHA-256。重新下载桌面、核心和成员连接端三个 ZIP，验证归档完整性、核心程序、主机确认页面和成员启动脚本。官网下载的安装版为 154805901 字节，SHA-256 为 `1f153b4891fde2f615d564192d55e2b160ecba69c6a213d8548f3d1b62c22777`。便携版为 13665067 字节，SHA-256 为 `3dcaa8a6640ca842ae5493f599d618337d3ddb7b00d5f2a717d6c412173f672b`。两者与 GitHub 附件一致。[GitHub Release 与构建报告](https://github.com/lugen4570-hash/AnY_Agents_and_You/releases/tag/v2.8.52-unsigned-windows)
+- 官网提交 `084ce6462137ef089b76d169c74bb7114edc3caf` 部署成功。线上首页与下载页、`update.json` 和下载清单均指向同一版本。官网下载的便携版在隔离目录中通过启动、版本、包内资源和退出验证。[Pages 部署](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/46804515171) · [官网更新清单](https://lugen4570-hash.github.io/AnY_Agents_and_You/update.json)
+- 本地 Chrome 通过账号设备二维码、同账号登记、设备撤销和主机连接确认联调。官网已提供手机配对页。新版 Supabase 函数、迁移和手机回调仍待测试部署，官网安装包默认关闭云账号测试入口。实体手机跨网扫码和公开启用待验证。[云账号配置与验证](CLOUD_ACCOUNT.md)
+
 ## AnY 2.8.51 Windows 官网更新
 
 - 2026-12-01，Windows 安装版和便携版已切换为 2.8.51 未签名版。安装包沿用正式安装 ID，Windows 托管运行器通过了从线上 2.8.50 覆盖升级、启动、运行期间安装与卸载保护，以及卸载保留数据检查。GitHub 预发布上传后逐件核对了大小与 SHA-256，Pages 重新下载并校验后部署。[覆盖升级验证](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/46575408102) · [Windows 下载附件](https://github.com/lugen4570-hash/AnY_Agents_and_You/releases/tag/v2.8.51-unsigned-windows) · [官网部署](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/46575840768)

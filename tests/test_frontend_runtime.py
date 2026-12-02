@@ -1225,6 +1225,46 @@ vm.runInContext(js, context);
         result = subprocess.run(['node', '-e', script], cwd=root, capture_output=True, text=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    @unittest.skipUnless(shutil.which('node'), 'Node is needed to test the initial workspace load')
+    def test_initial_room_list_failure_recovers_without_showing_an_empty_workspace(self):
+        root = Path(__file__).resolve().parents[1]
+        script = r'''
+const fs = require('fs'), vm = require('vm'), assert = require('assert/strict');
+const source = fs.readFileSync('static/app-runtime.js', 'utf8');
+const picker = source.slice(source.indexOf('let initialRoomLoadFailed'), source.indexOf("document.getElementById('rNew')"));
+const interval = source.split('\n').find(line => line.startsWith('setInterval') && line.includes('3000'));
+const feed = { innerHTML: '' }, retry = {};
+let next = null, timer, reloads = 0, opened = null;
+const ctx = vm.createContext({
+  RID: null, feed,
+  document: { hidden: false, getElementById(id) { return feed.innerHTML.includes('id="' + id + '"') ? retry : null; } },
+  location: { reload() { reloads++; } },
+  pollRooms: async () => next,
+  drawState() {},
+  switchRoom(id, replace) { opened = [id, replace]; ctx.RID = id; feed.innerHTML = ''; },
+  setInterval(fn) { timer = fn; }
+});
+vm.runInContext(picker + interval, ctx);
+(async () => {
+  await ctx.pickRoom();
+  assert.match(feed.innerHTML, /无法读取项目和会话/);
+  assert.doesNotMatch(feed.innerHTML, /开始一场新会话/);
+  retry.onclick();
+  assert.equal(reloads, 1);
+  next = { rooms: [{ id: 'archive', archived: true }, { id: 'existing' }], last: '' };
+  timer();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(opened, ['existing', true]);
+  assert.equal(feed.innerHTML, '');
+  ctx.RID = null;
+  next = { rooms: [] };
+  await ctx.pickRoom();
+  assert.match(feed.innerHTML, /开始一场新会话/);
+})().catch(error => { console.error(error); process.exitCode = 1; });
+'''
+        result = subprocess.run(['node', '-e', script], cwd=root, capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     @unittest.skipUnless(shutil.which('node'), 'Node is needed to test visibility polling')
     def test_background_tab_pauses_polling_and_resumes_on_visibilitychange(self):
         root = Path(__file__).resolve().parents[1]
@@ -1245,6 +1285,7 @@ const counts = { markSeen: 0, poll: 0, pollRooms: 0, refresh: 0 };
 const ctx = vm.createContext({
   document: doc,
   RID: 'r1',
+  initialRoomLoadFailed: false,
   since: 5,
   markSeen() { counts.markSeen++; },
   poll() { counts.poll++; },
@@ -1274,6 +1315,50 @@ assert.equal(counts.pollRooms, 2);
 
 
 class FrontendModularStructure(unittest.TestCase):
+    @unittest.skipUnless(shutil.which('node'), 'Node is needed to test workspace script recovery')
+    def test_workspace_loads_dependencies_in_order_and_retries_the_failed_script(self):
+        root = Path(__file__).resolve().parents[1]
+        script = r'''
+const fs = require('fs'), vm = require('vm'), assert = require('assert/strict');
+const source = fs.readFileSync('static/workspace-bootstrap.js', 'utf8');
+let reloads = 0;
+const files = ['/static/workspace.js', '/static/app-core.js', '/static/app-runtime.js'];
+async function load(failCount) {
+  let start;
+  const requests = [], feed = { innerHTML: '' }, button = {};
+  vm.runInNewContext(source, {
+    addEventListener(type, handler) { assert.equal(type, 'DOMContentLoaded'); start = handler; },
+    document: {
+      querySelectorAll() { return files.map(src => ({ dataset: { src } })); },
+      createElement() { return { remove() {} }; },
+      getElementById(id) { return id === 'feed' ? feed : button; },
+      head: { append(script) {
+        requests.push(script.src);
+        if (script.src === files[1] && failCount-- > 0) script.onerror();
+        else script.onload();
+      } }
+    },
+    setTimeout(fn) { fn(); },
+    location: { reload() { reloads++; } }
+  });
+  await start();
+  return { requests, feed, button };
+}
+(async () => {
+  const recovered = await load(1);
+  assert.deepEqual(recovered.requests, [files[0], files[1], files[1], files[2]]);
+  assert.equal(recovered.feed.innerHTML, '');
+  const unavailable = await load(5);
+  assert.deepEqual(unavailable.requests, [files[0], files[1], files[1], files[1]]);
+  assert.match(unavailable.feed.innerHTML, /AnY 页面加载不完整/);
+  assert.equal(reloads, 0);
+  unavailable.button.onclick();
+  assert.equal(reloads, 1);
+})().catch(error => { console.error(error); process.exitCode = 1; });
+'''
+        result = subprocess.run(['node', '-e', script], cwd=root, capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_index_html_has_no_inline_style_or_script_and_valid_static_refs(self):
         import re
         root = Path(__file__).resolve().parents[1]

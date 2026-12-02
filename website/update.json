@@ -1,10 +1,10 @@
 {
   "app": "AnY",
-  "version": "2.8.51",
-  "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-Setup-2.8.51.exe",
-  "sha256": "ca8b5a41462b3cb36f7ecfa0aa71a20fc3e89eef8d4993e3dda4f5bf5cb3120b",
-  "size": 154794903,
-  "notes": "Windows 2.8.51 修复桌面主进程在读取本机响应时可能崩溃的问题，支持加入其他会议室和选择个人设备链接有效期。本次 Windows 安装包未签名。",
-  "windows_release": "v2.8.51-unsigned-windows",
+  "version": "2.8.53",
+  "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-Setup-2.8.53.exe",
+  "sha256": "ad0086829fb4f10f712572d0af9df34599bc89d95ca352ffbd5928ca09e6d47c",
+  "size": 154808950,
+  "notes": "修复 Tailscale HTTPS 连接后手机项目与会话偶尔空白的问题。脚本中断会重试，列表读取失败会提示并在连接恢复后重新加载。Windows 安装包未签名。",
+  "windows_release": "v2.8.53-unsigned-windows",
   "companion_version": "2.8.50"
 }
