@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="title">
+  <title id="title">AnY · 同桌</title>
+  <g transform="rotate(-24 128 128)">
+    <path fill="#62825E" d="M47 78V72C47 60 56 52 68 52H93C105 52 113 60 113 72V78Z"/>
+    <path fill="#DE9942" d="M132 78V72C132 60 141 52 153 52H178C190 52 198 60 198 72V78Z"/>
+    <path fill="#492F43" fill-rule="evenodd" d="M53 90H203Q222 90 222 109V147Q222 166 203 166H53Q34 166 34 147V109Q34 90 53 90Z M109 114V133H146V114Z M100 139L105 145H150L155 139Z"/>
+    <path fill="#62825E" d="M95 178H161V184C161 196 153 204 140 204H116C104 204 95 196 95 184Z"/>
+  </g>
+</svg>

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="title desc">
+  <title id="title">AnY · 合印</title>
+  <desc id="desc">群青的方形铅字与紫红的手刻印面相接，从两块印面的留白里读出全称量词。</desc>
+  <path fill="#343D8C" d="M25 28H49L113 202H127V226H25ZM77 28H127V96H103ZM112 120H127V164Z"/>
+  <path fill="#84435E" d="M127 28C145 27 165 25 184 27L156 95L127 96ZM127 120L147 117L127 164ZM127 202L141 200C161 145 188 86 211 30C222 32 229 39 229 52L227 197C227 214 219 223 204 225C176 229 150 226 127 226Z"/>
+</svg>

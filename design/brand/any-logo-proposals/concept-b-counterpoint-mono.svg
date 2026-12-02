@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 556 256" width="556" height="256" role="img" aria-labelledby="title">
+  <title id="title">AnY — Counterpoint one-colour proof</title>
+  <g id="wordmark-mono" fill="#144A41">
+    <path fill-rule="evenodd" d="M 171 56 H 201 L 238.52 196 H 215.22 L 203.43 152 H 168.57 L 156.78 196 H 133.49 Z M 186 86.95 L 173.88 132.2 H 198.13 Z"/>
+    <path d="M 248.52 196 V 133.8 A 43 43 0 0 1 334.52 133.8 V 196 H 312.02 V 133.8 A 20.5 20.5 0 0 0 271.02 133.8 V 196 Z"/>
+    <path d="M 332.52 56 H 355.02 V 102 A 22.5 22.5 0 0 0 400.02 102 V 56 H 422.52 V 102 A 45 45 0 0 1 388.77 145.57 V 196 H 366.27 V 145.57 A 45 45 0 0 1 332.52 102 Z"/>
+  </g>
+</svg>

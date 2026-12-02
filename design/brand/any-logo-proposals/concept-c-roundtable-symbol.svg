@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="title">
+  <title id="title">AnY — Studio Roundtable</title>
+  <path fill="#D95338" d="M 122 22 V 76 A 44 44 0 0 0 78 120 H 24 A 98 98 0 0 1 122 22 Z"/>
+  <path fill="#C97B12" d="M 134 22 H 232 V 120 H 178 V 76 H 134 Z"/>
+  <path fill="#144A41" d="M 24 132 H 78 V 176 H 122 V 230 H 24 Z"/>
+  <path fill="#1D7FA3" d="M 178 132 H 232 A 98 98 0 0 1 134 230 V 176 A 44 44 0 0 0 178 132 Z"/>
+</svg>

@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 555 256" width="555" height="256" role="img" aria-labelledby="title">
+  <title id="title">AnY — Studio Roundtable horizontal lockup</title>
+  <g id="symbol" transform="translate(14 20) scale(0.84)">
+    <path fill="#D95338" d="M 122 22 V 76 A 44 44 0 0 0 78 120 H 24 A 98 98 0 0 1 122 22 Z"/>
+    <path fill="#C97B12" d="M 134 22 H 232 V 120 H 178 V 76 H 134 Z"/>
+    <path fill="#144A41" d="M 24 132 H 78 V 176 H 122 V 230 H 24 Z"/>
+    <path fill="#1D7FA3" d="M 178 132 H 232 A 98 98 0 0 1 134 230 V 176 A 44 44 0 0 0 178 132 Z"/>
+  </g>
+  <g id="wordmark" fill="#144A41">
+    <path fill-rule="evenodd" d="M 296.3 64 H 320.3 L 354.59 192 H 331.82 L 322.98 159 H 293.62 L 284.78 192 H 262 Z M 308.3 104.22 L 298.68 140.1 H 317.91 Z"/>
+    <path d="M 365.59 192 V 133.34 A 36 36 0 0 1 437.59 133.34 V 192 H 415.59 V 133.34 A 14 14 0 0 0 387.59 133.34 V 192 Z"/>
+    <path d="M 434.59 64 H 460 L 479.59 97.94 L 499.19 64 H 524.59 L 490.59 122.89 V 192 H 468.59 V 122.89 Z"/>
+  </g>
+</svg>

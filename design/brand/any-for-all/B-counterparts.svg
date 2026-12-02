@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="title desc">
+  <title id="title">AnY · 碰面</title>
+  <desc id="desc">方头的 Agent 与圆头的人向中间伸手，两副身形拼成倒 A。</desc>
+  <path fill="#433695" d="M30 29H66V65H30ZM28 77H65L84.63 111H128V133H97.33L146.98 219H109.98Z"/>
+  <path fill="#B54535" d="M223 47A20 20 0 1 1 183 47A20 20 0 1 1 223 47ZM207 76C217 76 223 84 218 95L151 219H116L165 129C155 132 145 133 134 133V111C154 110 169 104 181 93C192 83 197 76 207 76Z"/>
+</svg>
