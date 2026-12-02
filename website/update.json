@@ -1,10 +1,10 @@
 {
   "app": "AnY",
-  "version": "2.8.54",
-  "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-Setup-2.8.54.exe",
-  "sha256": "282e6daaf93c9567f14628e680932f0f7c281f22be0a25a887ba28b3fdd1100b",
-  "size": 154803454,
-  "notes": "桌面界面重做为浅色悬浮卡片设计；检查更新后更新入口即刻出现，之后的版本更新可在应用内覆盖安装并自动重开；修复邀请页布局遮挡、新建会话文件夹错显、侧栏拖拽误选文字。移除不符合定位的 API Key 直连。Windows 安装包未签名。",
-  "windows_release": "v2.8.54-unsigned-windows",
+  "version": "2.8.55",
+  "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-Setup-2.8.55.exe",
+  "sha256": "4bb31442adf86526666a2100e6c07daba5e1332925d4e9e15a8f9ac6219e1e4f",
+  "size": 154803368,
+  "notes": "新增桌面和手机 AnY 账号入口，支持 Google、Microsoft、GitHub 和邮箱验证码登录、设备扫码登记和下线。本地协作可免登录。Windows 安装包未签名。",
+  "windows_release": "v2.8.55-unsigned-windows",
   "companion_version": "2.8.50"
 }
