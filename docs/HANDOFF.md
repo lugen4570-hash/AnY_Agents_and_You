@@ -1,5 +1,12 @@
 # AnY 交接摘要
 
+## 桌面与 CLI 账号功能同步（2026-12-03）
+
+- 按用户要求，在 `AGENTS.md` 记录桌面与 CLI 同步实现、分别验收、同步发布的约定。本轮补齐 CLI 账号功能。`any login` 支持 Google、Microsoft、GitHub 和邮箱验证码，另有 `any account` 查看账号及设备、重命名、下线、生成添加设备链接和 `any logout`。连接同一个本机后台时，两端使用同一登录状态和设备权限。账号跨网直连仍待两端实现。
+- CLI 源码 `7ea27c38c422dd9b4e72c1e436003170eb8678c9`。隔离联调通过终端 OAuth、桌面和终端的设备管理及账号状态、退出，以及既有手机入口和账号隔离。正式 Windows 桌面 2.8.55 的后台也通过了和新 CLI 共用官方账号接口的验证。Windows 与 Linux 通过 CLI 发布测试和全新安装烟测。[CLI 发布验证](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/47103637549)
+- 官网已发布 CLI 2.8.44。线上更新清单与标签指向同一提交，下载的源码归档 549137 字节，SHA-256 为 `6419224533781961ce75c81c376d840c7484df23bffb462df94b75b69fee8d49`。独立校验归档字节和账号入口源码。[Pages 部署](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/47103892096) · [CLI 更新清单](https://lugen4570-hash.github.io/AnY_Agents_and_You/cli/current.json)
+- 本机 CLI 已通过官网更新器升级到 2.8.44。`any login --help` 与 `any account --help` 从正式安装路径运行成功，`D:\AnY\data` 内 445 个文件的路径、大小及 SHA-256 在升级前后完全一致。
+
 ## 手机账号页会议室入口和账号切换（2026-12-03）
 
 - 手机账号页登录后显示「会议室」，可打开主机连接或会议室邀请。已有主机地址的浏览器可从账号页直接打开主机，进入仍沿用主机授权。官网只在浏览器保存主机地址。切换或退出账号清除快捷入口，账号跨网中继待实现。
