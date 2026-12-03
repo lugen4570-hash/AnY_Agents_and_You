@@ -33,7 +33,7 @@ class LocalClient:
 
     def _request(self, path, data=None, token=""):
         # Connect directly to loopback without proxies or redirects.
-        timeout = 25 if path.startswith("/api/discovery") else 5
+        timeout = 25 if path.startswith("/api/discovery") or path == "/api/cloud/account" else 5
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
         headers = {"X-RT-Token": token} if token else {}
         body = None
@@ -153,6 +153,18 @@ def main(argv=None):
     messages = commands.add_parser("messages", help="读取指定会话消息，输出 JSON")
     messages.add_argument("room", help="会话 ID")
     messages.add_argument("--since", type=int, default=0, help="上次响应的 next 游标")
+    login = commands.add_parser("login", help="登录 AnY 云账号")
+    login.add_argument("--provider", choices=("google", "microsoft", "github", "email"), help="选择登录方式")
+    commands.add_parser("logout", help="退出此后台的云账号")
+    account = commands.add_parser("account", help="查看账号状态或管理已登录设备")
+    account_actions = account.add_subparsers(dest="account_action")
+    account_actions.add_parser("status", help="查看云账号状态")
+    account_actions.add_parser("devices", help="列出当前账号的设备")
+    rename = account_actions.add_parser("rename", help="重命名当前设备")
+    rename.add_argument("name", help="设备名称")
+    revoke = account_actions.add_parser("revoke", help="下线指定设备")
+    revoke.add_argument("id", help="设备列表里的 ID")
+    account_actions.add_parser("pair", help="生成同账号添加设备的链接")
     upd = commands.add_parser("update", help="检查或更新 AnY CLI（与桌面端更新分离）")
     upd.add_argument("--check", action="store_true", help="只检查是否有 CLI 新版本")
     upd.add_argument("--json", action="store_true", help="以 JSON 输出结果")
@@ -174,6 +186,10 @@ def main(argv=None):
 
     client = LocalClient(args.port)
     try:
+        if args.command in ("login", "logout", "account"):
+            from .cli_account import run_account
+
+            return run_account(client, args)
         if args.command == "rooms":
             result = client.call("/api/rooms")
         elif args.command == "messages":

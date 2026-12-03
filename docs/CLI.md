@@ -14,6 +14,21 @@ python -m pip install -e ".[cli]"
 
 直接运行 `any`。桌面后台已运行时会复用它，单独使用终端时会自动启动后台。也可以用 `any serve` 在当前终端前台运行后台。终端和桌面连到同一个后台时会看到同样的项目、会话和消息。
 
+## 云账号与我的设备
+
+运行 `any login` 选择登录方式并确认协议。Google、Microsoft 和 GitHub 在系统浏览器授权，也可以用 `any login --provider email` 在交互终端输入邮箱与验证码。CLI 会复用同一端口上已运行的 AnY 后台；连接桌面后台时，两端共用该后台的登录状态。CLI 单独启动时使用本机 CLI 数据目录。平时使用本机项目和会议室可以免登录。
+
+| 命令 | 用途 |
+| --- | --- |
+| `any account` | 查看当前后台是否已登录 |
+| `any account devices` | 列出当前账号的已登录设备及设备 ID |
+| `any account rename "设备名称"` | 修改当前设备名称 |
+| `any account revoke "设备ID"` | 下线指定设备 |
+| `any account pair` | 生成一次性的同账号添加设备链接 |
+| `any logout` | 让当前后台的云账号退出 |
+
+账号设备登记后的工作区访问仍使用主机连接权限。账号跨网连接在桌面端与 CLI 均待上线。
+
 ## 在终端开会
 
 运行 `any` 会进入项目首页。启动时先播放约一秒的 AnY 标志扫光，按任意键跳过；`TEXTUAL_ANIMATIONS=none`、`NO_COLOR` 或 `ANY_NO_SPLASH=1` 可关闭。首页按项目列出会话及其状态。用 `↑`、`↓` 选择，按 `Enter` 打开。也可以运行 `any open "会话ID"` 直接进入指定会话。

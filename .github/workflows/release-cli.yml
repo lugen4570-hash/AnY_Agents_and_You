@@ -46,5 +46,6 @@ jobs:
           # verification covers the updater, installer contract and fresh-install smoke.
           python tests/test_cli_updater.py
           python tests/test_cli_installer_and_website.py
+          python tests/test_cli_account.py
       - name: Verify fresh CLI bootstrap and any --help
         run: python packaging/smoke_cli_install.py

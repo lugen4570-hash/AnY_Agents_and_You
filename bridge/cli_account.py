@@ -1,0 +1,173 @@
+"""Use the backend shared with the desktop to manage a cloud account."""
+
+from argparse import Namespace
+from contextlib import contextmanager
+from getpass import getpass
+import json
+from secrets import token_urlsafe
+import sys
+from threading import Event, Thread
+from time import monotonic, sleep
+
+from .cli import CliError, LocalClient
+from .cli_autostart import ensure_backend
+
+
+PROVIDERS = {"google": "Google", "microsoft": "Microsoft", "github": "GitHub", "email": "邮箱验证码"}
+ERRORS = {
+    "already_signed_in": "已经登录。切换账号前请运行 any logout。",
+    "auth_wait": "请求过于频繁，请稍后再试。",
+    "browser_unavailable": "无法打开系统浏览器，可以改用 any login --provider email。",
+    "cloud_unavailable": "暂时无法连接云账号服务。",
+    "device_limit": "已达到账号的设备上限，请先将其他设备下线。",
+    "email_failed": "验证码发送失败，请核对邮箱后重试。",
+    "invalid_callback": "授权结果无效，请重新登录。",
+    "invalid_code": "验证码错误或已过期，请重新登录。",
+    "invalid_request": "账号请求无效，请检查输入。",
+    "oauth_cancelled": "已取消浏览器授权。",
+    "oauth_expired": "浏览器授权已超时，请重新登录。",
+    "oauth_failed": "浏览器授权失败，请重新登录。",
+    "pair_account_unsupported": "请先使用 Google、Microsoft、GitHub 或邮箱登录，再添加设备。",
+    "signed_out": "当前未登录，请运行 any login。",
+    "channel_unavailable": "当前后台未开放这个账号功能。",
+}
+
+
+def cloud(client: LocalClient, action: str, **data):
+    try:
+        result = client.call("/api/cloud/account", {"action": action, **data})
+    except CliError as error:
+        if str(error) == "signed_out":
+            return {"error": "signed_out"}
+        if str(error) in ERRORS:
+            raise CliError(ERRORS[str(error)], error.status) from None
+        if error.status == 404:
+            raise CliError("当前本机后台没有账号功能，请启动新版 AnY 后台。", 404) from None
+        raise
+    code = result.get("error")
+    if code and code != "signed_out":
+        raise CliError(ERRORS.get(code, "账号操作失败。"))
+    return result
+
+
+@contextmanager
+def login_lease(client: LocalClient):
+    tab = token_urlsafe(18)
+    stopped = Event()
+
+    def update(action):
+        client.call("/api/ui/session", {"tab": tab, "action": action})
+
+    def keep_alive():
+        while not stopped.wait(20):
+            try:
+                update("ping")
+            except CliError:
+                return
+
+    update("open")
+    heartbeat = Thread(target=keep_alive, daemon=True)
+    heartbeat.start()
+    try:
+        yield
+    finally:
+        stopped.set()
+        try:
+            update("close")
+        except CliError:
+            pass
+
+
+def oauth_login(client: LocalClient, provider: str, consent: str):
+    start = cloud(client, "oauth_start", provider=provider, consent=consent)
+    attempt = start.get("attempt")
+    if not attempt:
+        raise CliError("无法发起浏览器授权。")
+    print("请在系统浏览器中完成授权，按 Ctrl+C 可取消。", flush=True)
+    deadline = monotonic() + 300
+    try:
+        while monotonic() < deadline:
+            result = cloud(client, "oauth_poll", attempt=attempt)
+            if result.get("status") != "pending":
+                return result
+            sleep(1)
+        raise CliError(ERRORS["oauth_expired"])
+    finally:
+        try:
+            cloud(client, "oauth_cancel", attempt=attempt)
+        except CliError:
+            pass
+
+
+def login(client: LocalClient, provider: str | None) -> int:
+    caps = cloud(client, "capabilities")
+    if not caps.get("enabled"):
+        raise CliError(ERRORS["channel_unavailable"])
+    if caps.get("signed_in") and cloud(client, "session").get("account"):
+        print("当前后台已登录 AnY 云账号。")
+        return 0
+    available = {key: label for key, label in PROVIDERS.items() if (
+        caps.get("email") if key == "email"
+        else ("azure" if key == "microsoft" else key) in (caps.get("oauth") or [])
+    )}
+    if not available or (provider and provider not in available):
+        raise CliError(ERRORS["channel_unavailable"])
+    if not provider:
+        for number, label in enumerate(available.values(), 1):
+            print(f"{number}. {label}")
+        choice = input("选择登录方式（输入编号）：").strip()
+        choices = {str(number): key for number, key in enumerate(available, 1)}
+        provider = choices.get(choice)
+        if not provider:
+            raise CliError("请选择列表中的登录方式。")
+    base = f"http://127.0.0.1:{client.port}/static"
+    print(f"用户协议 {base}/cloud-terms.html\n隐私政策 {base}/cloud-privacy.html")
+    if input("阅读并同意后输入 y 继续：").strip().lower() != "y":
+        return 1
+    consent = caps.get("consent_version")
+    if provider == "email":
+        if not sys.stdin.isatty():
+            raise CliError("请在交互终端中输入邮箱和验证码。")
+        email = input("邮箱：").strip()
+        cloud(client, "email_send", consent=consent, email=email)
+        code = getpass("邮箱验证码：").strip()
+        result = cloud(client, "email_verify", consent=consent, email=email, code=code)
+    else:
+        result = oauth_login(client, "azure" if provider == "microsoft" else provider, consent)
+    if not result.get("signed_in"):
+        raise CliError("账号登录未完成，请重试。")
+    print("已登录 AnY 云账号。")
+    return 0
+
+
+def run_account(client: LocalClient, args: Namespace) -> int:
+    try:
+        ensure_backend(client.port)
+        if args.command == "login":
+            with login_lease(client):
+                return login(client, args.provider)
+        action = "logout" if args.command == "logout" else args.account_action or "status"
+        if action == "status":
+            caps = cloud(client, "capabilities")
+            if not caps.get("enabled"):
+                print("当前后台未开放云账号。")
+            elif caps.get("signed_in") and cloud(client, "session").get("account"):
+                print("已登录 AnY 云账号。")
+            else:
+                print("当前未登录 AnY 云账号。")
+            return 0
+        if action == "rename":
+            result = cloud(client, action, name=args.name)
+        elif action == "revoke":
+            result = cloud(client, action, id=args.id)
+        else:
+            result = cloud(client, "pair_create" if action == "pair" else action)
+        if result.get("error") == "signed_out" and action != "logout":
+            raise CliError(ERRORS["signed_out"])
+        if action in ("devices", "pair"):
+            print(json.dumps(result, ensure_ascii=False))
+        else:
+            print({"logout": "已退出云账号。", "rename": "设备名称已保存。", "revoke": "设备已下线。"}[action])
+        return 0
+    except EOFError:
+        raise CliError("输入结束，未完成登录。") from None

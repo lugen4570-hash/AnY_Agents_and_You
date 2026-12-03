@@ -458,6 +458,40 @@ runpy.run_path('roundtable.py', run_name='__main__')
   assert.deepEqual(await third.call('preferences'), { version: 0, preferences: {} });
   console.log('Supabase Auth E2E passed: email success/wrong/expired, three linked OAuth providers, cancellation, PKCE mismatch, invalid/replayed callbacks, device revocation and local access');
 
+  const cliBackend = await client('terminal');
+  function any(...args) {
+    const terminal = spawn(process.env.ANY_CLOUD_TEST_PYTHON || 'python', [
+      '-m', 'bridge.cli', '--port', new URL(cliBackend.base).port, ...args,
+    ], { env: { ...process.env, PYTHONIOENCODING: 'utf-8' } });
+    const output = [], errors = [];
+    terminal.stdout.on('data', chunk => output.push(chunk));
+    terminal.stderr.on('data', chunk => errors.push(chunk));
+    terminal.stdin.end(args[0] === 'login' ? 'y\n' : '');
+    return new Promise((resolve, reject) => {
+      terminal.on('error', reject);
+      terminal.on('close', code => {
+        if (code) reject(Error(Buffer.concat(errors).toString()));
+        else resolve(Buffer.concat(output).toString());
+      });
+    });
+  }
+  const terminalLogin = any('login', '--provider', 'github');
+  await Promise.race([browserUrl(cliBackend).then(async authorize => {
+    const response = await fetch(await grant(authorize));
+    assert.equal(response.status, 200);
+  }), terminalLogin]);
+  assert.match(await terminalLogin, /已登录 AnY 云账号/);
+  assert.equal((await cliBackend.call('session')).account, cloudAccount);
+  await any('account', 'rename', '终端测试设备');
+  assert.ok(JSON.parse(await any('account', 'devices')).devices.some(row => row.current && row.name === '终端测试设备'));
+  assert.ok((await first.call('devices')).devices.some(row => !row.current && row.name === '终端测试设备'));
+  assert.equal(new URL(JSON.parse(await any('account', 'pair')).url).pathname, '/pair-device.html');
+  await any('logout');
+  assert.equal((await cliBackend.call('session')).error, 'signed_out');
+  assert.equal((await first.call('session')).account, cloudAccount);
+  assert.ok((await first.call('devices')).devices.every(row => row.name !== '终端测试设备'));
+  console.log('CLI account E2E passed: browser OAuth, shared session and device list, rename, pairing and logout');
+
   if (process.env.ANY_CLOUD_TEST_CHROME) {
     const { chromium } = await import(pathToFileURL(resolve(modules, 'playwright-core/index.mjs')).href);
     const browser = await chromium.launch({ executablePath: process.env.ANY_CLOUD_TEST_CHROME });
