@@ -480,6 +480,7 @@ runpy.run_path('roundtable.py', run_name='__main__')
       const phone = await phoneContext.newPage();
       await phone.goto(pairLink);
       await phone.getByText('配对码有效，请选择登录方式。').waitFor();
+      assert.equal(await phone.getByRole('heading', { name: '会议室', exact: true }).isVisible(), false);
       assert.equal(new URL(phone.url()).hash, '');
       await phone.locator('#consent').check();
       await phone.getByLabel('设备名称', { exact: true }).fill('浏览器联调手机');
@@ -489,36 +490,94 @@ runpy.run_path('roundtable.py', run_name='__main__')
       await phone.getByText('浏览器联调手机（当前设备）', { exact: true }).waitFor();
       await pageA.getByRole('button', { name: '刷新设备列表' }).click();
       await pageA.getByText('浏览器联调手机', { exact: true }).waitFor();
+      const anotherPair = new URL(pairPage);
+      anotherPair.hash = new URLSearchParams({ pairing: await issuePairing() }).toString();
+      const pairingTab = await phoneContext.newPage();
+      await pairingTab.goto(anotherPair.href);
+      await pairingTab.getByText('当前浏览器已有账号登录。切换账号后可继续扫码。').waitFor();
+      assert.equal(await pairingTab.getByText('浏览器联调手机（当前设备）', { exact: true }).isVisible(), false);
+      assert.equal(await pairingTab.getByRole('heading', { name: '会议室', exact: true }).isVisible(), false);
+      await pairingTab.close();
+      const newRoom = await (await fetch(first.base + '/api/rooms/new', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-RT-Token': first.token },
+        body: JSON.stringify({ title: '手机账号入口联调会议室' }),
+      })).json();
+      assert.ok(newRoom.ok);
       const hostLink = await (await fetch(first.base + '/api/devices/link', {
         method: 'POST', headers: { 'Content-Type': 'application/json', 'X-RT-Token': first.token },
         body: JSON.stringify({ label: '本地主机手机', base: first.base }),
       })).json();
       assert.ok(hostLink.ok);
-      const hostPage = await phoneContext.newPage();
       const restoreRequests = [];
-      hostPage.on('request', request => {
+      phone.on('request', request => {
         if (new URL(request.url()).pathname === '/api/devices/restore') restoreRequests.push(request);
       });
-      await hostPage.goto(hostLink.url);
-      await hostPage.getByText('目标主机：' + first.base, { exact: false }).waitFor();
+      await phone.getByRole('heading', { name: '会议室', exact: true }).waitFor();
+      await phone.getByLabel('连接链接').fill(first.base + '/unrelated');
+      await phone.getByRole('button', { name: '进入会议室' }).click();
+      assert.equal(await phone.getByLabel('连接链接').evaluate(input => input.validity.customError), true);
+      await phone.getByLabel('连接链接').fill(hostLink.url);
+      await phone.getByRole('button', { name: '进入会议室' }).click();
+      await phone.getByText('目标主机：' + first.base, { exact: false }).waitFor();
       assert.equal(restoreRequests.length, 0);
-      const restoreResponse = hostPage.waitForResponse(response => new URL(response.url()).pathname === '/api/devices/restore');
-      await hostPage.getByRole('button', { name: '连接主机' }).click();
+      const restoreResponse = phone.waitForResponse(response => new URL(response.url()).pathname === '/api/devices/restore');
+      await phone.getByRole('button', { name: '连接主机' }).click();
       assert.equal((await restoreResponse).status(), 200);
-      await hostPage.waitForURL(first.base + '/');
+      await phone.waitForURL(first.base + '/');
+      await phone.getByText('手机账号入口联调会议室', { exact: true }).first().waitFor();
+      await phone.goto(pairPage);
+      const workspaceLink = phone.getByRole('link', { name: '进入会议室' });
+      await workspaceLink.waitFor();
+      assert.equal(await workspaceLink.getAttribute('href'), first.base + '/enroll');
+      assert.equal(await phone.evaluate(() => localStorage.getItem('any-mobile-workspace-origin')), first.base);
+      await workspaceLink.click();
+      await phone.waitForURL(first.base + '/');
+      await phone.getByText('手机账号入口联调会议室', { exact: true }).first().waitFor();
+      const roomInvite = await (await fetch(first.base + '/api/invites', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-RT-Token': first.token },
+        body: JSON.stringify({ room: newRoom.id, base: first.base }),
+      })).json();
+      assert.ok(roomInvite.ok);
+      await phone.goto(pairPage);
+      await phone.getByText('使用其他连接链接', { exact: true }).click();
+      await phone.getByLabel('连接链接').fill(roomInvite.url);
+      await phone.getByRole('button', { name: '进入会议室' }).click();
+      await phone.waitForURL(url => url.origin === first.base && url.searchParams.get('r') === newRoom.id);
       await pageA.getByRole('button', { name: '下线 浏览器联调手机' }).click();
       await pageA.getByText('设备已下线。').waitFor();
       assert.equal((await fetch(first.base + '/api/devices/restore', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ token: new URLSearchParams(new URL(hostLink.url).hash.slice(1)).get('device') }),
       })).status, 200);
-      await hostPage.close();
-      await phone.reload();
+      await phone.goto(pairPage);
       await phone.getByText('请选择登录方式。', { exact: true }).waitFor();
       await phone.locator('#consent').check();
       await phone.getByRole('button', { name: '使用 GitHub 登录' }).click();
       await phone.getByText('此设备已登录 AnY 云账号。').waitFor();
       await phone.getByRole('heading', { name: '我的设备' }).waitFor();
+      await phone.getByText('手机浏览器（当前设备）', { exact: true }).waitFor();
+      const previousDeviceNames = await phone.locator('#devices span').allTextContents();
+      assert.ok(previousDeviceNames.length > 1);
+      const otherTab = await phoneContext.newPage();
+      await otherTab.goto(pairPage);
+      await otherTab.getByRole('heading', { name: '我的设备' }).waitFor();
+      await phone.getByRole('button', { name: '切换账号' }).click();
+      await phone.getByText('请选择要登录的账号。').waitFor();
+      await otherTab.getByText('请选择登录方式。', { exact: true }).waitFor();
+      assert.equal(await otherTab.locator('#devices span').count(), 0);
+      await phone.getByText('使用邮箱验证码', { exact: true }).click();
+      await phone.locator('#consent').check();
+      await phone.getByLabel('设备名称', { exact: true }).fill('另一个账号的手机');
+      await phone.getByLabel('邮箱', { exact: true }).fill('second-mobile@example.test');
+      await phone.getByRole('button', { name: '发送验证码' }).click();
+      await phone.getByText('验证码已发送，请查收邮件。').waitFor();
+      await phone.getByLabel('验证码', { exact: true }).fill(otp);
+      await phone.getByRole('button', { name: '登录', exact: true }).click();
+      await phone.getByText('另一个账号的手机（当前设备）', { exact: true }).waitFor();
+      assert.deepEqual(await phone.locator('#devices span').allTextContents(), ['另一个账号的手机（当前设备）']);
+      await otherTab.getByText('另一个账号的手机（当前设备）', { exact: true }).waitFor();
+      assert.deepEqual(await otherTab.locator('#devices span').allTextContents(), ['另一个账号的手机（当前设备）']);
+      await otherTab.close();
       await phone.getByRole('button', { name: '退出此设备的云账号' }).click();
       await phone.getByText('已退出此设备的云账号。').waitFor();
       await phoneContext.close();
@@ -574,7 +633,7 @@ runpy.run_path('roundtable.py', run_name='__main__')
       await pageB.locator('[name="code"]').fill(otp);
       await pageB.locator('[data-email-form] [type="submit"]').click();
       await pageB.getByText('已登录 1 / 3 台设备').waitFor({ state: 'visible' });
-      console.log('Browser E2E passed: mobile OAuth pairing and host confirmation, independent revocation, preference sync, OAuth handoff/cancel/return, email consent/countdown/verification');
+      console.log('Browser E2E passed: mobile workspace entry, room invite, account switching and tab isolation, device revocation, preferences, OAuth and email');
     } finally {
       await browser.close();
     }

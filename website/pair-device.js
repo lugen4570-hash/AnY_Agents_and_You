@@ -4,6 +4,7 @@
   const keys = {
     pairing: 'any-pairing-code', oauth: 'any-pairing-oauth',
     token: 'any-mobile-session', installation: 'any-mobile-installation',
+    workspace: 'any-mobile-workspace-origin',
   };
   const messages = {
     pair_expired: '配对码已过期或已使用。请在电脑上生成新码后再扫码。',
@@ -21,7 +22,12 @@
   const output = get('status');
   const signIn = get('sign-in');
   const methods = get('methods');
+  const sessionActions = get('session-actions');
+  const switchAccount = get('switch-account');
   const logout = get('logout');
+  const accountRooms = get('account-rooms');
+  const workspace = get('open-workspace');
+  const workspaceInput = get('workspace-link');
   const accountDevices = get('account-devices');
   const list = get('devices');
   const refresh = get('refresh-devices');
@@ -75,7 +81,9 @@
   }
 
   async function loadDevices() {
-    const result = await api('devices', {}, token);
+    const requestedToken = token;
+    const result = await api('devices', {}, requestedToken);
+    if (requestedToken !== localStorage.getItem(keys.token)) return;
     if (result.error === 'signed_out') {
       clearSession();
       return check();
@@ -104,23 +112,70 @@
     }
   }
 
+  function workspaceUrl(value) {
+    try {
+      const url = new URL(value);
+      if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.search) return null;
+      if (url.pathname === '/' && !url.hash) return new URL('/enroll', url);
+      if (url.pathname === '/enroll' && /^#(?:device|code)=[\w.-]+$/.test(url.hash)) return url;
+      if (url.pathname === '/join' && /^#(?:invite|key)=[\w.-]+$/.test(url.hash)) return url;
+    } catch (_) { /* Treat malformed input as an invalid link. */ }
+    return null;
+  }
+
+  function showWorkspace() {
+    const saved = workspaceUrl(localStorage.getItem(keys.workspace));
+    workspace.hidden = !saved;
+    if (saved) workspace.href = saved.href;
+    else workspace.removeAttribute('href');
+    get('workspace-link-entry').open = !saved;
+    get('workspace-link-summary').textContent = saved ? '使用其他连接链接' : '使用连接链接';
+    accountRooms.hidden = false;
+  }
+
+  workspaceInput.oninput = () => workspaceInput.setCustomValidity('');
+  get('workspace-link-form').onsubmit = event => {
+    event.preventDefault();
+    if (accountRooms.hidden) return;
+    const target = workspaceUrl(workspaceInput.value.trim());
+    if (!target) {
+      workspaceInput.setCustomValidity('请粘贴 AnY 主机连接链接、主机地址或会议室邀请。');
+      workspaceInput.reportValidity();
+      return;
+    }
+    if (target.pathname === '/enroll') localStorage.setItem(keys.workspace, target.origin);
+    workspaceInput.value = '';
+    location.assign(target.href);
+  };
+
   function clearSession() {
-    localStorage.removeItem(keys.token);
+    if (token === localStorage.getItem(keys.token)) {
+      localStorage.removeItem(keys.token);
+      localStorage.removeItem(keys.workspace);
+    }
     token = '';
-    logout.hidden = true;
+    hideSession();
+  }
+
+  function hideSession() {
+    sessionActions.hidden = true;
+    accountRooms.hidden = true;
+    workspaceInput.value = '';
     accountDevices.hidden = true;
     list.replaceChildren();
   }
 
   async function finish(result) {
     if (!result.token) return showError(result.error);
+    localStorage.removeItem(keys.workspace);
     localStorage.setItem(keys.token, result.token);
     token = result.token;
     const paired = Boolean(pairing);
     sessionStorage.removeItem(keys.pairing);
     pairing = '';
     signIn.hidden = true;
-    logout.hidden = false;
+    sessionActions.hidden = false;
+    showWorkspace();
     accountDevices.hidden = false;
     output.textContent = paired ? '此设备已添加。回到电脑可刷新设备列表。' : '此设备已登录 AnY 云账号。';
     await loadDevices();
@@ -135,10 +190,11 @@
   async function run(task) {
     methods.disabled = true;
     logout.disabled = true;
+    switchAccount.disabled = true;
     refresh.disabled = true;
     try { await task(); }
     catch (_) { output.textContent = '无法保存登录状态。请在允许网站存储数据的浏览器中重试。'; }
-    finally { methods.disabled = false; logout.disabled = false; refresh.disabled = false; }
+    finally { methods.disabled = false; logout.disabled = false; switchAccount.disabled = false; refresh.disabled = false; }
   }
 
   const hex = bytes => Array.from(bytes, value => value.toString(16).padStart(2, '0')).join('');
@@ -183,12 +239,23 @@
   };
 
   refresh.onclick = () => void run(loadDevices);
-  logout.onclick = () => void run(async () => {
+  async function leaveAccount(switching) {
     const result = await api('logout', {}, token);
     if (!result.ok && result.error !== 'signed_out') return showError(result.error);
     clearSession();
     await check();
-    if (!signIn.hidden && !pairing) output.textContent = '已退出此设备的云账号。';
+    if (!signIn.hidden && !pairing) {
+      output.textContent = switching ? '请选择要登录的账号。' : '已退出此设备的云账号。';
+    }
+  }
+  logout.onclick = () => void run(() => leaveAccount(false));
+  switchAccount.onclick = () => void run(() => leaveAccount(true));
+
+  window.addEventListener('storage', event => {
+    if (event.key !== keys.token && event.key !== null) return;
+    if ((event.newValue || '') === (token || '')) return;
+    hideSession();
+    location.reload();
   });
 
   void run(async () => {
@@ -200,12 +267,18 @@
     if (pairing) get('account-intro').textContent = '请登录与电脑相同的 AnY 账号。';
     const attempt = JSON.parse(sessionStorage.getItem(keys.oauth) || 'null');
     sessionStorage.removeItem(keys.oauth);
-    if (token) {
+    const hasCallback = (callback.has('code') || callback.has('error')) && attempt?.pairing === pairing;
+    if (token && !hasCallback) {
       const result = await api('session', {}, token);
       if (result.error !== 'signed_out') {
-        logout.hidden = false;
+        sessionActions.hidden = false;
+        if (result.ok && pairing) {
+          output.textContent = '当前浏览器已有账号登录。切换账号后可继续扫码。';
+          return;
+        }
         if (result.ok) {
-          output.textContent = pairing ? '此设备已有账号登录。若要重新配对，请先退出。' : '此设备已登录 AnY 云账号。';
+          output.textContent = '此设备已登录 AnY 云账号。';
+          showWorkspace();
           accountDevices.hidden = false;
           await loadDevices();
         } else showError(result.error);
@@ -213,7 +286,7 @@
       }
       clearSession();
     }
-    if ((callback.has('code') || callback.has('error')) && attempt?.pairing === pairing) {
+    if (hasCallback) {
       name.value = attempt.name;
       agreed.checked = true;
       if (callback.has('code')) {

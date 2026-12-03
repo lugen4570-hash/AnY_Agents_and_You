@@ -45,6 +45,8 @@ details { margin-top: 8px; }
 summary { min-height: 44px; padding-block: 10px; cursor: pointer; }
 form label:not(:first-child) { margin-top: 12px; }
 .primary { background: var(--accent); border-color: var(--accent); color: white; }
+.room-entry { display: block; padding: 10px 12px; border-radius: 8px; text-align: center; text-decoration: none; }
+#account-devices { margin-top: 24px; }
 #devices { list-style: none; padding: 0; }
 #devices li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-block: 8px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 #devices button { flex: 0 0 auto; width: auto; margin: 0; }
