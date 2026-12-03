@@ -223,21 +223,6 @@ body {
   flex-wrap: wrap;
 }
 
-.studio-wordmark {
-  display: inline-block;
-  width: 58px;
-  aspect-ratio: 80 / 32;
-  flex: none;
-}
-
-.studio-wordmark::before {
-  content: '';
-  display: block;
-  height: 100%;
-  background: var(--fg);
-  mask: url("/static/wordmark.svg") center / contain no-repeat;
-  -webkit-mask: url("/static/wordmark.svg") center / contain no-repeat;
-}
 
 .desktop-badge {
   font-size: 11px;
@@ -552,3 +537,17 @@ body[data-phase="error"] .status-message {
     transform: none;
   }
 }
+
+/* Signature wordmark — startup shell stays light, so ink is fixed dark */
+:root {
+  --sig-s1: #20252d; --sig-s2: #3e4753; --sig-s3: #626e80;
+  --sig-g1: #e5bc4f; --sig-g2: #c08d1e; --sig-g3: #8f6505;
+}
+.sig-s1 { stop-color: var(--sig-s1); }
+.sig-s2 { stop-color: var(--sig-s2); }
+.sig-s3 { stop-color: var(--sig-s3); }
+.sig-g1 { stop-color: var(--sig-g1); }
+.sig-g2 { stop-color: var(--sig-g2); }
+.sig-g3 { stop-color: var(--sig-g3); }
+.sig-wordmark { display: inline-block; height: auto; }
+.startup-sig { width: 66px; flex: none; }

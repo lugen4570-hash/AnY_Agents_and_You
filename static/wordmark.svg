@@ -1,8 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 32">
-  <title>AnY</title>
-  <g fill="#e6eef6">
-    <path fill-rule="evenodd" d="M10.6 5H13.4L22 27H18.8L16.9 21.1H7.1L5.2 27H2ZM12 9.2L8.1 18.6H15.9Z"/>
-    <path d="M29 12H31.8V14.2C33.3 12.2 35.8 11.4 38.6 11.4C43.8 11.4 47 14.3 47 19.3V27H44V19.5C44 16 41.9 14.2 38.2 14.2C34.6 14.2 32 16.3 32 19.9V27H29Z"/>
-    <path d="M53 5H56.6L63.5 15.6L70.4 5H74L65 17.9V27H62V17.9Z"/>
-  </g>
-</svg>

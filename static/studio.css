@@ -48,8 +48,6 @@ button:disabled{opacity:.45}button:focus-visible,a:focus-visible,input:focus-vis
 #navToggle:hover,#navClose:hover{opacity:1;background:var(--hover);color:var(--fg)}
 .brand-lockup{display:flex;align-items:center;gap:12px;min-width:0}
 .brand-word{display:block;min-width:0;line-height:1}
-.studio-wordmark{display:block;width:66px;max-width:100%;aspect-ratio:80/32}
-.studio-wordmark::before{content:'';display:block;height:100%;background:var(--fg);mask:url("/static/wordmark.svg") center/contain no-repeat}
 .brand-word small{display:block;font-size:9px;font-weight:550;letter-spacing:.09em;line-height:1.35;margin-top:4px;color:var(--mut)}
 .nav-search{display:flex;align-items:center;gap:9px;margin:0 6px 14px;padding:6px 10px;min-height:32px;border:1px solid var(--line);border-radius:8px;background:var(--soft);color:var(--mut)}
 .nav-search input{width:100%;min-width:0;background:none;border:0;padding:0;color:var(--fg);font:12px var(--font);outline:none}
@@ -71,7 +69,6 @@ button:disabled{opacity:.45}button:focus-visible,a:focus-visible,input:focus-vis
 #rooms,.projects-section,#contactList,#feed,#mbox{scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--mut) 25%,transparent) transparent}
 #rooms .projects-section{min-height:80px;overflow:auto}
 #rooms .brand{gap:12px;padding:8px 10px 18px;font-size:22px;letter-spacing:-.8px;line-height:1.35;font-weight:650}
-.brand-lockup img{flex:none}
 .workspace-label{display:flex;align-items:center;gap:11px;margin:0 8px 24px;padding:12px;border:1px solid var(--line);border-radius:11px;font-size:12px;background:#ffffff03}
 .workspace-label small{display:block;font-size:10px;color:var(--mut);margin-top:2px;letter-spacing:.06em}
 .workspace-emblem{width:29px;height:29px;display:grid;place-items:center;background:#ffffff0b;border:1px solid var(--line);border-radius:8px;font-family:Georgia,serif;font-size:17px;font-style:italic}
@@ -315,8 +312,6 @@ header{position:relative}
 body.work .chat-toolbar{box-shadow:none}
 #rooms .brand{padding:2px 4px 12px;gap:8px}
 #rooms .brand-lockup{gap:8px}
-#rooms .brand img{width:28px;height:28px}
-#rooms .studio-wordmark{width:49px}
 .nav-switch{display:grid;grid-template-columns:1fr 1fr;gap:3px;flex:none;margin-bottom:10px;padding:3px;border:1px solid var(--line);border-radius:10px;background:transparent}
 .nav-switch button{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:34px;padding:3px 10px;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--mut);font:600 12.5px var(--font)}
 .nav-switch button:hover{color:var(--fg)}
@@ -356,3 +351,13 @@ body.work .chat-toolbar{box-shadow:none}
  .agent-progress.is-running .progress-face{animation:ai-signal 2.6s ease-in-out infinite}
  @keyframes ai-signal{50%{box-shadow:0 0 0 3px color-mix(in srgb,var(--text-primary) 12%,transparent)}}
 }
+
+/* Signature wordmark (handwritten AnY) — ink adapts to theme, gold accent kept */
+:root{
+ --sig-s1:light-dark(#20252d,#f7fbff);--sig-s2:light-dark(#3e4753,#dce7f4);--sig-s3:light-dark(#626e80,#a9c0d6);
+ --sig-g1:light-dark(#e5bc4f,#fff4c7);--sig-g2:light-dark(#c08d1e,#f4cf6c);--sig-g3:light-dark(#8f6505,#e4a832);
+}
+.sig-s1{stop-color:var(--sig-s1)}.sig-s2{stop-color:var(--sig-s2)}.sig-s3{stop-color:var(--sig-s3)}
+.sig-g1{stop-color:var(--sig-g1)}.sig-g2{stop-color:var(--sig-g2)}.sig-g3{stop-color:var(--sig-g3)}
+.sig-wordmark{display:block;height:auto}
+.sig-brand{width:62px;flex:none}
