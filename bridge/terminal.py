@@ -432,6 +432,7 @@ class AnYTerminal(App):
     BINDINGS = [
         ("f2", "show_projects", "项目与会话"), ("f3", "toggle_details", "会话详情"),
         ("f4", "account", "AnY 账号"),
+        Binding("tab", "board_tab", show=False, priority=True),
         ("ctrl+r", "resume", "切换会话"), ("ctrl+q", "quit", "退出"),
         Binding("left", "switch_to_rooms", show=False),
         Binding("right", "switch_to_chat", show=False),
@@ -545,7 +546,7 @@ class AnYTerminal(App):
                             Text.assemble(("上手提示", f"bold {GOLD}"),
                                           ("\nEnter 打开会话 · Ctrl+N 新建", f"dim {MUTED_TEXT}"),
                                           ("\n/ 命令 · @ 点名成员", f"dim {MUTED_TEXT}"),
-                                          ("\nF3 看板与成员 · F1 帮助", f"dim {MUTED_TEXT}")),
+                                          ("\nTab 看板与成员 · F1 帮助", f"dim {MUTED_TEXT}")),
                             id="masthead-tips", markup=False)
                         yield Static(f"  v{CLI_VERSION} · Agents and You", id="masthead-tagline", markup=False)
                 with Horizontal(id="project-actions"):
@@ -562,7 +563,7 @@ class AnYTerminal(App):
                 with Horizontal(id="roster-bar"):
                     with HorizontalScroll(id="roster-scroll"):
                         yield Static("你", id="roster", markup=False)
-                    yield Button("看板 F3", id="show-members", compact=True, classes="link-button")
+                    yield Button("看板 Tab", id="show-members", compact=True, classes="link-button")
                 yield RichLog(id="transcript", wrap=True, auto_scroll=False, max_lines=4000, min_width=10)
                 yield ReplyActivity(id="activity", markup=False)
                 yield Composer(self.complete_argument)
@@ -681,6 +682,9 @@ class AnYTerminal(App):
         if self.room is not None:
             self.set_details(not self.show_details)
 
+    def action_board_tab(self):
+        self.action_toggle_details()
+
     def set_details(self, visible):
         self.show_details = visible
         self.query_one("#layout").set_class(visible, "expanded")
@@ -705,7 +709,7 @@ class AnYTerminal(App):
         if self.room is None:
             self.notify("↑↓ 选择会话，Enter / → 打开；Ctrl+R 搜索，Ctrl+N 新建，F4 打开账号。", timeout=6)
             return
-        self.write("输入 / 查看命令，输入 @ 选择成员。Tab 补全，↑↓ 浏览候选或历史，Ctrl+R 搜索会话。\n"
+        self.write("输入 / 查看命令，输入 @ 选择成员。Tab 切换看板，有候选时补全，↑↓ 浏览候选或历史，Ctrl+R 搜索会话。\n"
                    "空输入框按 ← 返回会话列表（会话列表按 → 进入会话）。Enter 发送，Shift+Enter 或 Alt+Enter 换行。生成中按 Esc 停止。", "cyan")
         self.write("\n".join(f"/{name} {spec.arguments}  {spec.description}" for name, spec in COMMANDS.items()))
 
@@ -738,6 +742,10 @@ class AnYTerminal(App):
         self.action_compose_message()
 
     def check_action(self, action, parameters):
+        if action == "board_tab":
+            return (self.screen is self.default_screen and self.room is not None
+                    and not self.composer.menu.display
+                    and self.focused in (self.composer.prompt, self.query_one("#hide-members")))
         if action in ("show_projects", "toggle_details", "resume", "new_room", "interrupt",
                       "switch_to_rooms", "switch_to_chat") and self.screen is not self.default_screen:
             return False

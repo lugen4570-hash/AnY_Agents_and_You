@@ -1,5 +1,5 @@
 {
   "app": "AnY-CLI",
-  "version": "2.8.45",
-  "notes": "全屏终端显示账号状态，支持 F4、/account、/login 和 /logout。"
+  "version": "2.8.46",
+  "notes": "会议室输入框支持 Tab 展开和收起看板，命令与成员候选仍使用 Tab 补全。"
 }
