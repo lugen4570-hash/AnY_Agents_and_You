@@ -1,0 +1,143 @@
+name: Publish macOS Electron release
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_run:
+        description: Successful dual-architecture Mac build run ID
+        type: string
+        required: true
+      source_tag:
+        description: Versioned macOS Electron tag
+        type: string
+        required: true
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: macos-electron-${{ inputs.source_tag }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      MAC_BUILD_RUN: ${{ inputs.build_run }}
+      MAC_RELEASE_TAG: ${{ inputs.source_tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_tag }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verify the tagged source and both Mac jobs
+        run: |
+          set -euo pipefail
+          version=$(python -c 'from bridge.version import VERSION; print(VERSION)')
+          test "$MAC_RELEASE_TAG" = "v$version-macos-electron"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$MAC_BUILD_RUN" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$MAC_BUILD_RUN" |
+            jq -e --arg sha "$(git rev-parse HEAD)" '
+              .head_sha == $sha and .path == ".github/workflows/build-macos.yml" and .conclusion == "success"
+            '
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$MAC_BUILD_RUN/jobs" |
+            jq -e '[.jobs[] | select(.conclusion == "success") | .name] | sort ==
+              ["build (macos-15-intel, x86_64)", "build (macos-26, arm64)"]'
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ inputs.build_run }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          pattern: any-macos-*
+          merge-multiple: true
+          path: release-artifacts
+      - name: Verify the installers and publish a versioned release
+        run: |
+          set -euo pipefail
+          version=$(python -c 'from bridge.version import VERSION; print(VERSION)')
+          commit=$(git rev-parse HEAD)
+          python packaging/build_macos_python.py --output-dir release-artifacts
+          cd release-artifacts
+          for arch in arm64 x86_64; do
+            sha256sum -c "SHA256SUMS-macOS-$arch.txt"
+          done
+          sha256sum -c "AnY-$version-macOS-Python.zip.sha256"
+          files=(
+            "AnY-$version-macOS-arm64.dmg" "AnY-$version-macOS-arm64.zip"
+            "AnY-$version-macOS-x86_64.dmg" "AnY-$version-macOS-x86_64.zip"
+            "AnY-$version-macOS-Python.zip"
+          )
+          sums="SHA256SUMS-$version.txt"
+          sha256sum "${files[@]}" > "$sums"
+          report="build-report-$version-macOS-Electron.json"
+          python - "$version" "$commit" "$report" "$sums" "${files[@]}" <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import sys
+          from zipfile import ZipFile
+
+          version, commit, report, sums, *files = sys.argv[1:]
+          hashes = dict(line.split(maxsplit=1)[::-1] for line in Path(sums).read_text().splitlines())
+          assets = []
+          for name in files:
+              path = Path(name)
+              if path.suffix == '.dmg':
+                  with path.open('rb') as stream:
+                      stream.seek(-512, 2)
+                      assert stream.read(4) == b'koly', name
+                  assert path.stat().st_size <= 256 * 1024**2, name
+              else:
+                  with ZipFile(path) as archive:
+                      assert archive.testzip() is None, name
+                      if name.endswith('-Python.zip'):
+                          assert json.loads(archive.read('AnY/SOURCE.json'))['source_commit'] == commit
+                      else:
+                          required = ('MacOS/AnY', 'Resources/app.asar', 'Resources/core/AnYCore', 'Resources/core/ca.pem')
+                          assert {f'AnY.app/Contents/{file}' for file in required} <= set(archive.namelist()), name
+              assets.append({'file': name, 'bytes': path.stat().st_size, 'sha256': hashes[name]})
+          Path(report).write_text(json.dumps({
+              'version': version, 'source_commit': commit, 'shell': 'Electron', 'architecture': ['arm64', 'x86_64'],
+              'minimum_macos': '13.0', 'signing': 'ad-hoc', 'apple_notarized': False,
+              'build_run': int(os.environ['MAC_BUILD_RUN']), 'artifacts': assets,
+          }, indent=2) + '\n')
+          PY
+          cat > release-notes.md <<'EOF'
+          Apple 芯片选择 arm64，Intel 芯片选择 x86_64。支持 macOS 13 或更新版本。
+
+          先退出旧版 AnY，再打开 DMG，将 AnY 拖到「应用程序」并选择替换。新版继续读取已有项目和会话。
+
+          桌面端的账号入口在头像菜单。桌面和 CLI 连接同一个本机后台时共用登录状态。
+
+          应用使用临时签名，尚未经过 Apple 公证。发行文件的 SHA-256 见附件。
+          EOF
+          gh release create "$MAC_RELEASE_TAG" --verify-tag --draft --latest=false \
+            --title "AnY $version macOS Electron" --notes-file release-notes.md "${files[@]}" "$sums" "$report"
+          release_id=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" |
+            jq -er --arg tag "$MAC_RELEASE_TAG" '.[] | select(.tag_name == $tag and .draft) | .id')
+          gh api "repos/$GITHUB_REPOSITORY/releases/$release_id/assets" > uploaded.json
+          python - "$report" "$sums" <<'PY'
+          from hashlib import file_digest
+          import json
+          from pathlib import Path
+          import sys
+
+          report, sums = sys.argv[1:]
+          expected = {item['file']: (item['bytes'], item['sha256'])
+                      for item in json.loads(Path(report).read_text())['artifacts']}
+          for name in (report, sums):
+              with Path(name).open('rb') as stream:
+                  expected[name] = (Path(name).stat().st_size, file_digest(stream, 'sha256').hexdigest())
+          uploaded = {
+              item['name']: (item['size'], (item.get('digest') or '').removeprefix('sha256:'))
+              for item in json.loads(Path('uploaded.json').read_text())
+          }
+          assert uploaded == expected, 'The uploaded release files differ from the verified build'
+          print(json.dumps(json.loads(Path(report).read_text()), indent=2))
+          PY
+          gh release edit "$MAC_RELEASE_TAG" --draft=false --latest=false
