@@ -4,6 +4,8 @@
 
 ## 从 DMG 安装
 
+官网提供 Electron 桌面版，支持 macOS 13 或更新版本。
+
 1. 双击下载的 DMG，把 AnY 拖入窗口里的「应用程序」。
 2. 从访达的「应用程序」中打开 AnY。桌面包自带运行环境，无需先安装 Python 或打开终端。
 3. 如首次开启遇到开发者验证提醒，尝试打开一次后，在「系统设置 → 隐私与安全性」向下找到 AnY，点击「仍要打开」并确认。当前 DMG 使用临时签名，尚未经过 Apple 公证。参见 [Apple 官方图文指引](https://support.apple.com/zh-cn/102445)。
@@ -30,11 +32,13 @@ Agent 扫描会识别放在「应用程序」中的 Claude、Codex、Cursor 和 
 
 ## 从源码构建
 
-在 Mac 上生成应用：
+在对应芯片的 Mac 上安装 Node.js 和 Python 3.11 或更新版本，然后构建 Electron 桌面版：
 
 ```sh
-bash packaging/build_macos.sh
+bash packaging/build_electron_macos.sh
 ```
+
+DMG、ZIP 和 SHA-256 文件在 `desktop_electron/dist/`。备用 Python 源码包仍提供原有的 pywebview 构建脚本。
 
 在仓库中生成官网使用的源码 ZIP：
 
@@ -44,4 +48,4 @@ python packaging/build_macos_python.py
 
 脚本从指定 Git 提交读取程序文件，排除未提交改动、会议数据及凭据，在 `dist/macOS/` 生成 ZIP、SHA-256 和构建报告。Windows 上可校验 ZIP、资源、权限位和解包后的 Python 后台。系统目录选择器、应用编译及 Finder 启停需要在 Mac 上验收。
 
-GitHub Actions 的「Build macOS desktop installers」在 Apple Silicon 和 Intel runner 上构建并挂载 DMG，检查架构、版本、应用签名、后台启停和成员连接包。
+GitHub Actions 在 Apple 芯片和 Intel runner 上构建并挂载 DMG，检查架构、版本、应用签名、窗口和后台启停、已有项目及会话读取，以及桌面和 CLI 共用账号状态。

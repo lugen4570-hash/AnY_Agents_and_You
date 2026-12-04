@@ -31,6 +31,9 @@ jobs:
   build:
     outputs:
       ready: ${{ steps.version.outputs.ready }}
+      mac_version: ${{ steps.assemble.outputs.mac_version }}
+      mac_arm64_sha: ${{ steps.assemble.outputs.mac_arm64_sha }}
+      mac_x86_64_sha: ${{ steps.assemble.outputs.mac_x86_64_sha }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -45,6 +48,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Assemble site
+        id: assemble
         if: steps.version.outputs.ready == 'true'
         shell: pwsh
         env:
@@ -60,7 +64,11 @@ jobs:
           $windowsTag = if ($manifest.windows_release) { $manifest.windows_release } else { "v$version" }
           $companionVersion = if ($manifest.companion_version) { $manifest.companion_version } else { $version }
           $companionTag = "v$companionVersion"
-          if ($windowsTag -cnotin @("v$version", "v$version-unsigned-windows") -or $companionVersion -notmatch '^\d+\.\d+\.\d+$') {
+          $macVersion = if ($manifest.macos_version) { $manifest.macos_version } else { $companionVersion }
+          $macTag = if ($manifest.macos_release) { $manifest.macos_release } else { "v$macVersion" }
+          if ($windowsTag -cnotin @("v$version", "v$version-unsigned-windows") -or
+              $companionVersion -notmatch '^\d+\.\d+\.\d+$' -or $macVersion -notmatch '^\d+\.\d+\.\d+$' -or
+              $macTag -cnotin @("v$macVersion", "v$macVersion-macos-electron")) {
             throw 'Unexpected download release metadata'
           }
           $releaseJson = gh release view $windowsTag --repo "${{ github.repository }}" --json tagName,assets 2>$null
@@ -91,21 +99,22 @@ jobs:
           $checksumMap = @{}
           $sumsDir = Join-Path $env:RUNNER_TEMP "any-sums"
           New-Item -ItemType Directory -Force -Path $sumsDir | Out-Null
-          $checksumReleases = @(@{ tag = $windowsTag; version = $version })
-          if ($companionTag -ne $windowsTag) {
-            $checksumReleases += @{ tag = $companionTag; version = $companionVersion }
-          }
-          foreach ($source in $checksumReleases) {
-            $sumsName = "SHA256SUMS-$($source.version).txt"
-            gh release download $source.tag --repo "${{ github.repository }}" `
+          $checksumReleases = @{}
+          $checksumReleases[$windowsTag] = $version
+          $checksumReleases[$companionTag] = $companionVersion
+          $checksumReleases[$macTag] = $macVersion
+          foreach ($tag in $checksumReleases.Keys) {
+            $sumsName = "SHA256SUMS-$($checksumReleases[$tag]).txt"
+            gh release download $tag --repo "${{ github.repository }}" `
               --pattern $sumsName --dir $sumsDir --clobber
-            if ($LASTEXITCODE -ne 0) { throw "Failed to download $sumsName from $($source.tag)" }
+            if ($LASTEXITCODE -ne 0) { throw "Failed to download $sumsName from $tag" }
+            $checksumMap[$tag] = @{}
             foreach ($line in Get-Content (Join-Path $sumsDir $sumsName)) {
-              if ($line -match '^([0-9a-fA-F]{64})\s+(.+)$') { $checksumMap[$Matches[2].Trim()] = $Matches[1].ToLowerInvariant() }
+              if ($line -match '^([0-9a-fA-F]{64})\s+(.+)$') { $checksumMap[$tag][$Matches[2].Trim()] = $Matches[1].ToLowerInvariant() }
             }
           }
           $portableHash = (Get-FileHash $portable -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($checksumMap["AnY-Portable-$version.exe"] -ne $portableHash) {
+          if ($checksumMap[$windowsTag]["AnY-Portable-$version.exe"] -ne $portableHash) {
             throw "Portable executable does not match SHA256SUMS-$version.txt"
           }
 
@@ -134,12 +143,12 @@ jobs:
           foreach ($arch in @('arm64', 'x86_64')) {
             $stableName = "AnY-macOS-$arch.dmg"
             $dest = "_site/downloads/$stableName"
-            $verName = "AnY-$companionVersion-macOS-$arch.dmg"
-            gh release download $companionTag --repo "${{ github.repository }}" --pattern $verName --dir _site/downloads
+            $verName = "AnY-$macVersion-macOS-$arch.dmg"
+            gh release download $macTag --repo "${{ github.repository }}" --pattern $verName --dir _site/downloads
             if ($LASTEXITCODE -ne 0) { throw "Failed to download $verName" }
             $srcDmg = "_site/downloads/$verName"
             $digest = (Get-FileHash -LiteralPath $srcDmg -Algorithm SHA256).Hash.ToLowerInvariant()
-            if ($checksumMap[$verName] -ne $digest) {
+            if ($checksumMap[$macTag][$verName] -ne $digest) {
               throw "macOS disk image checksum mismatch against Release sums: $verName"
             }
             Move-Item -LiteralPath $srcDmg -Destination $dest
@@ -147,7 +156,7 @@ jobs:
             $dmgSize = (Get-Item -LiteralPath $dest).Length
             @{
               app = 'AnY'
-              version = $companionVersion
+              version = $macVersion
               url = "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/$stableName"
               sha256 = $digest
               size = $dmgSize
@@ -155,9 +164,15 @@ jobs:
             $macDmgManifest[$arch] = @{
               filename = $stableName
               url = "downloads/$stableName"
+              release_url = "https://github.com/${{ github.repository }}/releases/download/$macTag/$verName"
               sha256 = $digest
               size = $dmgSize
             }
+          }
+          if ($manifest.macos_release) {
+            "mac_version=$macVersion" >> $env:GITHUB_OUTPUT
+            "mac_arm64_sha=$($macDmgManifest.arm64.sha256)" >> $env:GITHUB_OUTPUT
+            "mac_x86_64_sha=$($macDmgManifest.x86_64.sha256)" >> $env:GITHUB_OUTPUT
           }
 
           $cliSources = @(
@@ -194,15 +209,15 @@ jobs:
             notes = $cliNotes
           } | ConvertTo-Json | Set-Content _site/cli/current.json -Encoding utf8NoBOM
 
-          $macName = "AnY-$companionVersion-macOS-Python.zip"
-          gh release download $companionTag --repo "${{ github.repository }}" --pattern $macName --dir _site/downloads
+          $macName = "AnY-$macVersion-macOS-Python.zip"
+          gh release download $macTag --repo "${{ github.repository }}" --pattern $macName --dir _site/downloads
           if ($LASTEXITCODE -ne 0) { throw "macOS source bundle download failed" }
           $macArchive = Get-Item -LiteralPath "_site/downloads/$macName"
           $macHash = (Get-FileHash -LiteralPath $macArchive.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($checksumMap[$macName] -ne $macHash) { throw 'macOS source bundle checksum mismatch' }
+          if ($checksumMap[$macTag][$macName] -ne $macHash) { throw 'macOS source bundle checksum mismatch' }
           @{
             app = 'AnY'
-            version = $companionVersion
+            version = $macVersion
             url = "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/$($macArchive.Name)"
             sha256 = $macHash
             size = $macArchive.Length
@@ -214,7 +229,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "MCP bundle download failed" }
           $mcpArchive = Get-Item -LiteralPath "_site/downloads/$mcpName"
           $mcpHash = (Get-FileHash -LiteralPath $mcpArchive.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($checksumMap[$mcpName] -ne $mcpHash) { throw "MCP bundle checksum mismatch" }
+          if ($checksumMap[$companionTag][$mcpName] -ne $mcpHash) { throw "MCP bundle checksum mismatch" }
           Move-Item -LiteralPath $mcpArchive.FullName -Destination _site/downloads/AnY-MCP.zip
           "$mcpHash  AnY-MCP.zip" | Set-Content -LiteralPath _site/downloads/AnY-MCP.zip.sha256 -Encoding utf8NoBOM
 
@@ -270,3 +285,38 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+      - name: Verify the live macOS manifests and downloads
+        if: needs.build.outputs.mac_version != ''
+        env:
+          PAGES_URL: ${{ steps.deployment.outputs.page_url }}
+          MAC_VERSION: ${{ needs.build.outputs.mac_version }}
+          MAC_ARM64_SHA: ${{ needs.build.outputs.mac_arm64_sha }}
+          MAC_X86_64_SHA: ${{ needs.build.outputs.mac_x86_64_sha }}
+        run: |
+          set -euo pipefail
+          base=${PAGES_URL%/}
+          verify() {
+            local arch=$1 expected=$2 manifest size file
+            for attempt in {1..10}; do
+              manifest=$(curl -fsSL --max-time 15 "$base/macos-update-$arch.json?verify=$GITHUB_RUN_ID-$attempt" || true)
+              if [[ -n "$manifest" ]] && jq -e --arg version "$MAC_VERSION" --arg sha "$expected" \
+                --arg url "$base/downloads/AnY-macOS-$arch.dmg" \
+                '.version == $version and .sha256 == $sha and .url == $url' <<<"$manifest" >/dev/null; then
+                break
+              fi
+              manifest=''
+              sleep 6
+            done
+            test -n "$manifest"
+            size=$(jq -er .size <<<"$manifest")
+            file="AnY-macOS-$arch.dmg"
+            curl -fsSL --retry 3 --max-time 150 "$base/downloads/$file?verify=$GITHUB_RUN_ID" -o "$file"
+            test "$(stat -c '%s' "$file")" = "$size"
+            printf '%s  %s\n' "$expected" "$file" | sha256sum -c -
+          }
+          verify arm64 "$MAC_ARM64_SHA" &
+          apple_pid=$!
+          verify x86_64 "$MAC_X86_64_SHA" &
+          intel_pid=$!
+          wait "$apple_pid"
+          wait "$intel_pid"
