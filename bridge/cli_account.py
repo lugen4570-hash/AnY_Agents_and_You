@@ -99,6 +99,13 @@ def oauth_login(client: LocalClient, provider: str, consent: str):
             pass
 
 
+def available_providers(caps):
+    return {key: label for key, label in PROVIDERS.items() if (
+        caps.get("email") if key == "email"
+        else ("azure" if key == "microsoft" else key) in (caps.get("oauth") or [])
+    )}
+
+
 def login(client: LocalClient, provider: str | None) -> int:
     caps = cloud(client, "capabilities")
     if not caps.get("enabled"):
@@ -106,10 +113,7 @@ def login(client: LocalClient, provider: str | None) -> int:
     if caps.get("signed_in") and cloud(client, "session").get("account"):
         print("当前后台已登录 AnY 云账号。")
         return 0
-    available = {key: label for key, label in PROVIDERS.items() if (
-        caps.get("email") if key == "email"
-        else ("azure" if key == "microsoft" else key) in (caps.get("oauth") or [])
-    )}
+    available = available_providers(caps)
     if not available or (provider and provider not in available):
         raise CliError(ERRORS["channel_unavailable"])
     if not provider:

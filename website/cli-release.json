@@ -1,5 +1,5 @@
 {
   "app": "AnY-CLI",
-  "version": "2.8.44",
-  "notes": "新增终端云账号登录、退出和设备管理，与桌面端共用本机账号后台。"
+  "version": "2.8.45",
+  "notes": "全屏终端显示账号状态，支持 F4、/account、/login 和 /logout。"
 }

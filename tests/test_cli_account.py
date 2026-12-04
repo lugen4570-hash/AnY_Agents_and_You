@@ -1,5 +1,7 @@
 """Verify the supported CLI entry points and their shared account API."""
 from contextlib import redirect_stderr, redirect_stdout
+import asyncio
+import importlib.util
 from io import StringIO
 import json
 from pathlib import Path
@@ -72,6 +74,97 @@ class CliAccountTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("当前未登录", errors)
         self.assertEqual(self.run_any("logout")[0], 0)
+
+
+@unittest.skipUnless(importlib.util.find_spec("textual"), "install the CLI extra")
+class TerminalAccountTests(unittest.TestCase):
+    def test_home_status_and_meeting_slash_commands_share_the_backend(self):
+        from textual.widgets import Button, Checkbox, Input, Select
+
+        from bridge.terminal import AnYTerminal
+        from bridge.terminal_account import AccountScreen
+
+        class Backend:
+            port = 8765
+            signed_in = False
+            verified = None
+
+            def call(self, path, data=None):
+                if path == "/api/rooms":
+                    return {"rooms": [], "projects": []}
+                if path.endswith("/messages?since=0"):
+                    return {"messages": [], "next": 0}
+                if path != "/api/cloud/account":
+                    return {}
+                action = data["action"]
+                if action == "capabilities":
+                    return {"enabled": True, "email": True, "oauth": ["github"], "signed_in": self.signed_in,
+                            "consent_version": "fixture"}
+                if action == "session":
+                    return {"account": "fixture"} if self.signed_in else {"error": "signed_out"}
+                if action == "email_verify":
+                    self.verified = (data["email"], data["code"], data["consent"])
+                    self.signed_in = True
+                    return {"signed_in": True}
+                if action == "logout":
+                    self.signed_in = False
+                return {"ok": True}
+
+        async def run():
+            backend = Backend()
+            app = AnYTerminal(backend)
+            app.animation_level = "none"
+            async with app.run_test(size=(90, 28)) as pilot:
+                async def wait_for(condition):
+                    for _ in range(40):
+                        if condition():
+                            return
+                        await pilot.pause(.05)
+                    self.fail("account UI did not reach the expected state")
+
+                entry = app.screen.query_one("#terminal-account", Button)
+                await wait_for(lambda: "未登录" in str(entry.label))
+                await pilot.press("f4")
+                self.assertIsInstance(app.screen, AccountScreen)
+                await pilot.press("escape")
+                self.assertTrue(await pilot.click("#terminal-account"))
+                self.assertIsInstance(app.screen, AccountScreen)
+                await pilot.press("escape")
+                app.select_room("fixture")
+                await pilot.pause()
+                for command in ("login", "logout", "account"):
+                    app.composer.set_text("/" + command)
+                    app.composer.prompt.focus()
+                    await pilot.press("enter")
+                    await wait_for(lambda: isinstance(app.screen, AccountScreen))
+                    screen = app.screen
+                    if command == "login":
+                        provider = screen.query_one(Select)
+                        await wait_for(lambda: provider.display)
+                        provider.value = "email"
+                        screen.query_one(Checkbox).value = True
+                        screen.query_one("#account-email", Input).value = "self@example.test"
+                        await wait_for(lambda: not screen.query_one("#account-login").disabled)
+                        screen.query_one("#account-email", Input).focus()
+                        await pilot.press("enter")
+                        code = screen.query_one("#account-code", Input)
+                        await wait_for(lambda: code.display)
+                        self.assertTrue(code.password)
+                        code.value = "12345678"
+                        await pilot.press("enter")
+                        await wait_for(lambda: "已登录" in str(entry.label))
+                        self.assertEqual(backend.verified, ("self@example.test", "12345678", "fixture"))
+                    elif command == "logout":
+                        await wait_for(lambda: screen.query_one("#account-logout").display)
+                        screen.query_one("#account-logout", Button).focus()
+                        await pilot.press("enter")
+                        await wait_for(lambda: "未登录" in str(entry.label))
+                        self.assertFalse(backend.signed_in)
+                    else:
+                        await wait_for(lambda: screen.account_status == "signed_out")
+                    await pilot.press("escape")
+
+        asyncio.run(run())
 
 
 if __name__ == "__main__":

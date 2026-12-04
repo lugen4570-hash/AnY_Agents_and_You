@@ -16,6 +16,8 @@ python -m pip install -e ".[cli]"
 
 ## 云账号与我的设备
 
+全屏终端右下角显示账号状态。在项目首页或会议室按 `F4`，或点击状态按钮，打开账号面板。会议室输入框也支持 `/account`、`/login` 和 `/logout`。
+
 运行 `any login` 选择登录方式并确认协议。Google、Microsoft 和 GitHub 在系统浏览器授权，也可以用 `any login --provider email` 在交互终端输入邮箱与验证码。CLI 会复用同一端口上已运行的 AnY 后台；连接桌面后台时，两端共用该后台的登录状态。CLI 单独启动时使用本机 CLI 数据目录。平时使用本机项目和会议室可以免登录。
 
 | 命令 | 用途 |

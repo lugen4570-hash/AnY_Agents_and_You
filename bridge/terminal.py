@@ -24,6 +24,7 @@ from textual.widgets.option_list import Option
 
 from . import cli_updater
 from .cli import CliError, room_path
+from .terminal_account import ACCOUNT_LABELS, AccountScreen, account_state
 from .terminal_brand import (
     AGENT_FALLBACKS, CORAL, GOLD, INK, MINT, MUTED_TEXT,
     PAPER, RAISED, RED, SILVER, TERMINAL_THEME, Splash, WelcomeMark, splash_enabled,
@@ -430,6 +431,7 @@ class AnYTerminal(App):
     ENABLE_COMMAND_PALETTE = False
     BINDINGS = [
         ("f2", "show_projects", "项目与会话"), ("f3", "toggle_details", "会话详情"),
+        ("f4", "account", "AnY 账号"),
         ("ctrl+r", "resume", "切换会话"), ("ctrl+q", "quit", "退出"),
         Binding("left", "switch_to_rooms", show=False),
         Binding("right", "switch_to_chat", show=False),
@@ -477,6 +479,9 @@ class AnYTerminal(App):
     .link-button { width: auto; min-width: 0; height: 1; padding: 0 1; }
     #status, #activity { padding: 0 2; height: auto; color: $text-muted; }
     #status { max-height: 1; text-overflow: ellipsis; background: $background; color: $text-muted; }
+    #terminal-footer { height: 1; }
+    #status { width: 1fr; }
+    #terminal-account { dock: right; }
     #activity { max-height: 4; }
     #composer { height: auto; padding: 0 1; }
     #message { height: 3; border: round #46576b; background: $background; }
@@ -567,7 +572,10 @@ class AnYTerminal(App):
                     yield Button("‹ 聊天", id="hide-members", compact=True, classes="link-button")
                 with VerticalScroll():
                     yield Static(id="details", markup=False)
-        yield Static("正在连接本机后台…", id="status", markup=False)
+        with Horizontal(id="terminal-footer"):
+            yield Static("正在连接本机后台…", id="status", markup=False)
+            yield Button(ACCOUNT_LABELS["loading"] + " F4", id="terminal-account",
+                         compact=True, classes="link-button")
 
     def on_mount(self):
         self.splash_active = False
@@ -575,6 +583,8 @@ class AnYTerminal(App):
         self.update_masthead()
         self.focus_main()
         self.refresh_backend()
+        self.refresh_account()
+        self.set_interval(15, self.refresh_account)
         if self.room is None and motion_enabled(self) and splash_enabled(self):
             self.splash_active = True
 
@@ -693,11 +703,31 @@ class AnYTerminal(App):
 
     def action_help(self):
         if self.room is None:
-            self.notify("↑↓ 选择会话，Enter / → 打开；Ctrl+R 搜索，Ctrl+N 新建。", timeout=6)
+            self.notify("↑↓ 选择会话，Enter / → 打开；Ctrl+R 搜索，Ctrl+N 新建，F4 打开账号。", timeout=6)
             return
         self.write("输入 / 查看命令，输入 @ 选择成员。Tab 补全，↑↓ 浏览候选或历史，Ctrl+R 搜索会话。\n"
                    "空输入框按 ← 返回会话列表（会话列表按 → 进入会话）。Enter 发送，Shift+Enter 或 Alt+Enter 换行。生成中按 Esc 停止。", "cyan")
         self.write("\n".join(f"/{name} {spec.arguments}  {spec.description}" for name, spec in COMMANDS.items()))
+
+    @on(Button.Pressed, "#terminal-account")
+    def action_account(self):
+        self.open_account()
+
+    def open_account(self, *, logout=False):
+        if isinstance(self.screen, AccountScreen):
+            return
+        self.push_screen(AccountScreen(self.client, self.account_changed, logout=logout), self.account_changed)
+
+    def account_changed(self, _result=None) -> None:
+        self.refresh_account()
+
+    @work(exclusive=True, group="account-status")
+    async def refresh_account(self):
+        try:
+            state, _ = await account_state(self.client)
+        except CliError:
+            state = "unavailable"
+        self.screen_stack[0].query_one("#terminal-account", Button).label = ACCOUNT_LABELS[state] + " F4"
 
     def action_resume(self):
         self.push_screen(SessionPicker(self.rooms, self.projects, self.room), self.resume_room)
@@ -1189,6 +1219,10 @@ class AnYTerminal(App):
             return
         if command == "scan":
             self.submit("/api/discovery/scan", {}, draft=event.text)
+            return
+        if command in ("account", "login", "logout"):
+            self.composer.set_text("")
+            self.open_account(logout=command == "logout")
             return
         if command == "connect":
             parts = argument.split()
