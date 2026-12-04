@@ -41,6 +41,20 @@ function samePath(left, right) {
   catch { return false; }
 }
 
+function coreEnvironment(app, location) {
+  const env = { ...process.env, ROUNDTABLE_NO_BROWSER: '1', ROUNDTABLE_OWNER_LIFECYCLE: '1',
+    ROUNDTABLE_LOG_DIR: location.data };
+  if (app.isPackaged) env.ROUNDTABLE_CORE_BOOT_LOG = '1';
+  if (process.platform === 'darwin') {
+    const home = app.getPath('home');
+    env.PATH = [
+      path.join(home, '.local', 'bin'), path.join(home, '.npm-global', 'bin'),
+      '/opt/homebrew/bin', '/usr/local/bin', env.PATH || '/usr/bin:/bin',
+    ].join(path.delimiter);
+  }
+  return env;
+}
+
 function createCore(app) {
   const location = locateCore(app);
   const port = Number(process.env.ROUNDTABLE_PORT || '8765');
@@ -86,9 +100,7 @@ function createCore(app) {
         childError = null;
         child = spawn(location.executable, location.args, {
           cwd: location.cwd, windowsHide: true, stdio: 'ignore',
-          env: { ...process.env, ROUNDTABLE_NO_BROWSER: '1',
-            ...(app.isPackaged ? { ROUNDTABLE_CORE_BOOT_LOG: '1' } : {}),
-            ROUNDTABLE_OWNER_LIFECYCLE: '1', ROUNDTABLE_LOG_DIR: location.data },
+          env: coreEnvironment(app, location),
         });
         child.once('error', error => { childError = error; child = null; });
         child.once('exit', (code, signal) => {

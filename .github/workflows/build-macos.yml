@@ -32,7 +32,7 @@ jobs:
       - name: Build the Electron app, ZIP and DMG
         run: |
           python tests/test_macos_distribution.py
-          bash packaging/build_electron_macos.sh "${{ matrix.arch }}"
+          ANY_MACOS_BUILD_PYTHON="$(command -v python)" bash packaging/build_electron_macos.sh "${{ matrix.arch }}"
       - name: Verify DMG, install the app and smoke test the Electron window
         working-directory: desktop_electron/dist
         run: |
