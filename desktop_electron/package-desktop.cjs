@@ -44,7 +44,16 @@ build({
     ...(fs.existsSync(icon) ? { icon } : {}),
     win: { executableName: releaseLayout ? 'AnY' : 'AnY-Electron' },
     nsis: { oneClick: false, perMachine: false, allowToChangeInstallationDirectory: true },
-    mac: { minimumSystemVersion: '13.0' },
+    mac: {
+      minimumSystemVersion: '13.0',
+      identity: '-',
+      hardenedRuntime: false,
+      notarize: false,
+      binaries: ['Contents/Resources/core/AnYCore'],
+    },
+    dmg: {
+      contents: [{ x: 130, y: 220, type: 'file' }, { x: 410, y: 220, type: 'link', path: '/Applications' }],
+    },
     npmRebuild: false,
   },
 }).catch(error => { console.error(error); process.exitCode = 1; });

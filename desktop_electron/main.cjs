@@ -14,6 +14,10 @@ const tab = randomBytes(24).toString('base64url');
 if (process.platform === 'win32' && app.isPackaged && app.name === 'AnY') {
   app.setAppUserModelId('com.any.desktop');
 }
+if (process.platform === 'darwin' && app.isPackaged) {
+  // Keep Chromium from creating the primary workbench folder before legacy data discovery.
+  app.setPath('userData', path.join(app.getPath('appData'), 'AnY Electron'));
+}
 const csp = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; " +
   "connect-src 'self' wss:; img-src 'self' data: blob: https:; media-src 'self' data: blob:; " +
   "frame-src 'self' about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";

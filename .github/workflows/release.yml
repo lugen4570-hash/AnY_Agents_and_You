@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - "v*.*.*"
+      - "!v*-macos-electron"
 
 permissions:
   actions: read
@@ -20,13 +21,6 @@ jobs:
 
   macos:
     uses: ./.github/workflows/build-macos.yml
-    with:
-      intel_only: true
-
-  macos-arm64:
-    uses: ./.github/workflows/build-macos-arm-fallback.yml
-    with:
-      source_tag: ${{ github.ref_name }}
 
   cli-linux:
     runs-on: ubuntu-latest
@@ -39,7 +33,7 @@ jobs:
         run: python packaging/smoke_cli_install.py
 
   publish:
-    needs: [windows, macos, macos-arm64, cli-linux]
+    needs: [windows, macos, cli-linux]
     uses: ./.github/workflows/publish-release.yml
     with:
       source_tag: ${{ github.ref_name }}

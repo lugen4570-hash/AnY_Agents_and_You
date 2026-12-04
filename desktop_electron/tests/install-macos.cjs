@@ -1,0 +1,206 @@
+const assert = require('node:assert/strict');
+const { execFile, execFileSync, spawn } = require('node:child_process');
+const { once } = require('node:events');
+const fs = require('node:fs');
+const http = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
+const { setTimeout: delay } = require('node:timers/promises');
+const { promisify } = require('node:util');
+
+assert.equal(process.platform, 'darwin');
+assert.equal(process.env.RUNNER_ENVIRONMENT, 'github-hosted', 'This test uses a disposable macOS home');
+const [bundle, version] = process.argv.slice(2);
+const root = path.resolve(__dirname, '..', '..');
+const support = path.join(os.homedir(), 'Library', 'Application Support');
+for (const name of ['AnY', 'Cojam', 'AnY Electron']) {
+  assert.equal(fs.existsSync(path.join(support, name)), false, 'Expected a clean macOS runner');
+}
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'any-macos-install-'));
+
+async function waitFor(description, check, timeout = 60000) {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    const value = await check();
+    if (value) return value;
+    await delay(200);
+  }
+  throw Error('Timed out waiting for ' + description);
+}
+
+async function localServer(handler) {
+  const server = http.createServer(handler);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  return server;
+}
+
+async function unusedPort() {
+  const server = await localServer();
+  const port = server.address().port;
+  await new Promise(resolve => server.close(resolve));
+  return port;
+}
+
+async function json(url) {
+  try {
+    const response = await fetch(url, { signal: AbortSignal.timeout(1500) });
+    return response.ok ? await response.json() : null;
+  } catch {
+    return null;
+  }
+}
+
+async function renderer(url) {
+  const socket = new WebSocket(url);
+  await once(socket, 'open');
+  return {
+    close: () => socket.close(),
+    evaluate: async expression => {
+      const reply = once(socket, 'message');
+      socket.send(JSON.stringify({
+        id: 1, method: 'Runtime.evaluate', params: { expression, awaitPromise: true, returnByValue: true },
+      }));
+      const [{ data }] = await reply;
+      const { error, result } = JSON.parse(data);
+      assert.ok(!error && !result?.exceptionDetails, 'Electron renderer evaluation failed');
+      return result.result.value;
+    },
+  };
+}
+
+function seedWorkspace(name) {
+  const data = path.join(support, name);
+  execFileSync('python', ['-c', [
+    'from bridge import projects, room',
+    'p = projects.create("Existing project", workdir=".")',
+    'room.rooms.create("Existing meeting", project=p["id"], participants=[])',
+  ].join('\n')], {
+    cwd: root, env: { ...process.env, ROUNDTABLE_LOG_DIR: data },
+  });
+  fs.writeFileSync(path.join(data, 'keep.txt'), 'retain existing data');
+  return data;
+}
+
+async function startInstalledApp(name, cloudUrl) {
+  const data = seedWorkspace(name);
+  const [port, debugPort] = await Promise.all([unusedPort(), unusedPort()]);
+  const base = 'http://127.0.0.1:' + port;
+  const env = { ...process.env, ANY_TEST_CLOUD_URL: cloudUrl, ROUNDTABLE_PORT: String(port),
+    ROUNDTABLE_LAN_PORT: '0', ROUNDTABLE_TAILSCALE_PORT: '0' };
+  delete env.ROUNDTABLE_LOG_DIR;
+  const app = spawn(path.join(bundle, 'Contents', 'MacOS', 'AnY'), [
+    '--remote-debugging-port=' + debugPort, '--remote-debugging-address=127.0.0.1',
+  ], { env, stdio: ['ignore', 'ignore', 'pipe'] });
+  let logs = '';
+  app.stderr.setEncoding('utf8').on('data', chunk => { logs = (logs + chunk).slice(-5000); });
+  const finished = once(app, 'exit');
+  let window;
+  try {
+    const info = await waitFor('the installed core', async () => {
+      assert.equal(app.exitCode, null, logs);
+      return json(base + '/api/server/info');
+    });
+    assert.equal(info.version, version);
+    const remote = await waitFor('the installed Electron renderer', async () => {
+      const targets = await json('http://127.0.0.1:' + debugPort + '/json/list');
+      return targets?.find(target => target.url.startsWith('any-desktop://app/?'))?.webSocketDebuggerUrl;
+    });
+    window = await renderer(remote);
+    const evaluate = window.evaluate;
+    const runtime = await evaluate('fetch("/api/server/runtime").then(r => r.json())');
+    assert.equal(fs.realpathSync(runtime.data), fs.realpathSync(data));
+    assert.equal(fs.realpathSync(runtime.install), fs.realpathSync(path.join(bundle, 'Contents/Resources/core/AnYCore')));
+    const { projects, rooms } = await evaluate('fetch("/api/rooms").then(r => r.json())');
+    const project = projects.find(row => row.name === 'Existing project');
+    assert.ok(project, 'Existing project must load');
+    assert.ok(rooms.some(row => row.title === 'Existing meeting' && row.project === project.id));
+    assert.equal(await evaluate('anyDesktop.canChooseWorkdir()'), true);
+    assert.equal(await evaluate('fetch("/static/member-connector.zip").then(r => r.status)'), 200);
+    if (name === 'Cojam') {
+      await waitFor('the account menu', () => evaluate('document.querySelector("#openCloudAccountBtn")?.hidden === false'));
+      await evaluate('document.querySelector("#accountBtn").click(); document.querySelector("#openCloudAccountBtn").click()');
+      await waitFor('the email sign-in form', () => evaluate('Boolean(document.querySelector("[data-email-toggle]"))'));
+      await evaluate(`(() => {
+        document.querySelector('[data-consent]').click();
+        document.querySelector('[data-email-toggle]').click();
+        const form = document.querySelector('[data-email-form]');
+        form.elements.address.value = 'mac-smoke@example.test';
+        form.querySelector('[data-send-code]').click();
+      })()`);
+      await waitFor('the email code confirmation', () => evaluate('document.body.textContent.includes("验证码已发送")'));
+      await evaluate(`(() => {
+        const form = document.querySelector('[data-email-form]');
+        form.elements.code.value = '123456';
+        form.requestSubmit();
+      })()`);
+      await waitFor('the signed-in panel', () => evaluate('Boolean(document.querySelector("[data-logout]"))'));
+      const runCli = async () => (await promisify(execFile)('python',
+        ['-m', 'bridge.cli', '--port', String(port), 'account'], { cwd: root, timeout: 8000 })).stdout;
+      assert.match(await runCli(), /已登录/);
+      await evaluate('document.querySelector("[data-logout]").click()');
+      await waitFor('the signed-out panel', () => evaluate('Boolean(document.querySelector("[data-email-toggle]"))'));
+      assert.match(await runCli(), /未登录/);
+    }
+    // This IPC closes the native window and releases the backend's owner lease.
+    void evaluate('anyDesktop.close()').catch(() => {});
+    await waitFor('the native window to quit', () => app.exitCode !== null, 15000);
+    assert.equal(app.exitCode, 0);
+    await waitFor('the backend to quit', async () => !(await json(base + '/api/server/info')), 25000);
+    assert.equal(fs.readFileSync(path.join(data, 'keep.txt'), 'utf8'), 'retain existing data');
+  } catch (error) {
+    console.error(logs);
+    for (const file of [path.join(support, 'AnY Electron', 'startup.log'), path.join(data, 'bridge.log')]) {
+      if (fs.existsSync(file)) console.error(fs.readFileSync(file, 'utf8').slice(-6000));
+    }
+    throw error;
+  } finally {
+    window?.close();
+    if (app.exitCode === null) app.kill();
+    await Promise.race([finished, delay(3000, undefined, { ref: false })]);
+  }
+}
+
+async function test() {
+  let sent = false;
+  const account = 'mac-smoke-account';
+  const cloud = await localServer(async (request, response) => {
+    let body = '';
+    for await (const chunk of request) body += chunk;
+    const data = JSON.parse(body);
+    const caps = { enabled: true, email: true, oauth: ['google', 'azure', 'github'], consent_version: 'mac-fixture' };
+    let result;
+    switch (data.action) {
+      case 'capabilities': result = caps; break;
+      case 'email_send':
+        sent = data.email === 'mac-smoke@example.test' && data.consent === 'mac-fixture';
+        result = { ok: sent };
+        break;
+      case 'email_verify':
+        result = sent && data.code === '123456' && data.consent === 'mac-fixture'
+          ? { account, token: 'test-device-token' } : { error: 'invalid_code' };
+        break;
+      case 'session':
+        result = { account, device: 'mac-smoke-device', name: 'Smoke Mac' };
+        break;
+      case 'devices':
+        result = { devices: [{ id: 'mac-smoke-device', name: 'Smoke Mac', current: true }], limit: 3 };
+        break;
+      default: result = { ok: true };
+    }
+    response.writeHead(200, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify(result));
+  });
+  try {
+    const url = 'http://127.0.0.1:' + cloud.address().port;
+    await startInstalledApp('Cojam', url);
+    assert.equal(fs.existsSync(path.join(support, 'AnY')), false, 'Electron must not shadow the legacy data folder');
+    await startInstalledApp('AnY', url);
+    console.log('Installed Electron, AnY and Cojam data, account login and logout, CLI parity and native quit passed.');
+  } finally {
+    cloud.closeAllConnections();
+    cloud.close();
+  }
+}
+
+test().catch(error => { console.error(error, scratch); process.exitCode = 1; });

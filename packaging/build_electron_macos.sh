@@ -14,3 +14,6 @@ ANY_MACOS_TARGET_ARCH="$arch" bash packaging/build_macos.sh --core-only
 lipo -verify_arch "$arch" dist/AnYCore
 npm --prefix desktop_electron ci
 npm --prefix desktop_electron run dist:mac -- "$arch" --release-layout
+version=$(python3 -c 'from bridge.version import VERSION; print(VERSION)')
+cd desktop_electron/dist
+shasum -a 256 "AnY-${version}-macOS-${arch}.zip" "AnY-${version}-macOS-${arch}.dmg" > "SHA256SUMS-macOS-${arch}.txt"
