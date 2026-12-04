@@ -1,5 +1,12 @@
 # AnY 交接摘要
 
+## macOS Electron 桌面版 2.8.55（2026-12-04）
+
+- Apple 芯片和 Intel 的桌面安装包已改用 Electron，内置 AnYCore，支持 macOS 13 或更新版本。应用使用临时签名，尚未经过 Apple 公证。Electron 浏览器配置单独保存，继续读取 `~/Library/Application Support/AnY/` 或旧版的 `Cojam/`。
+- 两种 Mac runner 均从 DMG 复制并启动应用，通过架构、签名、窗口与后台启停、已有项目和会话读取，并用隔离账号服务验证邮箱登录、退出及 CLI 状态同步。另用 2.8.50 源码生成项目和会话，确认新核心可读。Windows 上的共享 Electron 窗口烟测通过。[双架构构建](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/47291479644)
+- 发布标签 `v2.8.55-macos-electron` 对应源码 `1df193a91e6dcb479d9bcd19cdb193543a20977c`。发布任务比对了七项附件的大小和 SHA-256，并检查了两个安装镜像和三个 ZIP。正式构建报告和校验清单随 Release 提供。[GitHub Release](https://github.com/lugen4570-hash/AnY_Agents_and_You/releases/tag/v2.8.55-macos-electron) · [发布任务](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/47292534181)
+- 官网提交 `4dc39d78145dc6cb8353e73eb190dcda58d7903d` 已上线。部署后实际下载两份 DMG，字节数和 SHA-256 与 Release 一致。Apple 芯片版为 134057259 字节，SHA-256 为 `c0b6b1c774ed97fabac08b2d7ed986cb4a6c939c96acdb0c4b68992673727f05`。Intel 版为 142179795 字节，SHA-256 为 `bbd627edc04ca7550d4b28104d27aace7284147eb6fab4dcc070a842d73c6b86`。另核对首页、下载页、下载总清单和三个 macOS 更新清单。[Pages 部署与公网校验](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/47292750190)
+
 ## 全屏 CLI 账号入口（2026-12-04）
 
 - CLI 2.8.45 在项目首页和会议室右下角显示账号状态，点按状态或按 `F4` 打开账号面板。会议室支持 `/account`、`/login`、`/logout`。面板沿用桌面账号接口，支持浏览器授权和邮箱验证码。桌面账号入口通过浏览器联调。
