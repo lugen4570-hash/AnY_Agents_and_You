@@ -1,5 +1,10 @@
 # AnY 交接摘要
 
+## macOS CLI 键盘验证（2026-12-04）
+
+- macOS 使用官网同一份 CLI 2.8.46 归档。Intel Mac 已验证全新安装、Tab 看板开关、候选补全和宽窄窗口，Windows 与 Linux 发布检查通过。Apple 芯片的 macOS 15 与 26 运行器排队未分配，运行中的 macOS 15 验证见 [Actions](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/47323248264)。
+- CLI 发布流程已加入 Apple 芯片与 Intel Mac，使用独立键盘用例。此前整场会议测试在 Intel 的邀请成员步骤超时，该问题尚未定位。
+
 ## CLI 看板快捷键 2.8.46（2026-12-04）
 
 - 会议室输入框没有补全候选时，Tab 展开或收起看板与成员。候选出现时 Tab 仍用于补全，F3 继续可用，弹窗保留 Tab 焦点切换。桌面端已有看板入口。
