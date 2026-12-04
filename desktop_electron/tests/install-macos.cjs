@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const { promisify } = require('node:util');
+const WebSocket = require('ws');
 
 assert.equal(process.platform, 'darwin');
 assert.equal(process.env.RUNNER_ENVIRONMENT, 'github-hosted', 'This test uses a disposable macOS home');
@@ -44,8 +45,12 @@ async function unusedPort() {
 
 async function json(url) {
   try {
-    const response = await fetch(url, { signal: AbortSignal.timeout(1500) });
-    return response.ok ? await response.json() : null;
+    const response = await new Promise((resolve, reject) => {
+      http.get(url, { signal: AbortSignal.timeout(1500) }, resolve).once('error', reject);
+    });
+    const chunks = [];
+    for await (const chunk of response) chunks.push(chunk);
+    return response.statusCode === 200 ? JSON.parse(Buffer.concat(chunks)) : null;
   } catch {
     return null;
   }
@@ -61,7 +66,7 @@ async function renderer(url) {
       socket.send(JSON.stringify({
         id: 1, method: 'Runtime.evaluate', params: { expression, awaitPromise: true, returnByValue: true },
       }));
-      const [{ data }] = await reply;
+      const [data] = await reply;
       const { error, result } = JSON.parse(data);
       assert.ok(!error && !result?.exceptionDetails, 'Electron renderer evaluation failed');
       return result.result.value;
@@ -116,6 +121,7 @@ async function startInstalledApp(name, cloudUrl) {
     const project = projects.find(row => row.name === 'Existing project');
     assert.ok(project, 'Existing project must load');
     assert.ok(rooms.some(row => row.title === 'Existing meeting' && row.project === project.id));
+    console.log('Installed app loaded the ' + name + ' workspace');
     assert.equal(await evaluate('anyDesktop.canChooseWorkdir()'), true);
     assert.equal(await evaluate('fetch("/static/member-connector.zip").then(r => r.status)'), 200);
     if (name === 'Cojam') {
@@ -142,6 +148,7 @@ async function startInstalledApp(name, cloudUrl) {
       await evaluate('document.querySelector("[data-logout]").click()');
       await waitFor('the signed-out panel', () => evaluate('Boolean(document.querySelector("[data-email-toggle]"))'));
       assert.match(await runCli(), /未登录/);
+      console.log('Email login and logout updated the CLI account status');
     }
     // This IPC closes the native window and releases the backend's owner lease.
     void evaluate('anyDesktop.close()').catch(() => {});
