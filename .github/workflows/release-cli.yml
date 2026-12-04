@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-26, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -49,3 +49,7 @@ jobs:
           python tests/test_cli_account.py
       - name: Verify fresh CLI bootstrap and any --help
         run: python packaging/smoke_cli_install.py
+      - name: Verify macOS terminal keyboard interaction
+        if: runner.os == 'macOS'
+        working-directory: tests
+        run: python -m unittest test_cli.CojamCliTest.test_terminal_create_send_and_receive
