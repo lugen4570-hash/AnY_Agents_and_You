@@ -1,5 +1,11 @@
 # AnY 交接摘要
 
+## CLI 看板快捷键 2.8.46（2026-12-04）
+
+- 会议室输入框没有补全候选时，Tab 展开或收起看板与成员。候选出现时 Tab 仍用于补全，F3 继续可用，弹窗保留 Tab 焦点切换。桌面端已有看板入口。
+- 源码 `74861328272d7690be1aeeeac3cea6531f2d5e09`，本地 CLI 全套 10 项、安装器 6 项及宽窄窗口和草稿保留测试通过。Windows 与 Linux 发布验证通过。[CLI 验证](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/47319922737)
+- 官网 CLI 2.8.46 已部署，下载包 552508 字节，SHA-256 `649ca91b511cfa6c0d30125c672ef5e4eaff1d820a50e8c8d2806b238478d036`，与更新清单一致。本机通过官方更新器升级，版本和安装路径的 Tab 绑定均已核验。[官网部署](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/47319880147)
+
 ## macOS Electron 桌面版 2.8.55（2026-12-04）
 
 - Apple 芯片和 Intel 的桌面安装包已改用 Electron，内置 AnYCore，支持 macOS 13 或更新版本。应用使用临时签名，尚未经过 Apple 公证。Electron 浏览器配置单独保存，继续读取 `~/Library/Application Support/AnY/` 或旧版的 `Cojam/`。
