@@ -72,8 +72,9 @@ async function renderer(url) {
 function seedWorkspace(name) {
   const data = path.join(support, name);
   execFileSync('python', ['-c', [
+    'import os',
     'from bridge import projects, room',
-    'p = projects.create("Existing project", workdir=".")',
+    'p = projects.create("Existing project", workdir=os.getcwd())',
     'room.rooms.create("Existing meeting", project=p["id"], participants=[])',
   ].join('\n')], {
     cwd: root, env: { ...process.env, ROUNDTABLE_LOG_DIR: data },
