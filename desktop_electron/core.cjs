@@ -51,6 +51,9 @@ function coreEnvironment(app, location) {
       path.join(home, '.local', 'bin'), path.join(home, '.npm-global', 'bin'),
       '/opt/homebrew/bin', '/usr/local/bin', env.PATH || '/usr/bin:/bin',
     ].join(path.delimiter);
+    if (app.isPackaged && !env.SSL_CERT_FILE && !env.SSL_CERT_DIR) {
+      env.SSL_CERT_FILE = path.join(location.cwd, 'ca.pem');
+    }
   }
   return env;
 }

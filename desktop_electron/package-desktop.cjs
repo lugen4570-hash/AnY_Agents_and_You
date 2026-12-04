@@ -40,6 +40,7 @@ build({
       { from: path.join(root, 'static'), to: 'ui/static' },
       { from: path.join(root, 'bridge', 'version.py'), to: 'version.py' },
       { from: corePath, to: target === 'win' ? 'core' : 'core/AnYCore' },
+      ...(target === 'mac' ? [{ from: path.join(root, 'dist', 'AnYCore-ca.pem'), to: 'core/ca.pem' }] : []),
     ],
     ...(fs.existsSync(icon) ? { icon } : {}),
     win: { executableName: releaseLayout ? 'AnY' : 'AnY-Electron' },

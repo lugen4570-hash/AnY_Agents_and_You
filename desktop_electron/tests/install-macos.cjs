@@ -53,11 +53,11 @@ async function json(url) {
 
 async function renderer(url) {
   const socket = new WebSocket(url);
-  await once(socket, 'open');
+  await once(socket, 'open', { signal: AbortSignal.timeout(5000) });
   return {
     close: () => socket.close(),
     evaluate: async expression => {
-      const reply = once(socket, 'message');
+      const reply = once(socket, 'message', { signal: AbortSignal.timeout(8000) });
       socket.send(JSON.stringify({
         id: 1, method: 'Runtime.evaluate', params: { expression, awaitPromise: true, returnByValue: true },
       }));

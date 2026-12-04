@@ -12,6 +12,9 @@ case "$arch" in
 esac
 ANY_MACOS_TARGET_ARCH="$arch" bash packaging/build_macos.sh --core-only
 lipo dist/AnYCore -verify_arch "$arch"
+# Standalone Python has no guarantee of a CA file on a Mac without Homebrew or Python.
+.venv-macos-build/bin/python -m pip install certifi
+cp "$(.venv-macos-build/bin/python -m certifi)" dist/AnYCore-ca.pem
 npm --prefix desktop_electron ci
 npm --prefix desktop_electron run dist:mac -- "$arch" --release-layout
 version=$(python3 -c 'from bridge.version import VERSION; print(VERSION)')
