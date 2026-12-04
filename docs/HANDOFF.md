@@ -1,5 +1,12 @@
 # AnY 交接摘要
 
+## 全屏 CLI 账号入口（2026-12-04）
+
+- CLI 2.8.45 在项目首页和会议室右下角显示账号状态，点按状态或按 `F4` 打开账号面板。会议室支持 `/account`、`/login`、`/logout`。面板沿用桌面账号接口，支持浏览器授权和邮箱验证码。桌面账号入口通过浏览器联调。
+- Windows 和 Linux 通过发布验证与全新安装烟测。终端界面测试覆盖首页按钮、快捷键、会议室斜杠命令、邮箱登录和退出后的状态更新。本机完整 CLI 套件复跑通过 10 项。[CLI 发布验证](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/47284677394)
+- 官网 CLI 2.8.45 对应源码 `aaa402ac632f3c2960308bedda1d6b0d454903d0`。已下载并核对线上清单、版本标签、归档中的终端源码和 SHA-256。归档为 552363 字节，SHA-256 为 `829bc940cc3aa7621aa371e3f3b4c40c00bc28c48fee68f6bc3d59e8c2aa205d`。[Pages 部署](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/47284905600) · [CLI 更新清单](https://lugen4570-hash.github.io/AnY_Agents_and_You/cli/current.json)
+- 本机已用官方更新器从 CLI 2.8.44 升级到 2.8.45。安装路径里的终端账号测试通过 4 项，升级前后业务数据目录 445 个文件的路径、大小和 SHA-256 一致。
+
 ## 桌面与 CLI 账号功能同步（2026-12-03）
 
 - 按用户要求，在 `AGENTS.md` 记录桌面与 CLI 同步实现、分别验收、同步发布的约定。本轮补齐 CLI 账号功能。`any login` 支持 Google、Microsoft、GitHub 和邮箱验证码，另有 `any account` 查看账号及设备、重命名、下线、生成添加设备链接和 `any logout`。连接同一个本机后台时，两端使用同一登录状态和设备权限。账号跨网直连仍待两端实现。
