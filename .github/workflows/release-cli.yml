@@ -53,4 +53,4 @@ jobs:
       - name: Verify macOS terminal keyboard interaction
         if: runner.os == 'macOS'
         working-directory: tests
-        run: python -m unittest test_cli.CojamCliTest.test_terminal_create_send_and_receive
+        run: python -m unittest test_cli.CojamCliTest.test_terminal_board_tab_and_completion

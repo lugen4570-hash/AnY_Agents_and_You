@@ -158,6 +158,37 @@ class CojamCliTest(unittest.TestCase):
         self.assertEqual(result.count("**原文**"), 3)
 
     @unittest.skipUnless(importlib.util.find_spec("textual"), "install the cli extra to test the terminal UI")
+    def test_terminal_board_tab_and_completion(self):
+        from bridge.terminal import AnYTerminal
+
+        async def run():
+            meeting = room.rooms.create("键盘看板测试", wd=DATA.name, participants=[])
+            app = AnYTerminal(LocalClient(self.port), room=meeting.id)
+            with patch.dict(os.environ, {"ANY_NO_SPLASH": "1"}):
+                async with app.run_test(size=(120, 36)) as pilot:
+                    app.composer.prompt.focus()
+                    app.composer.set_text("草稿")
+                    await pilot.press("tab")
+                    self.assertTrue(app.query_one("#details-pane").display)
+                    self.assertTrue(app.query_one("#chat").display)
+                    await pilot.press("tab")
+                    self.assertFalse(app.query_one("#details-pane").display)
+                    self.assertEqual(app.composer.prompt.text, "草稿")
+                    app.composer.set_text("/mo")
+                    await pilot.press("down", "tab")
+                    self.assertEqual(app.composer.prompt.text, "/mode ")
+                    self.assertFalse(app.query_one("#details-pane").display)
+                    app.composer.set_text("")
+                    await pilot.resize_terminal(80, 24)
+                    await pilot.press("tab")
+                    self.assertTrue(app.query_one("#details-pane").display)
+                    self.assertFalse(app.query_one("#chat").display)
+                    await pilot.press("tab")
+                    self.assertTrue(app.query_one("#chat").display)
+
+        asyncio.run(run())
+
+    @unittest.skipUnless(importlib.util.find_spec("textual"), "install the cli extra to test the terminal UI")
     def test_terminal_create_send_and_receive(self):
         from textual.widgets import Footer, Input, OptionList, RichLog, Static
         from bridge.terminal import AnYTerminal
