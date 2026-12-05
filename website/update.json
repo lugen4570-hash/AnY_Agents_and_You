@@ -1,12 +1,12 @@
 {
   "app": "AnY",
-  "version": "2.8.55",
-  "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-Setup-2.8.55.exe",
-  "sha256": "4bb31442adf86526666a2100e6c07daba5e1332925d4e9e15a8f9ac6219e1e4f",
-  "size": 154803368,
-  "notes": "新增桌面和手机 AnY 账号入口，支持 Google、Microsoft、GitHub 和邮箱验证码登录、设备扫码登记和下线。本地协作可免登录。Windows 安装包未签名。",
-  "windows_release": "v2.8.55-unsigned-windows",
+  "version": "2.8.56",
+  "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-Setup-2.8.56.exe",
+  "sha256": "1760de9a9128d4dbd4136734f94d7dd4e7a75b0cc68e079b9e24ecb6e10e7bcc",
+  "size": 154866694,
+  "notes": "首轮体验大修：首启引导与空房开场白、无 CLI 安装向导、工具审批三端闭环（CLI 新增 /approve 与倒计时）、落盘按钮按成员解锁、多 @ 保留、草稿防误关、用户消息 markdown 渲染、端口占用自动避让、断连提示与流式预览、移动端与成员连接端打磨。Windows 安装包未签名。",
+  "windows_release": "v2.8.56-unsigned-windows",
   "companion_version": "2.8.50",
-  "macos_version": "2.8.55",
-  "macos_release": "v2.8.55-macos-electron"
+  "macos_version": "2.8.56",
+  "macos_release": "v2.8.56-macos-electron"
 }
