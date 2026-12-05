@@ -1,14 +1,18 @@
 // Agent 进度放在消息流里，头像可展开公开的进度文本。
 const meetAlert=(m,o)=>typeof uiAlert==='function'?uiAlert(m,o):(alert(m),Promise.resolve());
+const meetConfirm=(m,o)=>typeof uiConfirm==='function'?uiConfirm(m,o):Promise.resolve(confirm(m));
 let lastRun={running:[],queued:0};
 const liveCards=new Map();
 function newAgentProgress(id){
   const node=document.createElement('details');node.className='agent-progress';node.style.setProperty('--c',agentColor(id));
   node.innerHTML='<summary><span class="progress-face">'+esc(agentLetter(id))+'</span><span>'+esc((agentMeta(id)||{}).label||id)+'</span><span class="progress-label"></span></summary><div class="progress-text"></div>';
-  return {node,label:node.querySelector('.progress-label'),text:node.querySelector('.progress-text')};
+  const answerNode=document.createElement('div');answerNode.className='live-answer-preview';answerNode.style.setProperty('--c',agentColor(id));answerNode.hidden=true;
+  answerNode.innerHTML='<div class="live-answer-head"><span class="live-answer-dot"></span><span>'+esc((agentMeta(id)||{}).label||id)+' 正在回复…</span></div><div class="live-answer-body"></div>';
+  return {node,label:node.querySelector('.progress-label'),text:node.querySelector('.progress-text'),answerNode,answerBody:answerNode.querySelector('.live-answer-body')};
 }
 function attachAgentProgress(message,element){
   const active=liveCards.get(message.speaker);
+  if(active&&active.answerNode)active.answerNode.remove();
   if(!message.progress){settleAgentProgress(message.speaker);return}
   const card=active||newAgentProgress(message.speaker);
   liveCards.delete(message.speaker);
@@ -20,6 +24,7 @@ function settleAgentProgress(ai){
   const card=liveCards.get(ai);if(!card)return;
   liveCards.delete(ai);
   card.node.classList.remove('is-running');
+  if(card.answerNode)card.answerNode.remove();
   if(!card.text.textContent)card.node.remove();else card.label.textContent='过程';
 }
 function drawLiveCards(running,live){
@@ -28,11 +33,18 @@ function drawLiveCards(running,live){
   for(const id of running){
     let card=liveCards.get(id);
     if(!card){
-      card=newAgentProgress(id);card.node.classList.add('is-running');liveCards.set(id,card);feed.appendChild(card.node);
+      card=newAgentProgress(id);card.node.classList.add('is-running');liveCards.set(id,card);feed.appendChild(card.node);feed.appendChild(card.answerNode);
     }
     const entry=live[id]||{};
     card.label.textContent=entry.secs>=60?'思考中 · '+fmtDur(entry.secs):'思考中';
     const text=entry.details||entry.text;if(text&&card.text.textContent!==text)card.text.textContent=text;
+    const answer=String(entry.answer||'');
+    if(answer){
+      card.answerNode.hidden=false;
+      if(card.answerBody.textContent!==answer)card.answerBody.textContent=answer;
+    }else{
+      card.answerNode.hidden=true;
+    }
   }
   if(atBottom&&running.length)feed.scrollTop=feed.scrollHeight;
 }
@@ -50,7 +62,7 @@ function drawStatus(){
 // 公告
 const annEl=document.getElementById('ann'),annText=document.getElementById('annText'),annEdit=document.getElementById('annEdit'),annTa=document.getElementById('annTa'),annBtn=document.getElementById('annBtn');
 let annVal='';
-function showAnn(){annText.textContent=annVal.trim()||'（还没写这场会议的目标，点"编辑目标"写一句：要做成什么）'}
+function showAnn(){annText.textContent=annVal.trim()||'（还没写这场会话的目标，点“编辑”写一句：要做成什么）'}
 function loadAnn(){if(S&&annEdit.style.display!=='block'){annVal=S.announcement||'';showAnn()}}
 annText.onclick=()=>annEl.classList.toggle('open');
 annBtn.onclick=()=>{annTa.value=annVal;annEdit.style.display='block';annEl.classList.remove('open');annText.style.display='none';annBtn.style.display='none';annTa.focus()};
@@ -86,10 +98,10 @@ function drawBoard(){
     :'<li class="empty">（空的。你和会里的 AI 都能往这写公告、待办）</li>';
 }
 async function boardPost(o){const [ok,j]=await post(api('board'),o);if(!ok)await meetAlert(j.error||'失败',{title:'操作失败'});await loadState();poll()}
-boardList.onclick=e=>{
+boardList.onclick=async e=>{
   const li=e.target.closest('li[data-id]');if(!li)return;const id=+li.dataset.id;
   if(e.target.matches('input[type=checkbox]'))boardPost({op:e.target.checked?'done':'undone',id});
-  else if(e.target.closest('.bx')&&confirm('删掉 #'+id+'？'))boardPost({op:'del',id});
+  else if(e.target.closest('.bx')&&await meetConfirm('删掉看板条目 #'+id+'？',{title:'删除看板条目',confirmText:'删除',danger:true}))boardPost({op:'del',id});
 };
 async function boardAdd(){const t=bText.value.trim();if(!t)return;bText.value='';await boardPost({op:'add',kind:document.getElementById('bKind').value,text:t})}
 document.getElementById('bAdd').onclick=boardAdd;
@@ -173,19 +185,38 @@ function drawQuick(){          // 输入框上面那排 @：跟着这场会议�
 }
 const AG_DRV={cli:'命令行程序',acp:'ACP 常驻协议',http:'网页服务',bridge:'桥接 Harness 服务',external:'在它自己的界面里',claude:'Claude Code 命令行',codex:'Codex 常驻服务'};
 let agCat=null;
+function wrapupTarget(){
+  if(!S||!S.meeting)return null;
+  if(Object.prototype.hasOwnProperty.call(S,'wrapup_target'))return S.wrapup_target||null;
+  const parts=S.participants||[];
+  const candidates=['claude','codex'].filter(id=>parts.includes(id)).concat(parts.filter(id=>id!=='claude'&&id!=='codex'));
+  for(const id of candidates){
+    if((agentMeta(id)||{}).kind==='user')continue;
+    if(S.ais&&S.ais[id]&&S.permissions?.[id]?.work!==false)return id;
+  }
+  return null;
+}
 function drawState(){
   drawRoomIdentity();
   const has=S&&S.meeting;
   document.getElementById('bAgents').disabled=!has;document.getElementById('ta').disabled=!has;document.getElementById('send').disabled=!has;
   const wd=has?(S.workdir||''):'',other=has&&wd&&wd!==S.default_workdir;
   const wdName=wd.replace(/[\\/]+$/,'').split(/[\\/]/).pop();
-  titleEl.innerHTML=has?esc(S.title)+(other?' <span class="wdn">· '+esc(wdName)+'</span>':''):'（还没有会议）';
+  titleEl.innerHTML=has?esc(S.title)+(other?' <span class="wdn">· '+esc(wdName)+'</span>':''):'（还没有会话）';
   titleEl.title=wd;
   document.getElementById('wd').textContent=has?'📁 '+wd:'';
   drawRooms();
   drawQuick();
-  const cx=S&&S.ais&&S.ais.claude;   // 落盘是 claude 的活：它不在会里就不能按
-  document.getElementById('bWrap').disabled=!has||!cx||cx.handed_off||cx.busy;
+  const wrapBtn=document.getElementById('bWrap');
+  const wrapId=wrapupTarget();
+  const wrapAi=wrapId&&S&&S.ais&&S.ais[wrapId];
+  const wrapLabel=wrapId?((agentMeta(wrapId)||{}).label||wrapId):'';
+  wrapBtn.disabled=!has||!wrapAi||wrapAi.handed_off||wrapAi.busy;
+  if(!has)wrapBtn.title='请先打开一个会话';
+  else if(!wrapAi)wrapBtn.title='需要至少一位开启「允许干活」权限的 AI 成员才能整理并落盘';
+  else if(wrapAi.handed_off)wrapBtn.title=wrapLabel+' 当前在终端里，请先收回后再落盘';
+  else if(wrapAi.busy)wrapBtn.title=wrapLabel+' 正在处理中，请稍候再落盘';
+  else wrapBtn.title='由 '+wrapLabel+' 整理本场结论并落盘';
   const work=!!(has&&S.mode==='work');
   document.body.classList.toggle('work',work);
   document.getElementById('bRename').disabled=!has;
@@ -242,8 +273,8 @@ function canContinueDebate(){
 function drawDebate(){
   const d=S&&S.debate,active=d&&['running','summarizing'].includes(d.status);
   debateBtn.disabled=!(S&&S.meeting)||!!(active&&(d.finish_requested||d.status==='summarizing'));
-  debateBtn.textContent=!active?'论道':d.status==='summarizing'?'正在总结':d.finish_requested?'等待总结':'结束并总结';
-  debateBtn.title=active?d.topic+' · 已完成 '+d.completed_rounds+' 轮':'设定议题，让 Agent 独立表态、交叉反驳并总结';
+  debateBtn.textContent=!active?'多AI论道':d.status==='summarizing'?'正在总结':d.finish_requested?'等待总结':'结束并总结';
+  debateBtn.title=active?d.topic+' · 已完成 '+d.completed_rounds+' 轮':'多轮论道：让多位 AI 先各自独立表达观点，再交叉反驳并总结结论';
   debateBtn.classList.toggle('is-debating',!!active);
   let button=document.getElementById('debateContinueBtn');
   let message;
@@ -332,7 +363,7 @@ async function undoStep(n){
   if(!pok){await meetAlert(pj.error||'失败',{title:'撤回失败'});await loadState();poll();return}
   const pl=pj.plan||{items:[],outside:[]};
   const lst=pl.items.map(i=>{const a=i.act==='删除'?'删除（这步新增的）':i.act==='还原'?'还原成改前':'撤不回，不动';return a+'  '+i.path}).join('\n');
-  if(!confirm('撤回 '+pl.ai+' 的这一步？只动它自己记录里的这些文件：\n\n'+lst+(pl.outside.length?'\n\n项目外的文件撤不回：\n'+pl.outside.join('\n'):'')))return;
+  if(!await meetConfirm('撤回 '+pl.ai+' 的这一步？只动它自己记录里的这些文件：\n\n'+lst+(pl.outside.length?'\n\n项目外的文件撤不回：\n'+pl.outside.join('\n'):''),{title:'按步撤回',confirmText:'确认撤回',danger:true}))return;
   const [ok,j]=await post(api('undo'),{step:n});
   if(!ok)await meetAlert(j.error||'失败',{title:'撤回失败'});
   await loadState();poll();
@@ -386,7 +417,7 @@ async function openList(showTrash){
   const pushListBack=()=>{if(typeof pushModalBack==='function'){const trash=isTrashOpen();pushModalBack(()=>openList(trash));}};
   showModal((canBack?'<div class="connection-heading"><button type="button" class="modal-back" id="lBack">← 返回</button><h3>项目与会话管理</h3><button type="button" id="lHeaderClose" aria-label="关闭">×</button></div>':'<h3>项目与会话管理</h3>')+'<h4>项目</h4>'+(projectRows||'<p class="hint">还没有项目</p>')+
     (projectRows?'<p class="hint">删除项目会将该项目下的会话（含已归档）移入回收站，磁盘上的工作文件夹会保留。</p>':'')+
-    '<h4>会话</h4>'+(rows||'<div class="hint">还没有会议</div>')+
+    '<h4>会话</h4>'+(rows||'<div class="hint">还没有会话</div>')+
     '<div class="btns" style="margin-top:10px"><button type="button" id="lTrash">回收站（'+tj.trash.length+'）</button><button type="button" id="lClose">关闭</button></div>'+
     '<div id="trashBox" style="display:'+(showTrash?'block':'none')+'"><h3 style="margin-top:14px">回收站</h3>'+(trows||'<div class="hint">空的</div>')+
     (tj.trash.length?'<div class="btns" style="margin-top:8px"><button type="button" id="lPurge">清空回收站</button></div>':'')+
@@ -396,7 +427,8 @@ async function openList(showTrash){
   if(document.getElementById('lHeaderClose'))document.getElementById('lHeaderClose').onclick=hideModal;
   document.getElementById('lClose').onclick=hideModal;
   document.getElementById('lTrash').onclick=()=>{const b=document.getElementById('trashBox');b.style.display=b.style.display==='none'?'block':'none'};
-  const act=async(url,body)=>{const [ok,jj]=await post(url,body);if(!ok){await meetAlert(jj.error||'失败',{title:'操作失败'});return false}return true};
+  const act=async(url,body)=>{const [ok,jj]=await post(url,body);if(!ok){await (typeof uiAlert==='function'?uiAlert(jj.error||'失败',{title:'操作失败'}):(alert(jj.error||'失败'),Promise.resolve()));return false}return true};
+  const askConfirm=(m,o)=>typeof uiConfirm==='function'?uiConfirm(m,o):Promise.resolve(confirm(m));
   mbox.querySelectorAll('[data-project-edit]').forEach(button=>{
     button.onclick=()=>{
       const project=projects.find(p=>p.id===button.dataset.projectEdit);
@@ -408,7 +440,7 @@ async function openList(showTrash){
       const id=button.dataset.projectDelete,st=projectStats.get(id)||{count:0,busy:0,inTrash:0};
       const name=projectNames.get(id)||id;
       const msg=st.count?'删除项目「'+name+'」？项目下的 '+st.count+' 场会话（含已归档）会移入回收站，磁盘上的工作文件夹会保留。':'删除项目「'+name+'」？磁盘上的工作文件夹会保留。';
-      if(!confirm(msg))return;
+      if(!await askConfirm(msg,{title:'删除项目',confirmText:'删除项目',danger:true}))return;
       button.disabled=true;
       const [ok,res]=await post('/api/projects/delete',{id});
       if(!ok){await meetAlert((res&&res.error)||'失败',{title:'删除失败'});button.disabled=false;return}
@@ -424,7 +456,7 @@ async function openList(showTrash){
     };
   });
   async function purge(button,id,title){
-    if(!confirm(id?'彻底删除「'+title+'」及对应的 Agent 会话？':'彻底删除回收站里的所有会话及对应的 Agent 会话？'))return;
+    if(!await askConfirm(id?'彻底删除「'+title+'」及对应的 Agent 会话？':'彻底删除回收站里的所有会话及对应的 Agent 会话？',{title:'彻底删除',confirmText:'彻底删除',danger:true}))return;
     const owner=document.getElementById('trashBox');owner.querySelectorAll('button').forEach(b=>b.disabled=true);
     button.textContent='正在清理…';
     const [ok,result]=await post('/api/trash/purge',id?{id}:{});
@@ -449,7 +481,7 @@ async function openList(showTrash){
     el.querySelector('.mv').onclick=e=>{e.stopPropagation();pushListBack();openMoveRoom(room,projects)};
     el.querySelector('.ab').onclick=async e=>{e.stopPropagation();if(await act('/api/rooms/archive',{id:el.dataset.id,on:el.querySelector('.ab').dataset.on==='1'})){await loadState();pollRooms();openList()}};
     el.querySelector('.db').onclick=async e=>{e.stopPropagation();
-      if(!confirm('删除「'+el.querySelector('.tt').textContent+'」？（若无成员在终端运行，将同步清理 Agent 端对应会话）'))return;
+      if(!await askConfirm('删除「'+el.querySelector('.tt').textContent+'」？（若无成员在终端运行，将同步清理 Agent 端对应会话）',{title:'删除会话',confirmText:'删除',danger:true}))return;
       if(await act('/api/rooms/delete',{id:el.dataset.id})){
         if(el.dataset.id===RID){hideModal();roomViewGeneration++;RID=null;resetRoomView();const params=new URLSearchParams(location.search);params.delete('r');history.replaceState({},'',location.pathname+(params.size?'?'+params.toString():''));await pickRoom()}
         else {await pollRooms();openList(true)}
@@ -486,7 +518,7 @@ function openAi(a){
   if(document.getElementById('aHeaderClose'))document.getElementById('aHeaderClose').onclick=hideModal;
   document.getElementById('aClose').onclick=hideModal;
   const reset=document.getElementById('aReset');if(reset)reset.onclick=async()=>{
-    if(!confirm('下次 @ '+a+' 时开启新会话？此会议的聊天记录仍会保留。'))return;
+    if(!await meetConfirm('下次 @ '+a+' 时开启新会话？此会话的聊天记录仍会保留。',{title:'重开 Agent 会话',confirmText:'确认重开'}))return;
     const rid=RID;reset.disabled=true;
     const [ok,j]=await post(api('session/reset'),{ai:a});
     if(rid!==RID)return;
@@ -514,11 +546,13 @@ function drawStops(){
 }
 async function stopAi(a){
   const who=a||'会里的 AI';
-  if(!confirm('强行打断 '+who+'？\n\n正在跑的立刻停掉，连同它起的命令（比如 git push）；它排着的也清掉。\n已经改了的文件不会自动还原，干活模式下可以按步骤撤回。'))return;
+  if(!await meetConfirm('强行打断 '+who+'？\n\n正在跑的立刻停掉，连同它起的命令（比如 git push）；它排着的也清掉。\n已经改了的文件不会自动还原，干活模式下可以按步骤撤回。',{title:'停止执行',confirmText:'强行打断',danger:true}))return;
   const [ok,j]=await post(api('stop'),a?{ai:a}:{});if(!ok)await meetAlert(j.error||'失败',{title:'停止失败'});poll();
 }
 document.getElementById('bWrap').onclick=async()=>{
-  if(!confirm('落盘？\n\nclaude 会把这场会议定下的结论写进工作文件夹里的文档（文件夹里有 wrapup 技能就照它做），然后 git 提交并推送。\n这一轮它有完整权限，不管现在是讨论还是干活模式。'))return;
+  const targetId=wrapupTarget();
+  const targetName=targetId?((agentMeta(targetId)||{}).label||targetId):'AI';
+  if(!await meetConfirm(targetName+' 会把这场会话定下的结论写进工作文件夹里的文档（文件夹里有 wrapup 技能就照它做），然后 git 提交并推送。\n这一轮它有完整权限，不管现在是讨论还是干活模式。',{title:'整理并落盘',confirmText:'开始落盘'}))return;
   const [ok,j]=await post(api('wrapup'));if(!ok)await meetAlert(j.error||'失败',{title:'落盘失败'});setMeetingSide(false);poll();
 };
 document.getElementById('bAgents').onclick=()=>{setMeetingSide(false);openAgents()};
@@ -537,17 +571,41 @@ function drawClaims(){
 }
 claimList.onclick=async e=>{
   const b=e.target.closest('button[data-key]');if(!b)return;
-  if(!confirm('强行放开这个文件？\n\n占着它的 AI 可能还在改；放开后别的 AI 就能同时改它了。'))return;
+  if(!await meetConfirm('强行放开这个文件？\n\n占着它的 AI 可能还在改；放开后别的 AI 就能同时改它了。',{title:'放开文件锁',confirmText:'强行放开',danger:true}))return;
   const [ok,j]=await post('/api/claims/release',{key:b.dataset.key});if(!ok)await meetAlert(j.error||'失败',{title:'放开失败'});await loadState();
 };
-document.getElementById('cMine').onclick=async()=>{
-  const t=prompt('你自己在手动改哪些文件？占住后 AI 改它们会被挡下。\n填完整路径，几个用换行或分号隔开：');
-  if(!t||!t.trim())return;
-  const mins=prompt('占多久（分钟，最多 240）？','60');if(mins===null)return;
-  const [ok,j]=await post('/api/claims/mine',{paths:t.split(/[;\n]+/).map(x=>x.trim()).filter(Boolean),minutes:+mins||60});
-  if(!ok){await meetAlert(j.error||'失败',{title:'占位失败'});return}
-  if(j.blocked&&j.blocked.length)await meetAlert('这些现在被 AI 占着，没占上：\n'+j.blocked.map(x=>x.path+'（'+x.by+'）').join('\n'),{title:'部分文件被占用'});
-  await loadState();
+document.getElementById('cMine').onclick=()=>{
+  const wd=(S&&S.workdir)||'';
+  showModal('<h3>标记我正在改的文件</h3>'
+    +'<p class="hint">占住后，AI 修改这些文件或目录会被自动挡下。每行填一个路径（支持相对当前工作目录或完整路径）。</p>'
+    +'<form id="claimMineForm">'
+    +'<label>文件或目录路径<textarea id="claimMinePaths" rows="4" required placeholder="'+(wd?'例如：src/app.py 或 '+esc(wd)+'/README.md':'填完整路径，多个用换行或分号隔开')+'"></textarea></label>'
+    +'<label>占用时长（分钟，最多 240）<input id="claimMineMins" type="number" min="1" max="240" value="60" required></label>'
+    +'<p class="form-error" id="claimMineError" role="alert"></p>'
+    +'<div class="btns"><button type="button" id="claimMineCancel">取消</button><button type="submit" class="pri">占住文件</button></div>'
+    +'</form>');
+  const form=document.getElementById('claimMineForm'),pathsEl=document.getElementById('claimMinePaths'),minsEl=document.getElementById('claimMineMins'),errEl=document.getElementById('claimMineError'),submitBtn=form.querySelector('[type=submit]');
+  document.getElementById('claimMineCancel').onclick=hideModal;
+  pathsEl.focus();
+  const resolveClaimPath=p=>{
+    if(!wd)return p;
+    if(/^(?:[A-Za-z]:[\\/]|\\\\|\/|~[\\/])/.test(p))return p;
+    const sep=wd.includes('\\')?'\\':'/';
+    return wd.replace(/[\\/]+$/,'')+sep+p.replace(/^[\\/]+/,'');
+  };
+  form.onsubmit=async e=>{
+    e.preventDefault();if(submitBtn.disabled)return;
+    const raw=pathsEl.value.split(/[;\n]+/).map(x=>x.trim()).filter(Boolean);
+    if(!raw.length){errEl.textContent='请至少填写一个文件路径';return}
+    const minutes=Math.min(240,Math.max(1,Number(minsEl.value)||60));
+    submitBtn.disabled=true;errEl.textContent='';
+    const [ok,j]=await post('/api/claims/mine',{paths:raw.map(resolveClaimPath),minutes});
+    submitBtn.disabled=false;
+    if(!ok){errEl.textContent=j.error||'占位失败';return}
+    hideModal();
+    if(j.blocked&&j.blocked.length)await meetAlert('这些现在被 AI 占着，没占上：\n'+j.blocked.map(x=>x.path+'（'+x.by+'）').join('\n'),{title:'部分文件被占用'});
+    await loadState();
+  };
 };
 
 // ===== 工具：这场会议里 MCP / 插件 / 技能开哪些 =====

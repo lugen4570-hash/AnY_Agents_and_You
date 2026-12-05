@@ -181,6 +181,8 @@ class Handler(BaseHTTPRequestHandler):
                                 b'<script type="application/x-any-workspace" data-src=')
             html = html.replace(b"</head>", b'<script src="/static/workspace-bootstrap.js" defer></script>\n</head>', 1)
         html = html.replace(b"__RT_TOKEN__", token.encode("ascii"))
+        html = html.replace(b"__RT_VERSION__", VERSION.encode("ascii"))
+        html = html.replace(b"__RT_API_REV__", str(API_REVISION).encode("ascii"))
         return self._send(200, html, "text/html; charset=utf-8", extra)
 
     def _bearer(self):
@@ -276,7 +278,7 @@ class Handler(BaseHTTPRequestHandler):
             })
         q = parse_qs(qs)
         if path == "/api/server/info":
-            return self._json(200, {"app": "AI Bridge", "version": VERSION, "api_revision": API_REVISION,
+            return self._json(200, {"app": "AI Bridge", "brand": "AnY", "version": VERSION, "api_revision": API_REVISION,
                                     "lan_url": getattr(self.server, "lan_url", None),
                                     "tailscale_url": getattr(self.server, "tailscale_url", None),
                                     "tailscale_serve_url": getattr(self.server, "tailscale_serve_url", None),
@@ -388,7 +390,7 @@ class Handler(BaseHTTPRequestHandler):
                 st = members.broker.status(s["id"])
                 if st["automatic"] or s["driver"] == "external":
                     member_rows[s["id"]] = st
-            return self._json(200, dict(registry.catalog(), default_dir=PROJECT,
+            return self._json(200, dict(registry.catalog(), default_dir=common.default_workspace_dir(),
                                         local_workspace=self._is_host_owner(),
                                         macos_workspace_picker=sys.platform == "darwin" and self._is_host_owner(),
                                         owner_devices=devices.listing(getattr(self, "_device_id", "")),
@@ -647,6 +649,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, updater.start_download())
             except ValueError as error:
                 return self._json(409, {"error": str(error)})
+        if path == "/api/update/cancel":
+            if not self._is_local_owner():
+                return self._json(403, {"error": "请在运行 AnY 的电脑上操作更新"})
+            from . import updater
+            return self._json(200, updater.cancel_download())
         if path == "/api/update/install":
             if os.environ.get("ROUNDTABLE_CLI_MODE") == "1":
                 return self._json(409, {"error": "当前后台由 AnY CLI 启动，请直接在终端运行 /update install 或 any update。"})
@@ -899,7 +906,7 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError("项目不存在")
                     if workspace and current != project:
                         raise ValueError("项目工作目录已更新，请重新选择")
-                    wd = workspace or (current["workdir"] if current else str(data.get("workdir") or "").strip().strip('"')) or PROJECT
+                    wd = workspace or (current["workdir"] if current else str(data.get("workdir") or "").strip().strip('"')) or common.default_workspace_dir()
                     wd = os.path.normpath(os.path.expandvars(os.path.expanduser(wd)))
                     if not os.path.isabs(wd) or not os.path.isdir(wd):
                         raise ValueError("工作文件夹不存在：" + wd)

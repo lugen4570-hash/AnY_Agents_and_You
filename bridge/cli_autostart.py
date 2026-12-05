@@ -28,8 +28,15 @@ def data_directory():
         return primary if (_path_exists(primary) or not _path_exists(legacy)) else legacy
     if sys.platform == "win32":
         local_app = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
+        desktop_data = local_app / "Programs" / "AnY" / "data"
+        repo_data = Path(__file__).resolve().parents[1] / "data"
         primary = local_app / "AnYCLI" / "data"
         legacy = local_app / "CojamCLI" / "data"
+        # Prefer existing desktop data directory when CLI has no separate store yet, preventing split data dirs.
+        if _path_exists(desktop_data) and not _path_exists(primary):
+            return desktop_data
+        if _path_exists(repo_data / "meetings") and not _path_exists(primary):
+            return repo_data
         return primary if (_path_exists(primary) or not _path_exists(legacy)) else legacy
     xdg_data = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
     primary = xdg_data / "any-cli" / "data"

@@ -76,7 +76,6 @@ async function alreadyEnrolled() {
   return false;
 }
 (async () => {
-  if (deviceLink) return;
   if (!await alreadyEnrolled()) return;
   if (code) {
     el('error').textContent = '';

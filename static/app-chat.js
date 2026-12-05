@@ -86,7 +86,7 @@ function add(m,existing){
   const who=cls==='sys'?'':'<div class="who"><span class="nm">'+esc(speaker?.label||m.speaker)+'</span>'+(cls==='ai'?'<span class="speaker-kind">AI</span>':cls==='human'?'<span class="speaker-kind">成员</span>':'')+'<span class="tm">'+esc(m.time)+'</span>'+tag+actions+'</div>';
   const q=m.reply_to?'<div class="qt" data-to="'+m.reply_to.id+'">'+esc(m.reply_to.speaker)+'：'+(m.reply_to.part?'“'+esc(m.reply_to.text)+'”':esc(m.reply_to.text))+'</div>':'';
   d.dataset.id=m.id;msgById[m.id]=m;
-  const md=cls==='ai'||cls==='human';
+  const md=cls==='ai'||cls==='human'||cls==='me';
   d.innerHTML=who+q+(m.text?'<div class="body'+(md?' md':'')+'">'+render(m.text,md)+'</div>':'')+attHtml(m.attachments)+(m.step!=null?'<button type="button" class="undo" data-step="'+m.step+'">撤回这一步</button>':'');
   if(typeof attachAgentProgress==='function')attachAgentProgress(m,d);
   if(typeof attachRoomFeedback==='function')attachRoomFeedback(m,d);
@@ -554,12 +554,15 @@ fileEl.onchange=()=>{const fs=[...fileEl.files],rid=filePickerRoom||RID;filePick
 async function send(){
   const rid=RID,original=ta.value;
   const harness=typeof window!=='undefined'&&(window.AnYHarness||window.CojamHarness);
-  const text=(harness?.composerMention ? harness.composerMention(original,S).text : original).trim();
+  let text=original.trim();
   if(!rid||sendingRooms.has(rid))return;
   if(uploads.get(rid)){if(typeof uiAlert==='function')await uiAlert('附件还在上传，稍等一下',{title:'正在上传附件'});else alert('附件还在上传，稍等一下');return}
   if(!text&&!pend.length)return;
   const atts=pend.slice(),qm=quote;
-  if(!atts.length&&typeof harness?.handleComposerSlashCommand==='function'){
+  const escapedSlash=text.startsWith('//');
+  if(escapedSlash){
+    text=text.slice(1);
+  }else if(!atts.length&&typeof harness?.handleComposerSlashCommand==='function'){
     const slashResult=await harness.handleComposerSlashCommand(text);
     if(slashResult&&slashResult.handled){
       if(slashResult.clear){

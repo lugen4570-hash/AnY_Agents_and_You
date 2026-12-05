@@ -13,20 +13,25 @@ from .member import Client, LocalExecutor, configure_state
 def main():
     import tkinter as tk
     from tkinter import ttk, filedialog, messagebox
-    state = configure_state(os.environ.get("AI_BRIDGE_MEMBER_STATE"))
+    state = configure_state(os.environ.get("ANY_MEMBER_STATE") or os.environ.get("AI_BRIDGE_MEMBER_STATE"))
     pal.prepend_member_gui_paths()
     from . import registry
     root = tk.Tk()
-    root.title("AnY · 加入会议室")
+    root.title("AnY · 加入会话")
     root.geometry("650x640")
     root.minsize(500, 530)
     frame = ttk.Frame(root, padding=24)
     frame.pack(fill="both", expand=True)
-    ttk.Label(frame, text="把这台设备的 Harness 加入会议室", font=("", 16, "bold")).pack(anchor="w")
+    ttk.Label(frame, text="把这台设备的 AI 助手加入 AnY 会话", font=("", 16, "bold")).pack(anchor="w")
     ttk.Label(frame, text="收到 @ 后自动执行并回复，同一会话的成员无需运行在同一台电脑。", wraplength=580).pack(anchor="w", pady=(8, 16))
-    server = tk.StringVar(value=os.environ.get("AI_BRIDGE_SERVER", ""))
-    key = tk.StringVar(value=os.environ.get("AI_BRIDGE_TOKEN", ""))
-    directory = tk.StringVar(value=str(Path.home()))
+    server = tk.StringVar(value=os.environ.get("ANY_SERVER") or os.environ.get("AI_BRIDGE_SERVER", ""))
+    key = tk.StringVar(value=os.environ.get("ANY_TOKEN") or os.environ.get("AI_BRIDGE_TOKEN", ""))
+    default_ws = Path.home() / "AnY-Workspace"
+    try:
+        default_ws.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        default_ws = Path.home()
+    directory = tk.StringVar(value=str(default_ws))
     agent = tk.StringVar()
     allow_work = tk.BooleanVar(value=False)
     controls: list[Any] = []
@@ -38,10 +43,10 @@ def main():
         controls.append(entry)
         return entry
 
-    field("会议室服务地址（使用可达的 HTTPS 或私有网络地址）", server)
-    field("此成员的接入密钥（在会议室服务的「接入」中生成）", key, "•")
+    field("AnY 服务地址（使用可达的 HTTPS 或私有网络地址）", server)
+    field("此成员的接入密钥（在 AnY 桌面端「接入」中生成）", key, "•")
     def import_connection():
-        path = filedialog.askopenfilename(title="导入会议室连接配置", filetypes=[("JSON", "*.json")])
+        path = filedialog.askopenfilename(title="导入 AnY 连接配置", filetypes=[("JSON", "*.json")])
         if path:
             try:
                 config = json.loads(Path(path).read_text(encoding="utf-8-sig"))
@@ -49,15 +54,15 @@ def main():
                 server.set(config["server"])
                 key.set(config["key"])
             except Exception:
-                messagebox.showerror("无法导入", "请选择会议室导出的连接配置，其中应包含 server 和 key")
-    import_button = ttk.Button(frame, text="导入会议室连接配置", command=import_connection)
+                messagebox.showerror("无法导入", "请选择 AnY 导出的连接配置，其中应包含 server 和 key")
+    import_button = ttk.Button(frame, text="导入 AnY 连接配置", command=import_connection)
     import_button.pack(anchor="e", pady=4)
     controls.append(import_button)
-    field("本机工作文件夹（不会同步另一台电脑的文件）", directory)
+    field("本机工作文件夹（建议选择独立项目目录，不会同步另一台电脑的文件）", directory)
     browse = ttk.Button(frame, text="选择工作文件夹", command=lambda: directory.set(filedialog.askdirectory() or directory.get()))
     browse.pack(anchor="e", pady=4)
     controls.append(browse)
-    ttk.Label(frame, text="本机 Harness").pack(anchor="w", pady=(8, 4))
+    ttk.Label(frame, text="本机 AI 工具（CLI / ACP）").pack(anchor="w", pady=(8, 4))
     combo = ttk.Combobox(frame, textvariable=agent, state="readonly")
     combo.pack(fill="x")
     controls.append(combo)

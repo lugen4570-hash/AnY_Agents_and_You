@@ -134,7 +134,7 @@ def login(client: LocalClient, provider: str | None) -> int:
             raise CliError("请在交互终端中输入邮箱和验证码。")
         email = input("邮箱：").strip()
         cloud(client, "email_send", consent=consent, email=email)
-        code = getpass("邮箱验证码：").strip()
+        code = input("邮箱验证码（明文输入）：").strip()
         result = cloud(client, "email_verify", consent=consent, email=email, code=code)
     else:
         result = oauth_login(client, "azure" if provider == "microsoft" else provider, consent)
@@ -169,7 +169,27 @@ def run_account(client: LocalClient, args: Namespace) -> int:
         if result.get("error") == "signed_out" and action != "logout":
             raise CliError(ERRORS["signed_out"])
         if action in ("devices", "pair"):
-            print(json.dumps(result, ensure_ascii=False))
+            if getattr(args, "json", False):
+                print(json.dumps(result, ensure_ascii=False))
+            elif action == "devices":
+                rows = result.get("devices") or []
+                limit = result.get("limit")
+                header = f"当前账号已登录设备（{len(rows)}" + (f"/{limit}" if limit else "") + " 台）："
+                print(header)
+                if not rows:
+                    print("  （暂无设备记录）")
+                for row in rows:
+                    mark = " [本机]" if row.get("current") else ""
+                    print(f"  - {row.get('name') or '未命名设备'}{mark}  ID: {row.get('id', '')}")
+            else:
+                url = result.get("url") or ""
+                code_val = result.get("code") or ""
+                if url:
+                    print(f"配对链接：{url}")
+                if code_val:
+                    print(f"配对码：{code_val}")
+                if not url and not code_val:
+                    print(json.dumps(result, ensure_ascii=False))
         else:
             print({"logout": "已退出云账号。", "rename": "设备名称已保存。", "revoke": "设备已下线。"}[action])
         return 0

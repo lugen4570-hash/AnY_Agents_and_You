@@ -346,9 +346,10 @@ class CojamCliTest(unittest.TestCase):
                     await pilot.press("tab")
                     self.assertEqual(app.composer.prompt.text, "@codex 后续")
                     self.assertEqual(app.composer.prompt.cursor_location, (0, 6))
+                    # Multi-@ completion keeps earlier @mentions intact.
                     app.composer.set_text("@codex 后续 @co")
                     await pilot.press("tab")
-                    self.assertEqual(app.composer.prompt.text, "后续 ")
+                    self.assertEqual(app.composer.prompt.text, "@codex 后续 @codex ")
                     app.composer.set_text("@co")
                     self.assertEqual(app.composer.suggestions[0].label, "@codex")
                     await pilot.press("tab")
@@ -357,6 +358,24 @@ class CojamCliTest(unittest.TestCase):
                     await pilot.press("enter")
                     await wait_for(pilot, lambda: any("收到终端消息" in line.text
                                                       for line in app.query_one(RichLog).lines))
+                # CLI approval commands (/approve, /reject) and F7/F8 shortcuts resolve pending approvals.
+                with patch.object(app, "submit") as submit:
+                    app.state.setdefault("ais", {}).setdefault("codex", {})["approval"] = {
+                        "id": "appr-1", "ai": "codex", "title": "Run pytest", "remaining": 80,
+                    }
+                    self.assertEqual(app.message_action("approve", "", "/approve"),
+                                     ("turn/approval", {"id": "appr-1", "decision": "allow"}))
+                    self.assertEqual(app.message_action("reject", "codex", "/reject codex"),
+                                     ("turn/approval", {"id": "appr-1", "decision": "deny"}))
+                    self.assertEqual(app.message_action("wrapup", "", "/wrapup"), ("wrapup", {}))
+                    app.action_approve_pending()
+                    submit.assert_called_once_with(room_path(app.room, "turn/approval"),
+                                                   {"id": "appr-1", "decision": "allow"})
+                    submit.reset_mock()
+                    app.action_reject_pending()
+                    submit.assert_called_once_with(room_path(app.room, "turn/approval"),
+                                                   {"id": "appr-1", "decision": "deny"})
+                    app.state["ais"]["codex"]["approval"] = None
                 app.composer.set_text("/handoff codex")
                 await pilot.press("enter")
                 await wait_for(pilot, lambda: any("codex resume test-session" in line.text

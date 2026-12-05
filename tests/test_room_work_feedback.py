@@ -125,12 +125,23 @@ with patch.object(R, 'ai_caller', approval_fake):
             assert time.monotonic() < end, 'approval not published'
             time.sleep(.03)
         assert waiting['title'] == 'Run a check'
+        assert isinstance(waiting.get('remaining'), int) and waiting['remaining'] > 0, waiting
+        assert waiting.get('timeout') == R.APPROVAL_TIMEOUT and waiting.get('expires_at'), waiting
         assert post('turn/approval', {'id': 'unrelated', 'decision': 'allow'})[0] == 409
         assert post('turn/approval', {'id': waiting['id'], 'decision': decision})[0] == 200
         idle()
         assert choices[-1] == result and room.api_state()['ais'][pid]['approval'] is None
         assert post('turn/approval', {'id': waiting['id'], 'decision': 'allow'})[0] == 409
     assert client.active_edits == [{'op': 'command'}]
+
+# Timeout emits an explicit system notification and auto-denies.
+with patch.object(R, 'APPROVAL_TIMEOUT', 0.25), patch.object(R, 'ai_caller', approval_fake):
+    assert post('send', {'text': 'request permission timeout'})[0] == 200
+    idle()
+    assert choices[-1] == 'reject'
+    assert room.api_state()['ais'][pid]['approval'] is None
+    assert any('已超时' in (m.get('text') or '') and '自动拒绝' in (m.get('text') or '') for m in room.messages), room.messages[-3:]
+    assert room.api_state()['wrapup_target'] == pid
 srv.shutdown()
 srv.server_close()
 '''

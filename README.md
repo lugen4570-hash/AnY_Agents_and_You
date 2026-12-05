@@ -2,7 +2,7 @@
 
 一个按项目组织会话的本地多 AI 与多人协作应用。你可以在同一个会话里与多个 AI（Claude Code、Codex、Gemini CLI、OpenCode、Cursor、Antigravity 等）以及受邀伙伴实时讨论、互相 `@` 分工，并在安全护栏下协作修改同一个项目。
 
-[新手使用说明](docs/QUICKSTART.md) · [联系人与外部接入](docs/CONTACTS.md) · [Agent 设置](docs/AGENT_SETTINGS.md) · [执行端与模型](docs/AGENT_EXECUTION.md) · [跨设备成员](docs/MEMBERS.md) · [接入新 AI](docs/PROVIDERS.md) · [macOS 说明](docs/MACOS.md)
+[新手使用说明](docs/QUICKSTART.md) · [联系人与外部接入](docs/CONTACTS.md) · [Agent 设置](docs/AGENT_SETTINGS.md) · [执行端与模型](docs/AGENT_EXECUTION.md) · [跨设备成员](docs/MEMBERS.md) · [接入新 AI](docs/PROVIDERS.md) · [macOS 说明](docs/MACOS.md) · [跨端版本兼容](docs/COMPATIBILITY.md)
 
 ## 核心特性
 
@@ -10,7 +10,7 @@
   项目绑定本地工作文件夹，下设多场独立会话；每场会话拥有独立的聊天记录、消息排队、AI 锁与原生会话，支持多场会话同时运行互不阻塞。
 - **全渠道 AI 接入与统一管理**
   - **本机 CLI / ACP 自动发现与直连**：支持 `claude`、`codex`、`gemini`、`opencode`、`crush`、`aider`、`qwen`、`cursor`、`antigravity`（`agy`）等程序，内置发现目录表与配置预置；应用内提供交互式表单，可直接修改程序位置、启动参数、默认模型与思考强度（effort）。
-  - **桌面端 MCP 待命与原生会话接管**：支持将 MCP 配置一键写入桌面 IDE / 客户端（含 `mcp-stdio` 桥接），通过 `/cojam_standby` 进入待命接单循环；支持在 CLI 与桌面端之间经过验证后交接并续接同一条原生会话。
+  - **桌面端 MCP 待命与原生会话接管**：支持将 MCP 配置一键写入桌面 IDE / 客户端（含 `mcp-stdio` 桥接），通过 `/any_standby` 进入待命接单循环；支持在 CLI 与桌面端之间经过验证后交接并续接同一条原生会话。
   - **跨设备 Harness 与 HTTP 驱动**：另一台 Windows 或 Mac 设备可运行轻量「成员连接端」，选择本机 Harness 与工作文件夹加入同一会话；自研服务可通过 `http` 驱动或带认证密钥的外部 HTTP / MCP 接口参与协作。
 - **多人协作与多设备访问**
   - **邀请其他人**：生成绑定身份的网页邀请链接或二维码（支持同局域网直连或 Tailscale / HTTPS 跨网访问），按会话精细配置读取、发言、唤起其他 AI、编辑看板、分享文件与允许干活等权限。
@@ -25,7 +25,7 @@
 
 ## 快速开始
 
-新账号仓库的安装包尚未发布，请先查看 [Releases](https://github.com/lugen4570-hash/AnY_Agents_and_You/releases)；发布前可从源码运行。官网为 https://lugen4570-hash.github.io/AnY_Agents_and_You/。
+最新安装包可在 [GitHub Releases](https://github.com/lugen4570-hash/AnY_Agents_and_You/releases) 或官网 https://lugen4570-hash.github.io/AnY_Agents_and_You/ 获取；各端形态与兼容状态见 [跨端版本兼容](docs/COMPATIBILITY.md)。
 
 ### 环境要求
 
@@ -36,7 +36,7 @@
 
 ### 启动方式
 
-- **桌面安装版 / 便携版（Windows）**：运行 Windows 安装程序后从桌面或开始菜单打开「合拍 Cojam」；便携桌面版需确保 `Cojam.exe` 与核心程序处于同目录。左下角「更新」可检查版本并下载安装程序。
+- **桌面安装版 / 便携版（Windows）**：运行 Windows 安装程序后从桌面或开始菜单打开「AnY」；便携桌面版需确保 `AnY.exe` 与核心程序处于同目录。左下角「更新」可检查版本并下载安装程序。
 - **源码后台启动（Windows）**：双击 `start.bat` 或 `open.pyw`，将在后台启动服务并自动打开 `http://127.0.0.1:8765`（关闭最后一个本机管理页面后自动退出）。
 - **源码终端运行**：
 
@@ -65,7 +65,7 @@ python desktop_launcher.py
 | 接入方式 | 操作入口 | 说明文档 |
 |---|---|---|
 | 本机 CLI / ACP | 联系人栏「管理 → 扫描」或「＋ 接入 → 连接 AI → 本机 Agent」 | [本机 Agent 发现](docs/DISCOVERY.md) · [Agent 设置](docs/AGENT_SETTINGS.md) |
-| 桌面端 MCP 待命 | 在 Agent 设置中「保存并应用 MCP 配置」，并在软件内运行 `/cojam_standby` | [执行端与模型](docs/AGENT_EXECUTION.md) |
+| 桌面端 MCP 待命 | 在 Agent 设置中「保存并应用 MCP 配置」，并在软件内运行 `/any_standby` | [执行端与模型](docs/AGENT_EXECUTION.md) |
 | 其他设备上的 Harness | 「＋ 接入 → 连接 AI → 其他设备上的 Harness」，下载成员连接端与配置 | [统一成员与跨设备协作](docs/MEMBERS.md) |
 | 自定义 HTTP / JSON 配置 | 「＋ 接入 → 连接 AI → HTTP 服务」或编写 `data/agents.d/<id>.json` | [接入新 AI 指南](docs/PROVIDERS.md) |
 | 其他用户与我的设备 | 「＋ 接入 → 邀请其他人」或「＋ 接入 → 我的设备」 | [联系人与外部接入](docs/CONTACTS.md) |

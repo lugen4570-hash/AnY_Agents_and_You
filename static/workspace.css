@@ -12,6 +12,17 @@
 #roomList .project-drop-target>.project-head{border-radius:7px;background:var(--hover);outline:2px solid currentColor;outline-offset:-2px}
 #contactList small,.contact-manage small{display:block;font-size:11px;color:var(--mut)}
 #contactList .contact-channel{padding-left:2px;color:var(--mut)}
+#contactList .contact-group-heading{display:flex;align-items:center;justify-content:space-between;padding:8px 10px 4px;font-size:11px;font-weight:600;color:var(--mut);letter-spacing:.02em}
+#contactList .contact-row.is-detected{opacity:.88}
+.member-row.is-collapsed{padding:6px 0}
+.member-ext-note{margin:2px 0 6px 24px}
+.cli-install-guide{margin:14px 0;padding:14px 16px;border:1px solid var(--line);border-radius:12px;background:var(--soft)}
+.cli-install-guide h4{margin:0 0 6px;font-size:14px}
+.cli-install-cards{display:grid;gap:10px;margin:12px 0}
+.cli-install-card{padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bar)}
+.cli-install-card-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;font-size:13px}
+.cli-install-card code{display:block;font:12px/1.5 var(--mono);padding:6px 8px;border-radius:6px;background:var(--soft);overflow-x:auto;margin-bottom:6px}
+.cli-install-card-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px}
 #rooms .rh #contactsAdd,#rooms .rh #contactsScan,#rooms .rh #connSettingsBtn,#rooms .rh #agentSettingsBtn{margin-left:0;font-size:12px;padding:2px 7px;line-height:23px}
 #rooms .rh .rh-actions{margin-left:auto;display:flex;gap:4px;align-items:center}
 #mbox:has(#discoveryModal),#mbox:has(#connSettingsModal),#mbox:has(#agentSettings),#mbox:has(#agentManager){width:700px;max-width:calc(100vw - 28px)}

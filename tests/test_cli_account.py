@@ -50,9 +50,8 @@ class CliAccountTests(unittest.TestCase):
             {"ok": True}, {"enabled": True, "email": True, "consent_version": "fixture"},
             {"ok": True}, {"signed_in": True}, {"ok": True},
         ]
-        with (patch("builtins.input", side_effect=["y", "a@example.test"]),
-              patch("bridge.cli_account.sys.stdin.isatty", return_value=True),
-              patch("bridge.cli_account.getpass", return_value="12345678")):
+        with (patch("builtins.input", side_effect=["y", "a@example.test", "12345678"]),
+              patch("bridge.cli_account.sys.stdin.isatty", return_value=True)):
             code, output, errors = self.run_any("login", "--provider", "email")
         self.assertEqual((code, errors), (0, ""))
         self.assertNotIn("12345678", output)
@@ -67,9 +66,13 @@ class CliAccountTests(unittest.TestCase):
 
     def test_devices_and_idempotent_logout(self):
         devices = {"devices": [{"id": "fixture", "name": "开发电脑"}], "limit": 3}
-        self.client.call.side_effect = [devices, CliError("signed_out", 401), CliError("signed_out", 401)]
+        self.client.call.side_effect = [devices, devices, CliError("signed_out", 401), CliError("signed_out", 401)]
         code, output, errors = self.run_any("account", "devices")
-        self.assertEqual((code, json.loads(output), errors), (0, devices, ""))
+        self.assertEqual((code, errors), (0, ""))
+        self.assertIn("开发电脑", output)
+        self.assertIn("fixture", output)
+        code, json_out, errors = self.run_any("account", "devices", "--json")
+        self.assertEqual((code, json.loads(json_out), errors), (0, devices, ""))
         code, _, errors = self.run_any("account", "devices")
         self.assertEqual(code, 1)
         self.assertIn("当前未登录", errors)

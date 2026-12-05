@@ -256,7 +256,7 @@ class WindowAndFlow(unittest.TestCase):
     def test_only_file_and_folder_pickers_are_public_to_js_bridge(self):
         api = shell_main.DesktopApi(Mock())
         api._window = Mock()
-        self.assertEqual([name for name in dir(api) if not name.startswith('_')], ['choose_agent_file', 'choose_workdir'])
+        self.assertEqual([name for name in dir(api) if not name.startswith('_')], ['choose_agent_file', 'choose_workdir', 'set_theme'])
 
     def test_agent_file_picker_returns_path_and_preserves_cancel(self):
         webview = Mock()
@@ -464,8 +464,8 @@ class TitleBarTint(unittest.TestCase):
                 return 0
 
         fake = types.SimpleNamespace(dwmapi=FakeDwm())
-        for dark, expect in ((True, {20: 1, 35: 0x0017140A, 36: 0x00E7F2F3, 34: 0x0017140A}),
-                             (False, {20: 0, 35: 0x00ECF0E6, 36: 0x002B3018, 34: 0x00ECF0E6})):
+        for dark, expect in ((True, {20: 1, 35: 0x00101112, 36: 0x00F0F3F4, 34: 0x00101112}),
+                             (False, {20: 0, 35: 0x00F0F3F4, 36: 0x00191B1C, 34: 0x00F0F3F4})):
             seen[:] = []
             with patch.object(shell_main, "_window_hwnd", return_value=1234), \
                     patch.object(shell_main, "_system_dark", return_value=dark), \

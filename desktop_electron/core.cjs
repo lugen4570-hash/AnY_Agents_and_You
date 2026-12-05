@@ -41,9 +41,9 @@ function samePath(left, right) {
   catch { return false; }
 }
 
-function coreEnvironment(app, location) {
+function coreEnvironment(app, location, port) {
   const env = { ...process.env, ROUNDTABLE_NO_BROWSER: '1', ROUNDTABLE_OWNER_LIFECYCLE: '1',
-    ROUNDTABLE_LOG_DIR: location.data };
+    ROUNDTABLE_LOG_DIR: location.data, ROUNDTABLE_PORT: String(port) };
   if (app.isPackaged) env.ROUNDTABLE_CORE_BOOT_LOG = '1';
   if (process.platform === 'darwin') {
     const home = app.getPath('home');
@@ -60,12 +60,18 @@ function coreEnvironment(app, location) {
 
 function createCore(app) {
   const location = locateCore(app);
-  const port = Number(process.env.ROUNDTABLE_PORT || '8765');
-  if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error('AnY 本机端口无效。');
-  const origin = `http://127.0.0.1:${port}`;
+  const basePort = Number(process.env.ROUNDTABLE_PORT || '8765');
+  if (!Number.isInteger(basePort) || basePort < 1 || basePort > 65535) throw Error('AnY 本机端口无效。');
+  let port = basePort;
+  let origin = `http://127.0.0.1:${port}`;
   let token = '';
   let child;
   let childError;
+
+  function setPort(nextPort) {
+    port = nextPort;
+    origin = `http://127.0.0.1:${port}`;
+  }
 
   function request(route, options = {}) {
     // Assign pathname/search independently so a route can never replace the core origin.
@@ -84,12 +90,41 @@ function createCore(app) {
       response = await request('/api/server/info', { signal: AbortSignal.timeout(750) });
     } catch (error) {
       if (error.message === 'net::ERR_CONNECTION_REFUSED' || (starting && error.name === 'TimeoutError')) return null;
-      throw Error(`无法连接本机端口 ${port}，请检查是否被其他程序占用。`);
+      const err = Error(`无法连接本机端口 ${port}，请检查是否被其他程序占用。`);
+      err.portOccupied = true;
+      throw err;
     }
-    if (!response.ok) throw Error(`本机端口 ${port} 已被其他程序占用。`);
+    if (!response.ok) {
+      const err = Error(`本机端口 ${port} 已被其他程序占用。`);
+      err.portOccupied = true;
+      throw err;
+    }
     const info = await response.json().catch(() => null);
-    if (info?.app !== 'AI Bridge') throw Error(`本机端口 ${port} 已被其他程序占用。`);
+    if (info?.app !== 'AI Bridge') {
+      const err = Error(`本机端口 ${port} 已被其他程序占用。`);
+      err.portOccupied = true;
+      throw err;
+    }
     return info;
+  }
+
+  async function pickAvailablePort() {
+    const maxAttempts = 35;
+    for (let offset = 0; offset < maxAttempts; offset++) {
+      const candidate = basePort + offset;
+      if (candidate > 65535) break;
+      setPort(candidate);
+      try {
+        const info = await identity();
+        if (!info) return null;
+        return info;
+      } catch (error) {
+        if (error && error.portOccupied) continue;
+        throw error;
+      }
+    }
+    setPort(basePort);
+    throw Error(`本机端口 ${basePort}-${Math.min(65535, basePort + maxAttempts - 1)} 均已被占用，请释放端口后重试。`);
   }
 
   async function connect() {
@@ -97,13 +132,13 @@ function createCore(app) {
     const versionText = fs.readFileSync(location.versionFile, 'utf8');
     const version = /^VERSION\s*=\s*"([^"]+)"/m.exec(versionText)?.[1];
     const revision = Number(/^API_REVISION\s*=\s*(\d+)/m.exec(versionText)?.[1]);
-    let info = await identity();
+    let info = await pickAvailablePort();
     if (!info) {
       if (!child) {
         childError = null;
         child = spawn(location.executable, location.args, {
           cwd: location.cwd, windowsHide: true, stdio: 'ignore',
-          env: coreEnvironment(app, location),
+          env: coreEnvironment(app, location, port),
         });
         child.once('error', error => { childError = error; child = null; });
         child.once('exit', (code, signal) => {
@@ -143,7 +178,12 @@ function createCore(app) {
     if (!response.ok) throw Error('无法连接本机核心，请重试。');
   }
 
-  return { connect, lease, request, origin, log: path.join(location.data, 'bridge.log') };
+  return {
+    connect, lease, request,
+    get origin() { return origin; },
+    get port() { return port; },
+    log: path.join(location.data, 'bridge.log'),
+  };
 }
 
 module.exports = { createCore };

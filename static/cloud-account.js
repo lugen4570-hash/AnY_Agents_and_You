@@ -58,15 +58,30 @@
     if (currentView()) render();
   }
 
+  function accountDisplayLabel() {
+    if (!session) return '本机用户';
+    const raw = session.email || session.display_name || session.name || session.phone || session.account_label || '';
+    const cleaned = String(raw).trim();
+    return cleaned || 'AnY 账号';
+  }
+
   function updateAccountMenu() {
     const entry = document.getElementById('openCloudAccountBtn');
     if (!entry) return;
     entry.hidden = !caps?.enabled;
     if (!caps?.enabled) return;
     const active = Boolean(session);
+    const label = accountDisplayLabel();
     entry.textContent = active ? '账号与同步' : '登录 AnY 账号';
-    document.getElementById('accountName').textContent = active ? 'AnY 账号' : '本机用户';
-    document.getElementById('accountAvatar').textContent = active ? 'A' : '本';
+    const nameEl = document.getElementById('accountName');
+    const avatarEl = document.getElementById('accountAvatar');
+    if (nameEl) {
+      nameEl.textContent = label;
+      nameEl.title = active ? ('当前云账号：' + label) : '未登录云账号（本地协作模式）';
+    }
+    if (avatarEl) {
+      avatarEl.textContent = active ? (label.slice(0, 1).toUpperCase() || 'A') : '本';
+    }
   }
 
   async function api(action, data = {}) {
@@ -219,10 +234,33 @@
   }
 
   function permission() {
-    if (!pane.querySelector('[data-consent]')?.checked) {
-      say('请先阅读并勾选用户协议和隐私政策，再继续登录。');
-      pane.querySelector('[data-consent]')?.focus();
+    const checkbox = pane.querySelector('[data-consent]');
+    if (!checkbox?.checked) {
+      const msg = '请先阅读并勾选用户协议和隐私政策，再继续登录。';
+      say(msg);
+      const label = checkbox?.closest('.cloud-consent');
+      if (label) {
+        label.style.outline = '2px solid var(--danger, #d94e28)';
+        label.style.borderRadius = '6px';
+        label.style.padding = '4px 6px';
+        let tip = label.parentElement?.querySelector('.cloud-consent-warn');
+        if (!tip) {
+          tip = document.createElement('p');
+          tip.className = 'hint cloud-consent-warn';
+          tip.style.color = 'var(--danger, #d94e28)';
+          tip.style.margin = '4px 0 8px';
+          label.after(tip);
+        }
+        tip.textContent = msg;
+        if (typeof label.scrollIntoView === 'function') label.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      }
+      checkbox?.focus();
       return null;
+    }
+    const label = checkbox.closest('.cloud-consent');
+    if (label) {
+      label.style.outline = '';
+      label.parentElement?.querySelector('.cloud-consent-warn')?.remove();
     }
     return { consent: caps.consent_version };
   }
@@ -451,6 +489,10 @@
         remove.textContent = '下线';
         remove.setAttribute('aria-label', '下线 ' + row.name);
         remove.onclick = async () => {
+          const ok = typeof window.uiConfirm === 'function'
+            ? await window.uiConfirm('下线设备「' + row.name + '」后，该设备需要重新登录云账号才能继续同步偏好。确定下线？', { title: '下线云账号设备', confirmText: '确认下线', danger: true })
+            : true;
+          if (!ok) return;
           remove.disabled = true;
           const result = await api('revoke', { id: row.id });
           if (result.ok) {
@@ -522,7 +564,7 @@
     }
     if (session) {
       pane.innerHTML = (caps.test ? '<p class="hint">测试环境</p>' : '')
-        + '<section class="settings-group"><h4>我的设备</h4><p class="hint" data-device-limit></p>'
+        + '<section class="settings-group"><h4>云账号同步设备</h4><p class="hint">仅用于多设备登录同一云账号与同步偏好；如需用手机远程访问本机工作区，请前往「个人设置 → 本机直连设备」生成主机链接。</p><p class="hint" data-device-limit></p>'
         + (caps.pairing ? '<div class="cloud-actions"><button type="button" data-pair-create>添加设备</button>'
           + '<button type="button" data-refresh-devices>刷新设备列表</button></div><div class="cloud-pairing" data-pair-output></div>' : '')
         + '<form class="cloud-actions" data-device-name><label>此设备名称<input name="name" maxlength="60" required></label>'

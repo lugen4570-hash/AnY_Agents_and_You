@@ -146,12 +146,16 @@ assert.equal(toCodex.readonly, false);
 assert.equal(toCodex.pending, true);
 assert.equal(toCodex.label, 'Codex · gpt-5.4 · high');
 
-// Replacing or cancelling a recipient preserves the draft.
+// Multi-@ mentions are preserved; clicking a quick chip appends or toggles without wiping earlier @mentions.
 assert.equal(h.composerMention('请检查', state, 'codex').text, '@codex 请检查');
 assert.equal(h.composerMention('@codex 请检查', state, 'codex').text, '请检查');
-assert.equal(h.composerMention('@codex 请检查', state, 'antigravity').text, '@antigravity 请检查');
-assert.equal(h.composerMention('@codex @codex 请检查', state).text, '请检查');
-assert.equal(h.resolveComposerTarget('@codex @antigravity 请检查', state).aiId, 'antigravity');
+assert.equal(h.composerMention('@codex 请检查', state, 'antigravity').text, '@codex @antigravity 请检查');
+assert.equal(h.composerMention('@codex @antigravity 请检查', state, 'codex').text, '@antigravity 请检查');
+assert.equal(h.composerMention('@codex @antigravity 请检查', state).text, '@codex @antigravity 请检查');
+assert.deepEqual(h.composerMention('@codex @antigravity 请检查', state).mentions, ['codex', 'antigravity']);
+assert.equal(h.resolveComposerTarget('@codex @antigravity 请检查', state).mode, 'multi');
+assert.deepEqual(h.resolveComposerTarget('@codex @antigravity 请检查', state).aiIds, ['codex', 'antigravity']);
+assert.equal(h.resolveComposerTarget('@codex @antigravity 请检查', state).explicit, true);
 assert.deepEqual(h.resolveComposerTarget('@用户 请检查', state).aiIds, []);
 
 // 3. Explicit @antigravity (desktop) shows read-only reported model
@@ -407,9 +411,16 @@ assert.equal(exact.items[0].detail, 'timed out');
 assert.equal(h.buildVerificationTrackerState(twoAiState, [], [], { ...tracker, dismissed: true }).active, false);
 assert.equal(h.buildVerificationTrackerState({ ...twoAiState, meeting: 'm2' }, [], [], tracker).active, false);
 
-// 6. Empty rooms must not auto-inject onboarding into #feed; tutorial lives in Settings
+// 6. Empty rooms must not auto-inject onboarding into #feed; tutorial lives in Settings,
+// while #greet (without hardcoded hidden) and #greetGuide provide clean empty-state entry points.
+const indexHtml = require('fs').readFileSync('index.html', 'utf8');
+assert.match(indexHtml, /<div id="greet">/, '#greet must not hardcode hidden attribute');
+assert.match(indexHtml, /id="greetGuide"/, '#greetGuide must exist inside #greet');
 const harnessSrc = require('fs').readFileSync('static/harness-ui.js', 'utf8');
 assert.ok(!/syncEmptyRoomOnboarding\s*\(\)/.test(harnessSrc), 'empty rooms must not auto-render onboarding');
+assert.match(harnessSrc, /function syncEmptyGreetGuide\(/);
+assert.match(harnessSrc, /updateApprovalCountdowns/);
+assert.doesNotMatch(harnessSrc, /window\.confirm\(/);
 assert.match(harnessSrc, /'tutorial',\s*t\('settings\.tutorial'\)/);
 assert.doesNotMatch(harnessSrc, /'默认模型'/);
 assert.match(harnessSrc, /<option value="">跟随接入设置<\/option>/);

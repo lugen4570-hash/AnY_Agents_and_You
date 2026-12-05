@@ -29,7 +29,7 @@ from .terminal_brand import (
     AGENT_FALLBACKS, CORAL, GOLD, INK, MINT, MUTED_TEXT,
     PAPER, RAISED, RED, SILVER, TERMINAL_THEME, Splash, WelcomeMark, splash_enabled,
 )
-from .terminal_input import COMMANDS, Completion, Composer, composer_mention, plain
+from .terminal_input import COMMANDS, Completion, Composer, composer_mention, plain, resolve_command_name
 from .version import CLI_VERSION
 
 
@@ -110,6 +110,11 @@ def transcript_entry(message, agents, colors, members):
     time_str = plain(message.get("time") or "")
     if speaker == "系统":
         text = plain(message.get("text") or "系统通知")
+        if message.get("approval"):
+            body_items = _message_body_items(message, markdown=False)
+            body_items.append(Text("→ 输入 /approve 批准（F7）或 /reject 拒绝（F8）", style=f"bold {CORAL}"))
+            header = Text.assemble(("─ 系统 · 等待确认", f"bold {CORAL}"), (f"  {time_str}" if time_str else "", f"dim {MUTED_TEXT}"))
+            return Padding(Group(header, *(Padding(item, (0, 0, 0, 2)) for item in body_items)), (0, 2, 1, 2))
         if "\n" not in text and len(text) <= 44 and not message.get("attachments") and not message.get("reply_to"):
             return Padding(Rule(f" ─ 系统 · {text} ", style=f"dim {MUTED_TEXT}", characters="─"), (0, 2, 1, 2))
         body_items = _message_body_items(message, markdown=False)
@@ -438,6 +443,7 @@ class AnYTerminal(App):
         Binding("right", "switch_to_chat", show=False),
         Binding("ctrl+n", "new_room", show=False), Binding("ctrl+l", "compose_message", show=False),
         Binding("escape", "interrupt", show=False), Binding("f1", "help", show=False),
+        Binding("f7", "approve_pending", show=False), Binding("f8", "reject_pending", show=False),
     ]
     CSS = """
     #layout { height: 1fr; }
@@ -527,6 +533,8 @@ class AnYTerminal(App):
         self.drafts: dict[str | None, str] = {}
         self.discovered: dict[str, str] = {}
         self._transcript_items: list[Any] = []
+        self._transcript_records: list[dict[str, Any] | None] = []
+        self._recalled_ids: set[int] = set()
         self._transcript_width: int | None = None
         self.splash_active = False
         self.updating_cli = False
@@ -709,9 +717,51 @@ class AnYTerminal(App):
         if self.room is None:
             self.notify("↑↓ 选择会话，Enter / → 打开；Ctrl+R 搜索，Ctrl+N 新建，F4 打开账号。", timeout=6)
             return
-        self.write("输入 / 查看命令，输入 @ 选择成员。Tab 切换看板，有候选时补全，↑↓ 浏览候选或历史，Ctrl+R 搜索会话。\n"
-                   "空输入框按 ← 返回会话列表（会话列表按 → 进入会话）。Enter 发送，Shift+Enter 或 Alt+Enter 换行。生成中按 Esc 停止。", "cyan")
+        self.write("输入 / 查看命令，输入 @ 选择成员（支持同时 @ 多位）。Tab 切换看板，有候选时补全，↑↓ 浏览候选或历史，Ctrl+R 搜索会话。\n"
+                   "空输入框按 ← 返回会话列表（会话列表按 → 进入会话）。Enter 发送，Shift+Enter 或 Alt+Enter 换行。生成中按 Esc 停止。\n"
+                   "等待工具确认时可按 F7 批准、F8 拒绝，或输入 /approve [成员] / /reject [成员]。", "cyan")
         self.write("\n".join(f"/{name} {spec.arguments}  {spec.description}" for name, spec in COMMANDS.items()))
+
+    def _pending_approvals(self):
+        pending = []
+        for member in self.state.get("participants", []):
+            approval = (self.state.get("ais") or {}).get(member, {}).get("approval")
+            if isinstance(approval, dict) and approval.get("id"):
+                pending.append((member, approval))
+        return pending
+
+    def _resolve_approval_target(self, argument, command):
+        pending = self._pending_approvals()
+        if not pending:
+            raise CliError("当前没有等待确认的操作。")
+        target = argument.strip().lstrip("@")
+        if not target:
+            if len(pending) == 1:
+                return pending[0]
+            names = "、".join(member for member, _ in pending)
+            raise CliError(f"有多个成员等待确认（{names}），请指定：/{command} 成员ID")
+        for member, approval in pending:
+            if member.casefold() == target.casefold():
+                return member, approval
+        names = "、".join(member for member, _ in pending)
+        raise CliError(f"{target} 当前没有等待确认的操作（等待中：{names}）。")
+
+    def _trigger_approval_shortcut(self, decision):
+        if self.room is None or self.sending:
+            return
+        command = "approve" if decision == "allow" else "reject"
+        try:
+            _, approval = self._resolve_approval_target("", command)
+        except CliError as error:
+            self.notify(str(error), severity="warning")
+            return
+        self.submit(room_path(self.room, "turn/approval"), {"id": approval["id"], "decision": decision})
+
+    def action_approve_pending(self):
+        self._trigger_approval_shortcut("allow")
+
+    def action_reject_pending(self):
+        self._trigger_approval_shortcut("deny")
 
     @on(Button.Pressed, "#terminal-account")
     def action_account(self):
@@ -799,15 +849,38 @@ class AnYTerminal(App):
             raise CliError("未找到对应的本机程序或接入方式，请用 /scan 查看可用接入。")
         return await self.request("/api/discovery/connect", {"id": pid, "via": via})
 
-    def _append_transcript(self, item, *, scroll_end=None):
+    def _append_transcript(self, item, *, scroll_end=None, message=None):
         self._transcript_items.append(item)
+        self._transcript_records.append(dict(message) if isinstance(message, dict) else None)
         if len(self._transcript_items) > 1000:
             del self._transcript_items[:-1000]
+            del self._transcript_records[:-1000]
         log = self.query_one("#transcript", RichLog)
         width = log.scrollable_content_region.width
         if width > 0:
             self._transcript_width = width
         log.write(item, expand=True, scroll_end=scroll_end)
+
+    def _rebuild_transcript(self, *, force_width=False):
+        log = self.query_one("#transcript", RichLog)
+        follow = log.is_vertical_scroll_end
+        max_y = getattr(log, "max_scroll_y", 0) or 0
+        ratio = (log.scroll_y / max_y) if (not follow and max_y > 0) else None
+        if force_width:
+            width = log.scrollable_content_region.width
+            if width > 0:
+                self._transcript_width = width
+        log.clear()
+        for item in self._transcript_items:
+            log.write(item, expand=True, scroll_end=False)
+        if follow:
+            log.scroll_end(animate=False)
+        elif ratio is not None:
+            def _restore_scroll():
+                new_max = getattr(log, "max_scroll_y", 0) or 0
+                if new_max > 0:
+                    log.scroll_to(y=ratio * new_max, animate=False)
+            self.call_after_refresh(_restore_scroll)
 
     def _sync_transcript_width(self):
         if self.room is None or (self.show_details and self.size.width < 100) or not self._transcript_items:
@@ -816,13 +889,7 @@ class AnYTerminal(App):
         width = log.scrollable_content_region.width
         if width <= 0 or width == self._transcript_width:
             return
-        follow = log.is_vertical_scroll_end
-        self._transcript_width = width
-        log.clear()
-        for item in self._transcript_items:
-            log.write(item, expand=True, scroll_end=False)
-        if follow:
-            log.scroll_end(animate=False)
+        self._rebuild_transcript(force_width=True)
 
     def write(self, value, style=None):
         log = self.query_one("#transcript", RichLog)
@@ -843,6 +910,8 @@ class AnYTerminal(App):
         self.cursor = 0
         self.state = {}
         self._transcript_items.clear()
+        self._transcript_records.clear()
+        self._recalled_ids.clear()
         self._transcript_width = None
         self.query_one("#transcript", RichLog).clear()
         title = next((item["title"] for item in self.rooms if item["id"] == room), room)
@@ -954,8 +1023,25 @@ class AnYTerminal(App):
         )
 
         details = Text()
+        pending_approvals = self._pending_approvals()
+        first_section = True
+        if pending_approvals:
+            append_details_header(details, "等待确认", CORAL, count=len(pending_approvals), first=True)
+            first_section = False
+            for idx, (member, approval) in enumerate(pending_approvals):
+                if idx:
+                    details.append("\n")
+                rem = approval.get("remaining")
+                rem_tag = f"（约 {rem}s）" if isinstance(rem, int) else ""
+                _append_wrapped_row(
+                    details, "  ! ", f"bold {CORAL}",
+                    f"{names.get(member, member)}：{approval.get('title', '')}{rem_tag}", PAPER,
+                    cont_indent="    ",
+                )
+            details.append("\n  F7 或 /approve 批准 · F8 或 /reject 拒绝", style=f"bold {CORAL}")
+
         # 1. 会议目标
-        append_details_header(details, "会议目标", SILVER, first=True)
+        append_details_header(details, "会议目标", SILVER, first=first_section)
         announcement = (state.get("announcement") or "").strip()
         if announcement:
             _append_wrapped_row(details, "  ▌ ", f"bold {SILVER}", announcement, f"bold {PAPER}", cont_indent="  ▌ ")
@@ -1045,6 +1131,11 @@ class AnYTerminal(App):
 
         self.query_one("#details", Static).update(details)
         live = [f"{name} · {entry['text']}" for name, entry in state.get("live", {}).items() if entry.get("text")]
+        if pending_approvals:
+            for member, approval in reversed(pending_approvals):
+                rem = approval.get("remaining")
+                rem_tag = f" · 剩 {rem}s" if isinstance(rem, int) else ""
+                live.insert(0, f"等待确认 · {names.get(member, member)}：{approval.get('title', '')}{rem_tag}（F7 /approve 批准 · F8 /reject 拒绝）")
         if debate_state in ("running", "summarizing"):
             stage = "总结中" if debate_state == "summarizing" else f"第 {debate.get('completed_rounds', 0) + 1} 轮"
             speaker = debate.get("speaker") or ""
@@ -1058,8 +1149,8 @@ class AnYTerminal(App):
                        if member in running and state["live"][member].get("text")),
                       running[0] if running else None)
         self.query_one(ReplyActivity).show(
-            live, color=GOLD if active else None,
-            leading=bool(running or state.get("queued")),
+            live, color=CORAL if pending_approvals else (GOLD if active else None),
+            leading=bool(pending_approvals or running or state.get("queued")),
         )
         self.composer.refresh_completion()
 
@@ -1068,6 +1159,8 @@ class AnYTerminal(App):
         if batch["next"] < self.cursor:
             self.cursor = 0
             self._transcript_items.clear()
+            self._transcript_records.clear()
+            self._recalled_ids.clear()
             log.clear()
             self.composer.history.clear()
             return
@@ -1075,6 +1168,20 @@ class AnYTerminal(App):
         colors = agent_colors(self.state)
         agents = {agent["id"]: agent for agent in self.state.get("agents", [])}
         members = self.state.get("members") or {}
+        recalled_set = {int(mid) for mid in (batch.get("recalled") or []) if isinstance(mid, int) or str(mid).isdigit()}
+        newly_recalled = recalled_set - self._recalled_ids
+        if newly_recalled:
+            self._recalled_ids.update(newly_recalled)
+            changed = False
+            for idx, rec in enumerate(self._transcript_records):
+                if rec and rec.get("id") in newly_recalled and not rec.get("recalled"):
+                    rec["recalled"] = True
+                    rec["text"] = "消息已撤回"
+                    rec["attachments"] = []
+                    self._transcript_items[idx] = transcript_entry(rec, agents, colors, members)
+                    changed = True
+            if changed:
+                self._rebuild_transcript()
         for message in batch["messages"]:
             if message.get("quiet"):
                 continue
@@ -1084,7 +1191,9 @@ class AnYTerminal(App):
                 self.composer.history.append(text)
                 if len(self.composer.history) > 50:
                     del self.composer.history[0]
-            self._append_transcript(transcript_entry(message, agents, colors, members), scroll_end=False)
+            if message.get("id") in self._recalled_ids:
+                message = {**message, "recalled": True, "text": "消息已撤回", "attachments": []}
+            self._append_transcript(transcript_entry(message, agents, colors, members), scroll_end=False, message=message)
         if follow and batch["messages"]:
             log.scroll_end(animate=False)
         self.cursor = batch["next"]
@@ -1189,8 +1298,10 @@ class AnYTerminal(App):
             if command == "invite":
                 return {row["id"]: row["label"] for row in self.state.get("agents", [])
                         if row["enabled"] and row["id"] not in participants}, ""
-            if command in ("handoff", "return", "stop", "compact"):
+            if command in ("handoff", "return", "stop", "compact", "skills"):
                 return participants, ""
+            if command in ("approve", "reject"):
+                return {member: approval.get("title", "等待确认") for member, approval in self._pending_approvals()}, ""
             if command == "done":
                 return {str(row["id"]): row["text"] for row in self.state.get("board", [])
                         if row["kind"] == "todo" and not row["done"]}, ""
@@ -1206,13 +1317,13 @@ class AnYTerminal(App):
             value = value[1:]
         elif value.startswith("/"):
             parts = value[1:].split(maxsplit=1)
-            command = parts[0].lower() if parts else ""
+            command = resolve_command_name(parts[0]) if parts else ""
             argument = parts[1] if len(parts) == 2 else ""
             if command not in COMMANDS:
                 self.notify("没有这个命令。输入 / 查看候选，发送以 / 开头的文字时用 //。", severity="warning")
                 return
         if not command:
-            value = composer_mention(value, self.state.get("participants", [])).strip()
+            value = value.strip()
             if not value:
                 return
         local = {"help": self.action_help, "new": self.action_new_room, "resume": self.action_resume,
@@ -1256,6 +1367,10 @@ class AnYTerminal(App):
         if command in ("debate", "debate-continue"):
             self.open_debate(argument, resume=command == "debate-continue")
             return
+        if command == "skills":
+            self.composer.set_text("")
+            self.show_skills(argument.strip().lstrip("@"))
+            return
         if command == "model" and len(argument.split()) < 2:
             self.composer.set_text("/model " + (argument + " " if argument else ""))
             if not self.composer.menu.display:
@@ -1272,6 +1387,23 @@ class AnYTerminal(App):
     def show_status(self):
         if self.room:
             self.set_details(True)
+
+    def show_skills(self, target=""):
+        if not self.room:
+            return
+        ais = self.state.get("ais") or {}
+        targets = [target] if target and target in ais else list(ais.keys())
+        if not targets:
+            self.write("当前会话暂无 AI 成员。", MUTED_TEXT)
+            return
+        lines = []
+        for ai in targets:
+            tools = (ais.get(ai) or {}).get("tools") or {}
+            mcp_n = tools.get("mcp", 0)
+            plug_n = tools.get("plugins", 0)
+            skill_n = tools.get("skills", 0)
+            lines.append(f"@{ai} · MCP {mcp_n} · 插件 {plug_n} · 技能 {skill_n}")
+        self.write("当前会话已启用扩展概览：\n" + "\n".join(lines), SILVER)
 
     def open_debate(self, topic, *, resume=False):
         previous = self.state.get("debate") if resume else None
@@ -1303,6 +1435,40 @@ class AnYTerminal(App):
             return "debate/finish", {}
         if command in ("stop", "compact"):
             return command, {"ai": argument}
+        if command in ("approve", "reject"):
+            _, approval = self._resolve_approval_target(argument, command)
+            return "turn/approval", {"id": approval["id"], "decision": "allow" if command == "approve" else "deny"}
+        if command == "wrapup":
+            return "wrapup", {}
+        if command == "rename":
+            title = argument.strip()
+            if not title:
+                raise CliError("用法 /rename 新会话名称")
+            return "rename", {"title": title}
+        if command == "undo":
+            undone = set(self.state.get("steps_undone") or [])
+            steps = [s for s in (self.state.get("steps") or []) if s.get("seq") not in undone]
+            if argument.strip():
+                if not argument.strip().isdecimal():
+                    raise CliError("用法 /undo [步骤编号]")
+                seq = int(argument.strip())
+            elif steps:
+                seq = int(steps[-1]["seq"])
+            else:
+                raise CliError("当前会话暂无可撤回的文件修改步骤。")
+            return "undo", {"step": seq}
+        if command == "recall":
+            if argument.strip():
+                if not argument.strip().isdecimal():
+                    raise CliError("用法 /recall [消息ID]")
+                mid = int(argument.strip())
+            else:
+                mine = [rec for rec in reversed(self._transcript_records)
+                        if rec and rec.get("speaker") == "你" and not rec.get("recalled") and rec.get("id") is not None]
+                if not mine:
+                    raise CliError("当前没有可撤回的发言。")
+                mid = int(mine[0]["id"])
+            return "recall", {"id": mid}
         if command in ("handoff", "return"):
             if not argument:
                 raise CliError(f"用法 /{command} 成员ID")

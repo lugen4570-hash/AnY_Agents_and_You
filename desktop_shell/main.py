@@ -91,10 +91,10 @@ def _window_hwnd():
     return found[0] if found else None
 
 
-def tint_title_bar(_window=None):
+def tint_title_bar(_window=None, dark=None):
     """Windows 11：标题栏 / 边框 / 标题文字染成与应用一致的深浅主题色。
 
-    与 index.html 的 --bar/--fg/--line 一一对应；旧系统不支持这些属性时静默忽略。
+    与当前暖白 / 暖灰界面配色保持一致；旧系统不支持这些属性时静默忽略。
     """
     if sys.platform != "win32":
         return
@@ -102,17 +102,17 @@ def tint_title_bar(_window=None):
         hwnd = _window_hwnd()
         if not hwnd:
             return
-        dark = _system_dark()
+        is_dark = _system_dark() if dark is None else bool(dark)
         dwm = ctypes.windll.dwmapi
 
         def paint(attribute, value):
             dwm.DwmSetWindowAttribute(hwnd, attribute, ctypes.byref(value), 4)
 
-        paint(20, ctypes.c_uint(1 if dark else 0))             # 深色标题按钮
-        chrome = _colorref("#0a1417" if dark else "#e6f0ec")
-        paint(35, chrome)                                      # 标题栏 = --chrome
-        paint(36, _colorref("#f3f2e7" if dark else "#18302b")) # 标题文字 = --fg
-        paint(34, chrome)                                      # 窗口边框 = --chrome
+        paint(20, ctypes.c_uint(1 if is_dark else 0))          # 深色标题按钮
+        chrome = _colorref("#121110" if is_dark else "#f4f3f0")
+        paint(35, chrome)                                      # 标题栏
+        paint(36, _colorref("#f4f3f0" if is_dark else "#1c1b19"))  # 标题文字
+        paint(34, chrome)                                      # 窗口边框
     except Exception:
         pass
 
@@ -141,6 +141,10 @@ class DesktopApi:
         result = self._window.create_file_dialog(dialog, allow_multiple=False)
         return str(result[0]) if result else None
 
+    def set_theme(self, mode):
+        tint_title_bar(self._window, dark=(str(mode or "").lower() == "dark"))
+        return True
+
 
 def open_window(url, on_closing, module=None):
     webview = module or __import__("webview")
@@ -150,9 +154,10 @@ def open_window(url, on_closing, module=None):
     if isinstance(settings, dict) and "OPEN_EXTERNAL_LINKS_IN_BROWSER" in settings:
         settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = True
     api = DesktopApi(webview)
+    initial_bg = "#121110" if _system_dark() else "#f4f3f0"
     window = webview.create_window(
         TITLE, url, width=1280, height=860, min_size=(960, 640),
-        js_api=api, background_color="#070a0f", text_select=True,
+        js_api=api, background_color=initial_bg, text_select=True,
     )
     api._window = window
     window.events.closing += on_closing
@@ -170,22 +175,31 @@ def open_window(url, on_closing, module=None):
 
 
 def main():
-    base = base_url()
+    start_port = int(os.environ.get("ROUNDTABLE_PORT", "8765") or "8765")
     core = backend.find_core()
     if core is None:
         detail = ("请重新构建或解压完整的 AnY.app。" if sys.platform == "darwin"
                   else "请确认应用包完整；Windows 版需要把 AnY.exe 和 AnYCore.exe 放在同一个文件夹里。")
         show_error("找不到 AnY 后台。" + detail)
         return 2
-    state, info = backend.probe(base)
+    base, state, info, chosen_port = base_url(), "foreign", None, start_port
+    for offset in range(35):
+        candidate_port = start_port + offset
+        if candidate_port > 65535:
+            break
+        candidate_base = "http://127.0.0.1:%d" % candidate_port
+        cand_state, cand_info = backend.probe(candidate_base)
+        if cand_state in ("any", "free"):
+            base, state, info, chosen_port = candidate_base, cand_state, cand_info, candidate_port
+            break
     if state in ("foreign", "timeout"):
-        show_error("端口 %s 被其他程序占用，AnY 无法启动。" % os.environ.get("ROUNDTABLE_PORT", "8765"))
+        show_error("端口 %s 及邻近端口均被其他程序占用，AnY 无法启动。" % start_port)
         return 2
     proc = None
     if state != "any":
         command, cwd = core
         try:
-            proc = backend.spawn_core(command, cwd)
+            proc = backend.spawn_core(command, cwd) if chosen_port == start_port else backend.spawn_core(command, cwd, port=chosen_port)
         except OSError as error:
             show_error("AnY 后台没有启动成功。\n%s" % error)
             return 2

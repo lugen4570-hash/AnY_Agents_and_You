@@ -1,13 +1,35 @@
-let polling=null, roomViewGeneration=0, recallCount=0;   // 渲染时也保持单次轮询，切换会话后丢弃旧批次
+let polling=null, roomViewGeneration=0, recallCount=0, connFailCount=0, lastStateSyncAt=0;   // 渲染时也保持单次轮询，切换会话后丢弃旧批次
+function syncConnectionBanner(failed){
+  const banner=document.getElementById('connBanner');
+  if(!banner)return;
+  if(failed){
+    connFailCount++;
+    if(connFailCount>=2)banner.hidden=false;
+  }else{
+    const wasDown=connFailCount>=2;
+    connFailCount=0;
+    banner.hidden=true;
+    if(wasDown&&RID)loadState();
+  }
+}
+const connRetryBtn=document.getElementById('connRetry');
+if(connRetryBtn)connRetryBtn.onclick=async()=>{
+  connRetryBtn.disabled=true;
+  try{if(RID){await loadState();await poll();}await pollRooms();}
+  finally{connRetryBtn.disabled=false;}
+};
 async function poll(){
   if(!RID||(polling&&polling.rid===RID&&polling.generation===roomViewGeneration))return;
   const rid=RID, generation=roomViewGeneration, request={rid,generation};polling=request;
+  let needStateSync=false, hadError=false;
   try{
     if(!S)await loadState();if(rid!==RID||generation!==roomViewGeneration)return;
-    const r=await fetch(api('messages')+'?since='+since,{cache:'no-store'});
+    const r=await fetch(api('messages')+'?since='+since+'&live=1',{cache:'no-store'});
     if(r.status===404){if(rid!==RID||generation!==roomViewGeneration)return;if(polling===request)polling=null;return roomGone()}
+    if(r.ok===false||(typeof r.status==='number'&&r.status>=400))throw new Error('HTTP '+r.status);
     const j=await r.json();
     if(rid!==RID||generation!==roomViewGeneration)return;
+    if(typeof syncConnectionBanner==='function')syncConnectionBanner(false);
     if(j.meeting!==curMeeting){curMeeting=j.meeting;feed.innerHTML='';if(since!==0||j.messages.length<j.next){since=0;if(polling===request)polling=null;return poll()}}
     const atBottom=feed.scrollHeight-feed.scrollTop-feed.clientHeight<60;
     for(let i=0;i<j.messages.length;i++){
@@ -15,20 +37,42 @@ async function poll(){
       add(j.messages[i]);
       if((i+1)%20===0&&i+1<j.messages.length)await new Promise(resolve=>setTimeout(resolve,0));
     }
+    const prevRecall=recallCount;
     if((j.recalled?.length||0)!==recallCount){recallCount=j.recalled?.length||0;applyMessageRecalls(j.recalled)}
     syncUndo();since=j.next;
     if(j.messages.length&&atBottom)feed.scrollTop=feed.scrollHeight;
+    const prevRun=JSON.stringify(lastRun);
     lastRun={running:j.running||[],queued:j.queued||0};
+    if(j.live&&S)S.live=j.live;
+    if(j.messages.length||recallCount!==prevRecall||JSON.stringify(lastRun)!==prevRun||lastRun.running.length||lastRun.queued||Date.now()-lastStateSyncAt>=4500){
+      needStateSync=true;
+    }
     if(!document.hidden)markSeen(rid,j.next);
-  }catch(e){}
+  }catch(e){hadError=true;if(typeof syncConnectionBanner==='function')syncConnectionBanner(true);}
   finally{if(polling===request)polling=null}
-  if(rid!==RID)return;
-  await loadState();
+  if(rid!==RID||hadError)return;
+  if(needStateSync)await loadState();
   drawStatus();
 }
 async function loadState(){
   if(!RID)return;const generation=roomViewGeneration;
-  try{const r=await fetch(api('state'),{cache:'no-store'});if(generation!==roomViewGeneration)return;if(r.status===404)return roomGone();const j=await r.json();if(generation!==roomViewGeneration)return;S=j;drawState()}catch(e){}
+  try{
+    const r=await fetch(api('state'),{cache:'no-store'});
+    if(generation!==roomViewGeneration)return;
+    if(r.status===404)return roomGone();
+    if(r.ok===false||(typeof r.status==='number'&&r.status>=400))throw new Error('HTTP '+r.status);
+    const j=await r.json();
+    if(generation!==roomViewGeneration)return;
+    const prevLive=S&&S.live;
+    if(prevLive&&j&&j.live){
+      for(const [k,v] of Object.entries(j.live)){
+        if(!v.answer&&prevLive[k]&&prevLive[k].answer)v.answer=prevLive[k].answer;
+      }
+    }
+    lastStateSyncAt=Date.now();
+    if(typeof syncConnectionBanner==='function')syncConnectionBanner(false);
+    S=j;drawState();
+  }catch(e){if(typeof syncConnectionBanner==='function')syncConnectionBanner(true);}
 }
 // ===== 几场会议：切换、列表、谁在跑、哪场在等你 =====
 const roomList=document.getElementById('roomList');

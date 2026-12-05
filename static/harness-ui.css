@@ -1296,6 +1296,16 @@ body.chat-empty #greet{display:flex}
 body.no-room .greet-first{display:inline}
 #greetNew{margin-top:16px;border:0;background:var(--btn);color:var(--btn-fg);border-radius:10px;padding:9px 18px;font-size:13px;font-weight:600}
 #greetNew[hidden]{display:none}
+.greet-guide{display:flex;flex-direction:column;align-items:center;gap:10px;margin:10px 0 18px;max-width:640px;width:100%}
+body.no-room .greet-guide,.greet-guide[hidden]{display:none}
+.greet-guide-tip{font-size:13px;color:var(--mut)}
+.greet-guide-actions,.greet-guide-starters{display:flex;flex-wrap:wrap;justify-content:center;gap:8px}
+.greet-guide button{border:1px solid var(--line);background:var(--bar);color:var(--fg);border-radius:999px;padding:6px 13px;font-size:12.5px;font-weight:500;cursor:pointer}
+.greet-guide button:hover:not(:disabled){border-color:var(--accent);color:var(--accent)}
+.greet-guide button.pri{background:var(--btn);color:var(--btn-fg);border-color:var(--btn)}
+.greet-guide button.pri:hover:not(:disabled){color:var(--btn-fg);opacity:.92}
+.greet-guide button.subtle{background:transparent;color:var(--mut);border-style:dashed}
+.greet-guide button.subtle:hover:not(:disabled){color:var(--fg);border-style:solid}
 @media(min-width:850px){
  body.chat-empty #feed{visibility:hidden}
  body.chat-empty footer{position:fixed;left:var(--nav-w,260px);right:0;top:calc(48px + (100dvh - 48px)*.42);transform:translateY(-50%);bottom:auto;z-index:5;background:transparent;transition:top .18s ease;display:flex;flex-direction:column;align-items:center;padding-left:0;padding-right:0;border:0}

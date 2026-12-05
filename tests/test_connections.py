@@ -177,8 +177,11 @@ class Connections(unittest.TestCase):
         self.assertEqual(room.ais, ['remote-bot'])
         room.state['running'].append('remote-bot')
         try:
-            self.assertEqual(call(path, {'contact':'visitor','permissions':{}}, owner=True)[0], 409)
+            # Fine-grained lock: mutating the busy member is blocked (409), while inviting an idle member succeeds.
+            self.assertEqual(call(path, {'contact':'remote-bot','permissions':{'work':True}}, owner=True)[0], 409)
             self.assertEqual(room.ais, ['remote-bot'])
+            self.assertEqual(call(path, {'contact':'visitor','permissions':{}}, owner=True)[0], 200)
+            self.assertEqual(room.ais, ['remote-bot', 'visitor'])
         finally:
             room.state['running'].clear()
 

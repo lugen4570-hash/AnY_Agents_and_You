@@ -84,6 +84,22 @@ def get_logger(name: str = "bridge") -> logging.Logger:
 _logger = get_logger("bridge.common")
 # 默认工作文件夹：老会议没记工作文件夹时用它，新会议弹窗没东西可带时也用它
 PROJECT = os.path.normpath(os.environ.get("ROUNDTABLE_DEFAULT_DIR") or os.path.expanduser("~"))
+
+
+def default_workspace_dir() -> str:
+    """Return a dedicated default workspace directory instead of exposing the entire home folder."""
+    explicit = (os.environ.get("ROUNDTABLE_DEFAULT_DIR") or "").strip()
+    if explicit:
+        return os.path.normpath(os.path.expanduser(explicit))
+    home = os.path.normpath(os.path.expanduser("~"))
+    if os.path.normcase(os.path.abspath(PROJECT)) != os.path.normcase(os.path.abspath(home)):
+        return PROJECT
+    target = os.path.normpath(os.path.join(home, "AnY-Workspace"))
+    try:
+        os.makedirs(target, exist_ok=True)
+    except OSError:
+        return PROJECT
+    return target
 # 附件路径相对谁记：会议记录目录在默认工作文件夹里就相对它（最早的记录都是这么存的），不在就相对会议记录目录（跨盘也不出错）。
 # 现在的记录都是相对会议记录目录的（meetings/<会议>/files/…）；公式别改，改了老记录里的附件就找不到了
 ATT_BASE = PROJECT if os.path.normcase(os.path.abspath(LOG_DIR)).startswith(os.path.normcase(os.path.abspath(PROJECT)) + os.sep) else LOG_DIR

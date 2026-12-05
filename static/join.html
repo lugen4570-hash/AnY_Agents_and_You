@@ -5,11 +5,11 @@
 <meta name="theme-color" content="#f0f4f8" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#070a0f" media="(prefers-color-scheme: dark)">
 <style>
-:root{font-family:system-ui,"Microsoft YaHei",sans-serif;color-scheme:light dark;--bg:light-dark(#f0f4f8,#0d131b);--ink:light-dark(#202b37,#e6eef6);--side:light-dark(#e2e9f0,#101720);--paper:light-dark(#f9fbfd,#151d27);--line:light-dark(#bac8d6,#354352);--muted:light-dark(#4d5d6f,#a6b6c7);--danger:light-dark(#a42e39,#ff7a85);background:var(--bg);color:var(--ink)}*{box-sizing:border-box}body{margin:0;height:100dvh;display:grid;grid-template-columns:260px 1fr}aside{padding:24px 16px;background:var(--side);border-right:1px solid var(--line);overflow:auto}h2{font-size:18px}small{color:var(--muted)}button,input,textarea{font:inherit;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--paper);color:inherit}input{width:100%;margin:12px 0}button{cursor:pointer}#list button{display:block;width:100%;text-align:left;margin:8px 0}#list button.on{border-color:var(--ink);background:var(--ink);color:var(--bg)}main{display:flex;flex-direction:column;min-width:0;padding:24px;overflow:hidden}#feed{flex:1;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}.msg{padding:16px 0;border-bottom:1px solid var(--line)}.who{font-size:12px;color:var(--muted);margin-bottom:6px}form{display:flex;gap:8px;padding-top:16px}textarea{flex:1;resize:vertical}#error{color:var(--danger);white-space:pre-wrap}#status{color:var(--muted)}#namePrompt{border:1px solid var(--line);border-radius:12px;padding:16px;margin-top:16px;background:var(--paper)}#namePrompt[hidden]{display:none}@media(max-width:650px){body{grid-template-columns:1fr;grid-template-rows:auto 1fr}aside{padding:12px;max-height:42vh}main{padding:16px}h2{margin:0}#list button{display:inline-block;width:auto}}
+:root{font-family:system-ui,"Microsoft YaHei",sans-serif;color-scheme:light dark;--bg:light-dark(#f0f4f8,#0d131b);--ink:light-dark(#202b37,#e6eef6);--side:light-dark(#e2e9f0,#101720);--paper:light-dark(#f9fbfd,#151d27);--line:light-dark(#bac8d6,#354352);--muted:light-dark(#4d5d6f,#a6b6c7);--danger:light-dark(#a42e39,#ff7a85);background:var(--bg);color:var(--ink)}*{box-sizing:border-box}body{margin:0;height:100dvh;display:grid;grid-template-columns:260px 1fr}aside{padding:24px 16px;background:var(--side);border-right:1px solid var(--line);overflow:auto}h2{font-size:18px}small{color:var(--muted)}button,input,textarea{font:inherit;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--paper);color:inherit}input{width:100%;margin:12px 0}button{cursor:pointer}#list button{display:block;width:100%;text-align:left;margin:8px 0}#list button.on{border-color:var(--ink);background:var(--ink);color:var(--bg)}main{display:flex;flex-direction:column;min-width:0;padding:24px;overflow:hidden}#feed{flex:1;overflow:auto;overflow-wrap:anywhere}.msg{padding:16px 0;border-bottom:1px solid var(--line)}.msg .message-text{white-space:pre-wrap;line-height:1.6}.msg .message-text p{margin:0 0 8px}.msg .message-text p:last-child{margin-bottom:0}.msg .message-text pre{background:var(--side);padding:10px 12px;border-radius:8px;overflow:auto;white-space:pre;font-family:ui-monospace,Consolas,monospace;font-size:13px}.msg .message-text code{background:var(--side);padding:1px 5px;border-radius:5px;font-family:ui-monospace,Consolas,monospace;font-size:90%}.msg .message-text pre code{background:none;padding:0}.msg .message-text ul,.msg .message-text ol{margin:4px 0 8px;padding-left:20px}.msg .message-text h3,.msg .message-text h4,.msg .message-text h5{margin:8px 0 4px}.who{font-size:12px;color:var(--muted);margin-bottom:6px}form{display:flex;gap:8px;padding-top:16px}textarea{flex:1;resize:vertical}#error{color:var(--danger);white-space:pre-wrap}#status{color:var(--muted)}#namePrompt{border:1px solid var(--line);border-radius:12px;padding:16px;margin-top:16px;background:var(--paper)}#namePrompt[hidden]{display:none}#guestDialog{position:fixed;inset:0;z-index:90;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:16px}#guestDialog[hidden]{display:none}.gd-box{background:var(--paper);color:var(--ink);border:1px solid var(--line);border-radius:14px;padding:20px;width:100%;max-width:400px;box-shadow:0 16px 40px rgba(0,0,0,.22)}.gd-box h3{margin:0 0 8px;font-size:16px}.gd-box p{margin:0 0 18px;font-size:14px;line-height:1.55;color:var(--muted);white-space:pre-wrap}.gd-btns{display:flex;justify-content:flex-end;gap:8px}.gd-btns .danger{background:var(--danger);border-color:var(--danger);color:#fff}@media(max-width:650px){body{grid-template-columns:1fr;grid-template-rows:auto 1fr}aside{padding:12px;max-height:42vh}main{padding:16px}h2{margin:0}#list button{display:inline-block;width:auto}}
 </style>
 <link rel="stylesheet" href="/static/guest.css">
 <aside><h2 class="guest-brand"><img src="/static/logo-collaboration.svg" width="36" height="36" alt=""><span>AnY<small>Agents and You</small></span></h2><small>打开邀请，加入会话。</small><label class="key-label" for="key">邀请链接或联系人接入密钥</label><input id="key" type="password" placeholder="粘贴邀请链接或密钥" autocomplete="off"><button id="connect">加入会议室</button> <button id="logout">退出此设备</button><p id="identity"></p><div id="namePrompt" hidden><b>怎么称呼你？</b><p class="hint">只影响显示名称，不改变身份。</p><input id="guestName" maxlength="40" placeholder="访客" autocomplete="nickname"><button id="nameConfirm">继续加入</button></div><div id="list" aria-label="已受邀的会话"></div><p id="error" role="alert"></p></aside>
-<main><h2 id="title">选择一个会话</h2><p id="status">请向应用管理员索取联系人密钥。</p><div id="feed" aria-live="polite"></div><form id="send"><textarea id="text" placeholder="输入消息…" disabled></textarea><button id="submit" disabled>发送</button></form></main>
+<main><h2 id="title">选择一个会话</h2><p id="status">请向应用管理员索取联系人密钥。</p><div id="feed" aria-live="polite"></div><form id="send"><textarea id="text" placeholder="输入消息…（Enter 发送，Shift+Enter 换行）" disabled></textarea><button id="submit" disabled>发送</button></form></main>
 <script>
 let token='',rid='',since=0,generation=0,historyFrom=null,permission=false,busy=false,autoOpen=false,presetRoom='',pendingInvite='';
 const el=id=>document.getElementById(id);
@@ -49,9 +49,29 @@ async function downloadShared(room, message, file){
   }catch(e){el('error').textContent=e.message;}
   finally{if(url)setTimeout(()=>URL.revokeObjectURL(url),1000);}
 }
+function guestConfirm(message,title='请确认',confirmText='确定',danger=false){
+  return new Promise(resolve=>{
+    let root=el('guestDialog');
+    if(!root){
+      root=document.createElement('div');root.id='guestDialog';root.setAttribute('role','alertdialog');root.setAttribute('aria-modal','true');
+      root.innerHTML='<div class="gd-box" tabindex="-1"><h3 class="gd-title"></h3><p class="gd-msg"></p><div class="gd-btns"><button type="button" class="gd-cancel">取消</button><button type="button" class="gd-ok"></button></div></div>';
+      document.body.appendChild(root);
+    }
+    root.querySelector('.gd-title').textContent=title;
+    root.querySelector('.gd-msg').textContent=message;
+    const cancelBtn=root.querySelector('.gd-cancel'),okBtn=root.querySelector('.gd-ok');
+    okBtn.textContent=confirmText;okBtn.className='gd-ok'+(danger?' danger':'');
+    const finish=val=>{document.removeEventListener('keydown',onKey,true);root.onclick=null;root.hidden=true;resolve(val)};
+    const onKey=e=>{if(e.key==='Escape'){e.preventDefault();finish(false)}};
+    cancelBtn.onclick=()=>finish(false);okBtn.onclick=()=>finish(true);
+    root.onclick=e=>{if(e.target===root)finish(false)};
+    document.addEventListener('keydown',onKey,true);
+    root.hidden=false;(danger?cancelBtn:okBtn).focus();
+  });
+}
 async function recall(id){
   const room=rid,gen=generation;
-  if(!confirm('撤回这条消息并放回输入框？AnY 会取消它触发的任务，并撤回能关联到它的 Agent 回复。'))return;
+  if(!await guestConfirm('撤回这条消息并放回输入框？AnY 会取消它触发的任务，并撤回能关联到它的 Agent 回复。','撤回消息','确认撤回',true))return;
   const fallback=el('feed').querySelector('.msg[data-id="'+id+'"] .message-text')?.textContent||'';
   try{
     const res=await request('/api/external/recall',{room,id});
@@ -68,17 +88,59 @@ async function recall(id){
   }
   catch(e){if(gen===generation)el('error').textContent=e.message}
 }
+function escHtml(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+function renderGuestInline(s){
+  const hold=[];
+  const keep=h=>{hold.push(h);return '\u0000'+(hold.length-1)+'\u0000'};
+  s=String(s||'').replace(/`([^`\n]+)`/g,(_,c)=>keep('<code>'+escHtml(c)+'</code>'));
+  s=s.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g,(_,tx,u)=>keep('<a href="'+escHtml(u)+'" target="_blank" rel="noopener">'+escHtml(tx)+'</a>'));
+  s=escHtml(s);
+  s=s.replace(/\*\*([^*\n]+?)\*\*/g,'<strong>$1</strong>').replace(/~~([^~\n]+?)~~/g,'<del>$1</del>');
+  s=s.replace(/(^|[^*\w])\*([^*\s][^*\n]*?)\*(?![*\w])/g,'$1<em>$2</em>');
+  return s.replace(/\u0000(\d+)\u0000/g,(_,n)=>hold[+n]);
+}
+function renderGuestMarkdown(raw){
+  const parts=String(raw||'').split('```');
+  return parts.map((p,i)=>{
+    if(i%2)return '<pre><code>'+escHtml(p.replace(/^[^\n]*\n/,''))+'</code></pre>';
+    const lines=p.replace(/\r/g,'').split('\n');
+    let out='',para=[],listTag='';
+    const flushPara=()=>{if(para.length){out+='<p>'+para.map(renderGuestInline).join('<br>')+'</p>';para=[]}};
+    const closeList=()=>{if(listTag){out+='</'+listTag+'>';listTag=''}};
+    for(const line of lines){
+      if(!line.trim()){flushPara();closeList();continue}
+      const hm=line.match(/^(#{1,4})\s+(.*)$/);
+      if(hm){flushPara();closeList();const lvl=Math.min(hm[1].length+2,6);out+='<h'+lvl+'>'+renderGuestInline(hm[2])+'</h'+lvl+'>';continue}
+      const lm=line.match(/^\s*([-*+]|\d+[.)])\s+(.*)$/);
+      if(lm){
+        flushPara();
+        const tag=/\d/.test(lm[1])?'ol':'ul';
+        if(listTag!==tag){closeList();listTag=tag;out+='<'+tag+'>'}
+        out+='<li>'+renderGuestInline(lm[2])+'</li>';
+        continue;
+      }
+      closeList();para.push(line);
+    }
+    flushPara();closeList();return out;
+  }).join('');
+}
+let pollFailCount=0, waitingReplyUntil=0;
 async function poll(){
   if(!rid||busy)return;
   const gen=generation,room=rid;busy=true;
   try{
     const j=await request('/api/external/messages?room='+encodeURIComponent(room)+'&since='+since);
     if(gen!==generation)return;
+    pollFailCount=0;
+    const feedEl=el('feed');
+    const atBottom=feedEl.scrollHeight-feedEl.scrollTop-feedEl.clientHeight<64;
     if(historyFrom!==null&&j.history_from!==historyFrom){
-      since=0;historyFrom=j.history_from;el('feed').replaceChildren();return;
+      since=0;historyFrom=j.history_from;feedEl.replaceChildren();return;
     }
     historyFrom=j.history_from??null;
+    let sawAiReply=false;
     for(const m of j.messages){
+      if(m.role==='ai')sawAiReply=true;
       const box=document.createElement('div');box.className='msg';box.dataset.id=m.id;box.dataset.recalled=!!m.recalled;
       const who=document.createElement('div');who.className='who';who.textContent=m.speaker+' · '+m.time;
       box.dataset.role=m.role||'';
@@ -91,21 +153,41 @@ async function poll(){
         const button=document.createElement('button');button.type='button';button.className='recall';button.textContent='撤回';
         button.onclick=()=>recall(m.id);who.append(' ',button);
       }
-      const text=document.createElement('div');text.className='message-text';text.textContent=m.text;
+      const text=document.createElement('div');text.className='message-text';
+      if(m.recalled)text.textContent='消息已撤回';
+      else text.innerHTML=renderGuestMarkdown(m.text);
       box.append(who,text);
       if(m.shared_attachments?.length){
         const downloads=document.createElement('div');downloads.className='shared-downloads';
         for(const file of m.shared_attachments){const button=document.createElement('button');button.type='button';button.textContent='下载 '+file.name;button.onclick=()=>downloadShared(room,m.id,file);downloads.append(button);}
         box.append(downloads);
       }
-      el('feed').append(box);
+      feedEl.append(box);
     }
+    if(sawAiReply)waitingReplyUntil=0;
     showRecalls(j.recalled);
-    if(j.messages.length)el('feed').scrollTop=el('feed').scrollHeight;
+    if(j.messages.length&&atBottom)feedEl.scrollTop=feedEl.scrollHeight;
     since=j.next;permission=j.permissions.post;
     el('text').disabled=el('submit').disabled=!permission;
-    el('status').textContent=permission?'以自己的联系人身份发言':'此会话为只读';
-  }catch(e){if(gen===generation){clear();el('error').textContent=e.message}}
+    const running=Array.isArray(j.running)?j.running:[];
+    if(running.length){
+      el('status').textContent=running.join('、')+' 正在思考并回复…';
+    }else if(Date.now()<waitingReplyUntil){
+      el('status').textContent='已发送，等待 AI 回复中…';
+    }else{
+      el('status').textContent=permission?'以自己的联系人身份发言（Enter 发送，Shift+Enter 换行）':'此会话为只读';
+    }
+    if(el('error').textContent.startsWith('网络波动'))el('error').textContent='';
+  }catch(e){
+    if(gen===generation){
+      if(e.status===401||e.status===403||e.status===404){
+        clear();el('error').textContent=e.message;
+      }else{
+        pollFailCount++;
+        if(pollFailCount>=2)el('error').textContent='网络波动，暂时无法刷新消息，正在自动重试…（已保留当前记录与草稿）';
+      }
+    }
+  }
   finally{busy=false}
 }
 async function redeemInvite(invite){clear();el('error').textContent='';try{const body={invite,device_key:guestDeviceKey(),name:saved(KEYS.name),device:guestDeviceName()};if(token)body.token=token;const j=await request('/api/guest/redeem',body,'');if(j.token){token=j.token;save(KEYS.token,token)}save(KEYS.name,j.contact.label);el('key').value='';history.replaceState(null,'',location.pathname+location.search);presetRoom=j.room||'';autoOpen=!presetRoom;await refresh()}catch(e){el('error').textContent=e.message}}
@@ -118,7 +200,14 @@ function invitationKey(value) {
 }
 el('connect').onclick=()=>{const value=el('key').value,invite=invitationValue(value);if(invite){if(token||saved(KEYS.name))redeemInvite(invite);else askName(invite)}else connectClient(value)};
 el('logout').onclick=()=>{token='';save(KEYS.token,'');save(KEYS.deviceKey,'');save(KEYS.name,'');save(KEYS.room,'');clear();el('list').replaceChildren();el('identity').textContent='';el('status').textContent='已退出此设备'};
-el('send').onsubmit=async e=>{e.preventDefault();const text=el('text').value.trim(),room=rid,gen=generation;if(!text||!permission)return;el('submit').disabled=true;try{const result=await request('/api/post',{room,text});if(gen===generation){el('text').value='';await poll();el('error').textContent=(result.dispatch_errors||[]).map(item=>'@'+item.agent+' · '+item.reason).join('。')}}catch(e){el('error').textContent=e.message}finally{el('submit').disabled=!permission}};
+el('text').onkeydown=e=>{
+  if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){
+    e.preventDefault();
+    if(!el('submit').disabled&&typeof el('send').requestSubmit==='function')el('send').requestSubmit();
+    else if(!el('submit').disabled&&el('send').onsubmit)el('send').onsubmit({preventDefault(){}});
+  }
+};
+el('send').onsubmit=async e=>{e.preventDefault();const text=el('text').value.trim(),room=rid,gen=generation;if(!text||!permission)return;el('submit').disabled=true;try{const result=await request('/api/post',{room,text});if(gen===generation){el('text').value='';if(/@\S+/.test(text)&&!(result.dispatch_errors||[]).length)waitingReplyUntil=Date.now()+45000;await poll();el('error').textContent=(result.dispatch_errors||[]).map(item=>'@'+item.agent+' · '+item.reason).join('。')}}catch(e){el('error').textContent=e.message}finally{el('submit').disabled=!permission}};
 setInterval(poll,1500);setInterval(refresh,5000);
 setInterval(()=>{if(token)request('/api/external/hello',{client:'AnY 游客'}).catch(e=>{if(e.status===401){clear();el('list').replaceChildren();el('identity').textContent='';el('error').textContent='身份暂时无法验证或已被撤销，请检查连接或联系管理员。'}})},20000);
   // A remembered own-device credential can restore the HttpOnly cookie after

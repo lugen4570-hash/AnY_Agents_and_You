@@ -34,7 +34,7 @@
       const parts=[];
       if(data.size)parts.push(((data.downloaded||0)/1048576).toFixed(1)+' / '+(data.size/1048576).toFixed(1)+' MB');
       if(data.speed>0)parts.push(data.speed>=1048576?(data.speed/1048576).toFixed(1)+' MB/s':Math.round(data.speed/1024)+' KB/s');
-      body+='<p>正在下载… '+pct+'%'+(parts.length?'（'+parts.join(' · ')+'）':'')+'</p>';
+      body+='<p>正在下载… '+pct+'%'+(parts.length?'（'+parts.join(' · ')+'）':'')+'</p><p><button type="button" id="updateCancel">取消下载</button></p>';
     }
     else if(data.state==='downloaded'){
       const next=data.macos_dmg?'<p>请退出 AnY，然后打开下载的文件，把 AnY 拖到「应用程序」并选择替换。</p>'
@@ -54,6 +54,8 @@
     if(button)button.onclick=async()=>{const ask=m=>typeof uiConfirm==='function'?uiConfirm(m,{title:'更新 AnY',confirmText:'继续更新'}):Promise.resolve(confirm(m));if(data.can_install&&!await ask('更新时会关闭并重新打开 AnY。请确认当前没有未完成的操作。继续吗？'))return;button.disabled=true;try{const [ok,result]=await post('/api/update/download',data.can_install?{auto_install:true}:{});if(!ok)throw Error(result.error||'下载失败');render(result);poll()}catch(e){box.insertAdjacentHTML('beforeend','<p role="alert">'+esc(e.message)+'</p>');button.disabled=false}};
     const install=document.getElementById('updateInstall');
     if(install)install.onclick=async()=>{const ask=m=>typeof uiConfirm==='function'?uiConfirm(m,{title:'安装更新',confirmText:'安装并重启'}):Promise.resolve(confirm(m));if(!await ask('更新时会关闭并重新打开 AnY。继续吗？'))return;install.disabled=true;try{const [ok,result]=await post('/api/update/install',{});if(!ok)throw Error(result.error||'安装失败');render(result)}catch(e){box.insertAdjacentHTML('beforeend','<p role="alert">'+esc(e.message)+'</p>');install.disabled=false}};
+    const cancelBtn=document.getElementById('updateCancel');
+    if(cancelBtn)cancelBtn.onclick=async()=>{cancelBtn.disabled=true;clearTimeout(timer);try{const [ok,result]=await post('/api/update/cancel',{});if(!ok)throw Error(result.error||'取消失败');render(result)}catch(e){box.insertAdjacentHTML('beforeend','<p role="alert">'+esc(e.message)+'</p>');cancelBtn.disabled=false}};
     const reveal=document.getElementById('updateReveal');
     if(reveal)reveal.onclick=async()=>{
       try{if(await window.anyDesktop.showDownloadedUpdate())return}catch{}

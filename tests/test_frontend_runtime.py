@@ -1605,7 +1605,7 @@ vm.runInContext(source,context);
 context.applyEdit({tool:'mosaic',rect:{x:4,y:8,w:32,h:24},block:8});
 context.drawEditedImage();
 assert.deepEqual(calls,[['pixels','base',undefined,4,8,32,24,0,0,4,3],
- ['base','clear',4,8,32,24],['base','pixels',false,4,8,32,24],['preview','clear',0,0,100,100],
+ ['layer','clear',4,8,32,24],['layer','pixels',false,4,8,32,24],['preview','clear',0,0,100,100],
  ['preview','base',undefined,0,0],['preview','layer',undefined,0,0]]);
 '''
         result = subprocess.run(['node', '-e', script], cwd=root, capture_output=True, text=True, timeout=15)

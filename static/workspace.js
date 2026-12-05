@@ -146,7 +146,41 @@ function contactChannelLabel(a){
   return a.driver==='http'?'HTTP 服务':'本机程序';
 }
 let contactListMarkup='';
-function drawContacts(){const box=document.getElementById('contactList');const contacts=CONTACTS.filter(a=>a.enabled||a.user&&!['cli','acp','claude','codex'].includes(a.driver));const html=contacts.map(a=>'<li class="contact-row"><button data-contact-open="'+esc(a.id)+'"><span class="avatar" style="--c:'+(a.kind==='user'?'var(--accent)':esc(a.color))+'">'+esc(a.letter)+'</span><span>'+esc(a.label)+'<small>@'+esc(a.id)+' · '+esc(a.kind==='user'?'用户':'Harness')+'</small><small class="contact-channel">↳ '+esc(contactChannelLabel(a))+' · '+esc(a.enabled?contactStatusLabel(a):'未找到程序')+'</small></span></button>'+(a.builtin?'':'<button class="contact-delete" data-contact-delete="'+esc(a.id)+'" aria-label="删除联系人 '+esc(a.label)+'" title="删除联系人">×</button>')+'</li>').join('');if(html!==contactListMarkup){const scroll=box.scrollTop;const active=document.activeElement;const id=active&&active.dataset&&(active.dataset.contactOpen||active.dataset.contactDelete);const deleting=active&&active.dataset&&!!active.dataset.contactDelete;box.innerHTML=html;contactListMarkup=html;box.scrollTop=scroll;if(id){const buttons=box.querySelectorAll('button');const target=[...buttons].find(b=>(deleting?b.dataset.contactDelete:b.dataset.contactOpen)===id);if(target)target.focus({preventScroll:true})}}document.getElementById('contactCount').textContent=contacts.length}
+function isConnectedContact(a){
+  if(!a)return false;
+  if(a.kind==='user'||!a.builtin)return true;
+  const c=(agCat.connections||{})[a.id]||{},m=(agCat.members||{})[a.id]||{};
+  return Boolean(m.standby||m.automatic||c.state==='ready'||c.state==='verified'||c.verified);
+}
+function contactRowMarkup(a,detectedOnly){
+  const kindText=a.kind==='user'?'成员':(a.driver==='external'?'会外接入':'AI 助手');
+  const statusText=detectedOnly?'本机检出 · 待首次对话':(a.enabled?contactStatusLabel(a):'未找到程序');
+  return '<li class="contact-row'+(detectedOnly?' is-detected':'')+'"><button data-contact-open="'+esc(a.id)+'"><span class="avatar" style="--c:'+(a.kind==='user'?'var(--accent)':esc(a.color))+'">'+esc(a.letter)+'</span><span>'+esc(a.label)+'<small>@'+esc(a.id)+' · '+esc(kindText)+'</small><small class="contact-channel">↳ '+esc(contactChannelLabel(a))+' · '+esc(statusText)+'</small></span></button>'+(a.builtin?'':'<button class="contact-delete" data-contact-delete="'+esc(a.id)+'" aria-label="删除联系人 '+esc(a.label)+'" title="删除联系人">×</button>')+'</li>';
+}
+function drawContacts(){
+  const box=document.getElementById('contactList');
+  const all=CONTACTS.filter(a=>a.enabled||a.user&&!['cli','acp','claude','codex'].includes(a.driver));
+  const connected=all.filter(isConnectedContact);
+  const detected=all.filter(a=>!isConnectedContact(a));
+  let html='';
+  if(connected.length){
+    html+='<li class="contact-group-heading">已接入联系人 <span>'+connected.length+'</span></li>'+connected.map(a=>contactRowMarkup(a,false)).join('');
+  }
+  if(detected.length){
+    html+='<li class="contact-group-heading">本机检出程序（可直接邀请） <span>'+detected.length+'</span></li>'+detected.map(a=>contactRowMarkup(a,true)).join('');
+  }
+  if(!html)html='<li class="nav-empty">暂无联系人，点击上方「＋ 接入」添加 AI 或成员。</li>';
+  if(html!==contactListMarkup){
+    const scroll=box.scrollTop;const active=document.activeElement;
+    const id=active&&active.dataset&&(active.dataset.contactOpen||active.dataset.contactDelete);
+    const deleting=active&&active.dataset&&!!active.dataset.contactDelete;
+    box.innerHTML=html;contactListMarkup=html;box.scrollTop=scroll;
+    if(id){const buttons=box.querySelectorAll('button');const target=[...buttons].find(b=>(deleting?b.dataset.contactDelete:b.dataset.contactOpen)===id);if(target)target.focus({preventScroll:true})}
+  }
+  const countEl=document.getElementById('contactCount');
+  countEl.textContent=connected.length?String(connected.length):(detected.length?String(detected.length):'');
+  countEl.title=connected.length&&detected.length?('已接入 '+connected.length+' 位，本机另检出 '+detected.length+' 个程序'):(detected.length?('本机检出 '+detected.length+' 个可用程序'):'');
+}
 function drawRoomIdentity(){
   const selected=ROOMS.find(m=>m.id===RID),project=PROJECTS.find(p=>p.id===(selected&&selected.project));
   const context=document.getElementById('roomContext');
@@ -272,20 +306,21 @@ async function openNew(first,projectId){
   if(localWs&&typeof document.createElement==='function'&&typeof post==='function'){
     const label=document.createElement('label');label.textContent='工作目录与分支';
     workspaceChoice=document.createElement('select');workspaceChoice.id='nWorkspace';label.appendChild(workspaceChoice);
-    const wdLabel=document.createElement('label');wdLabel.textContent='工作文件夹（可选）';
-    workdirInput=document.createElement('input');workdirInput.id='nWorkdir';workdirInput.value=(typeof agCat!=='undefined'&&agCat&&agCat.default_dir)||'';workdirInput.placeholder='留空则使用默认工作区目录';
+    const wdLabel=document.createElement('label');wdLabel.textContent='工作文件夹（推荐选择项目目录）';
+    workdirInput=document.createElement('input');workdirInput.id='nWorkdir';workdirInput.value='';workdirInput.placeholder='留空将使用专属默认工作区目录（含 Git 仓库时支持按步撤回）';
     wdLabel.appendChild(workdirInput);
-    projectChoice.parentElement.after(label,wdLabel);
+    const wdTip=document.createElement('p');wdTip.className='hint';wdTip.textContent='为避免暴露整个主目录，建议选择具体的项目文件夹；含 Git 仓库时干活模式会自动快照并支持按步撤回。';
+    projectChoice.parentElement.after(label,wdLabel,wdTip);
     if(typeof attachWorkspaceFolderPicker==='function')attachWorkspaceFolderPicker('nWorkdir');
     let request=0;
     projectChoice.onchange=async()=>{
       const id=projectChoice.value,current=++request;
       if(!id){
-        label.hidden=true;wdLabel.hidden=false;
+        label.hidden=true;wdLabel.hidden=false;wdTip.hidden=false;
         workspaceChoice.disabled=true;createButton.disabled=false;
         return;
       }
-      label.hidden=false;wdLabel.hidden=true;
+      label.hidden=false;wdLabel.hidden=true;wdTip.hidden=true;
       const project=PROJECTS.find(p=>p.id===id);
       const folders=(project?.workdirs||[project?.workdir]).filter(Boolean);
       workspaceChoice.innerHTML='<option value="">正在读取工作目录…</option>';
@@ -316,13 +351,23 @@ async function openNew(first,projectId){
   document.getElementById('nTitle').focus();
 }
 function memberPermissionRow(a,selected,p,shared,editable=false){
-  const human=a.kind==='user',groups=human?HUMAN_ROOM_PERM_GROUPS:PERM_GROUPS;
+  const human=a.kind==='user',external=a.driver==='external';
+  const memberStatus=(typeof agCat!=='undefined'&&agCat&&agCat.members&&agCat.members[a.id])||{};
+  const externalConnected=Boolean(memberStatus.automatic||memberStatus.standby);
+  const groups=human?HUMAN_ROOM_PERM_GROUPS:(external?PERM_GROUPS.filter(g=>g.id!=='work'):PERM_GROUPS);
   const sharing=shared!==undefined&&a.http_protocol?'<label><input type="checkbox" data-guest-discussion'+(shared?' checked':'')+'><span>接受外部成员提问<small class="perm-sub">仅用可见对话，不读取电脑文件</small></span></label>':'';
   const edit=editable?'<button type="button" data-contact-policy="'+esc(a.id)+'">'+(human?'调用与历史':'共享与工作区')+'</button>':'';
-  return '<section class="member-row" data-member="'+esc(a.id)+'" data-permissions="'+esc(JSON.stringify(p))+'"><label class="contact-pick"><input type="checkbox" data-member-check'+(selected?' checked':'')+'>'+esc(a.label)+' <small>'+(human?'用户':'Agent')+' · @'+esc(a.id)+'</small></label>'+edit+'<div class="perm-grid">'+groups.map(g=>'<label><input type="checkbox" data-perm-group="'+g.id+'"'+(groupPermValue(p,g)?' checked':'')+'><span>'+esc(g.label)+'<small class="perm-sub">'+esc(g.hint)+'</small></span></label>').join('')+sharing+'</div></section>';
+  const roleTag=human?'成员':(external?(externalConnected?'会外已连接':'会外接入 · 需先连接'):'AI 助手');
+  const externalNote=external&&!externalConnected?'<p class="hint member-ext-note"'+(!selected?' hidden':'')+'>此成员在外部应用中运行，需先通过 MCP 或成员连接端建立连接，@ 它后才会自动回复。</p>':'';
+  return '<section class="member-row'+(selected?'':' is-collapsed')+'" data-member="'+esc(a.id)+'" data-permissions="'+esc(JSON.stringify(p))+'"><label class="contact-pick"><input type="checkbox" data-member-check'+(selected?' checked':'')+'>'+esc(a.label)+' <small>'+esc(roleTag)+' · @'+esc(a.id)+'</small></label>'+edit+externalNote+'<div class="perm-grid"'+(selected?'':' hidden')+'>'+groups.map(g=>'<label><input type="checkbox" data-perm-group="'+g.id+'"'+(groupPermValue(p,g)?' checked':'')+'><span>'+esc(g.label)+'<small class="perm-sub">'+esc(g.hint)+'</small></span></label>').join('')+sharing+'</div></section>';
 }
 function syncMemberPermissionRow(row){
   const on=row.querySelector('[data-member-check]').checked;
+  row.classList.toggle('is-collapsed',!on);
+  const grid=row.querySelector('.perm-grid');
+  if(grid)grid.hidden=!on;
+  const note=row.querySelector('.member-ext-note');
+  if(note)note.hidden=!on;
   row.querySelectorAll('[data-perm-group]').forEach(i=>i.disabled=!on);
   row.querySelectorAll('[data-guest-discussion]').forEach(i=>i.disabled=!on);
 }

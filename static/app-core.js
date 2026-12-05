@@ -59,25 +59,39 @@ if(navigator.serviceWorker&&navigator.serviceWorker.getRegistrations)navigator.s
 if(window.caches&&caches.keys)caches.keys().then(ks=>ks.forEach(k=>{if(k.startsWith('ai-bridge-'))caches.delete(k)})).catch(()=>{});
 function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 const modal=document.getElementById('modal'),mbox=document.getElementById('mbox');
-let modalReturnFocus=null;
+let modalReturnFocus=null,modalBeforeClose=null,modalClosing=false;
 const modalBackStack=[];
+function setModalBeforeClose(fn){modalBeforeClose=typeof fn==='function'?fn:null}
 function pushModalBack(restore){if(typeof restore==='function')modalBackStack.push(restore)}
 function hasModalBack(){return modalBackStack.length>0}
-function popModalBack(){const restore=modalBackStack.pop();if(typeof restore==='function')return restore();return null}
+function popModalBack(){modalBeforeClose=null;const restore=modalBackStack.pop();if(typeof restore==='function')return restore();return null}
 function clearModalBack(){modalBackStack.length=0}
-function showModal(html){if(typeof stopAttachmentPreview==='function')stopAttachmentPreview();mbox.classList.remove('file-preview');if(!modal.classList.contains('show'))modalReturnFocus=document.activeElement;mbox.innerHTML=html;modal.classList.add('show');mbox.setAttribute('aria-label',(mbox.querySelector('h3')||mbox.querySelector('.eyebrow')||{textContent:'会话设置'}).textContent);mbox.focus({preventScroll:true});if(typeof connectionModalChanged==='function')connectionModalChanged()}
-function hideModal(){const shown=modal.classList.contains('show');clearModalBack();modal.classList.remove('show');if(typeof stopAttachmentPreview==='function')stopAttachmentPreview();if(typeof stopConnectionWizard==='function')stopConnectionWizard();if(shown&&modalReturnFocus&&modalReturnFocus.isConnected)modalReturnFocus.focus({preventScroll:true})}
-document.addEventListener('keydown',e=>{if(!modal.classList.contains('show'))return;if(e.key==='Escape'){e.preventDefault();hideModal();return}if(e.key!=='Tab')return;const nodes=[...mbox.querySelectorAll('button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),a[href],[tabindex="0"]')].filter(n=>n.getClientRects().length);if(!nodes.length){e.preventDefault();mbox.focus();return}const first=nodes[0],last=nodes[nodes.length-1];if(e.shiftKey&&(document.activeElement===first||document.activeElement===mbox)){e.preventDefault();last.focus()}else if(!e.shiftKey&&(document.activeElement===last||document.activeElement===mbox)){e.preventDefault();first.focus()}});
+function showModal(html){modalBeforeClose=null;if(typeof stopAttachmentPreview==='function')stopAttachmentPreview();mbox.classList.remove('file-preview');if(!modal.classList.contains('show'))modalReturnFocus=document.activeElement;mbox.innerHTML=html;modal.classList.add('show');mbox.setAttribute('aria-label',(mbox.querySelector('h3')||mbox.querySelector('.eyebrow')||{textContent:'会话设置'}).textContent);mbox.focus({preventScroll:true});if(typeof connectionModalChanged==='function')connectionModalChanged()}
+function hideModal(){modalBeforeClose=null;const shown=modal.classList.contains('show');clearModalBack();modal.classList.remove('show');if(typeof stopAttachmentPreview==='function')stopAttachmentPreview();if(typeof stopConnectionWizard==='function')stopConnectionWizard();if(shown&&modalReturnFocus&&modalReturnFocus.isConnected)modalReturnFocus.focus({preventScroll:true})}
+async function requestCloseModal(){
+  if(!modal.classList.contains('show')||modalClosing)return false;
+  if(typeof modalBeforeClose==='function'){
+    modalClosing=true;
+    try{
+      const allow=await modalBeforeClose();
+      if(allow===false)return false;
+    }finally{modalClosing=false}
+  }
+  hideModal();
+  return true;
+}
+document.addEventListener('keydown',e=>{if(!modal.classList.contains('show'))return;if(e.key==='Escape'){e.preventDefault();requestCloseModal();return}if(e.key!=='Tab')return;const nodes=[...mbox.querySelectorAll('button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),a[href],[tabindex="0"]')].filter(n=>n.getClientRects().length);if(!nodes.length){e.preventDefault();mbox.focus();return}const first=nodes[0],last=nodes[nodes.length-1];if(e.shiftKey&&(document.activeElement===first||document.activeElement===mbox)){e.preventDefault();last.focus()}else if(!e.shiftKey&&(document.activeElement===last||document.activeElement===mbox)){e.preventDefault();first.focus()}});
 let modalBackdropPress=null,modalBackdropClick=false;
 modal.addEventListener('pointerdown',e=>{modalBackdropClick=false;modalBackdropPress=e.target===modal&&e.button===0&&e.isPrimary!==false?{id:e.pointerId,x:e.clientX,y:e.clientY,moved:false}:null});
 modal.addEventListener('pointermove',e=>{if(modalBackdropPress&&e.pointerId===modalBackdropPress.id&&Math.hypot(e.clientX-modalBackdropPress.x,e.clientY-modalBackdropPress.y)>5)modalBackdropPress.moved=true});
 modal.addEventListener('pointerup',e=>{const p=modalBackdropPress;modalBackdropClick=!!p&&e.pointerId===p.id&&e.target===modal&&!p.moved&&Math.hypot(e.clientX-p.x,e.clientY-p.y)<=5;modalBackdropPress=null});
 modal.addEventListener('pointercancel',()=>{modalBackdropPress=null;modalBackdropClick=false});
-modal.onclick=e=>{const close=modalBackdropClick&&e.target===modal;modalBackdropClick=false;if(close)hideModal()};
+modal.onclick=e=>{const close=modalBackdropClick&&e.target===modal;modalBackdropClick=false;if(close)(typeof requestCloseModal==='function'?requestCloseModal:hideModal)()};
 let uiDialogQueue=Promise.resolve();
 function uiDialog(opts){
   const o=opts||{};
   if(typeof document==='undefined'||!document.body||typeof document.createElement!=='function'){
+    if(o.kind==='prompt')return Promise.resolve(prompt(o.message||'',o.defaultValue||''));
     return Promise.resolve(o.kind==='confirm'?confirm(o.message||''):(alert(o.message||''),true));
   }
   const run=()=>new Promise(resolve=>{
@@ -89,8 +103,14 @@ function uiDialog(opts){
       root.setAttribute('aria-modal','true');
       root.setAttribute('aria-describedby','anyDialogMessage');
       root.hidden=true;
-      root.innerHTML='<div class="any-dialog-box" tabindex="-1"><h3 class="any-dialog-title"></h3><p class="any-dialog-msg" id="anyDialogMessage"></p><div class="any-dialog-btns"></div></div>';
+      root.innerHTML='<div class="any-dialog-box" tabindex="-1"><h3 class="any-dialog-title"></h3><p class="any-dialog-msg" id="anyDialogMessage"></p><div class="any-dialog-field"></div><div class="any-dialog-btns"></div></div>';
       document.body.appendChild(root);
+    }
+    let fieldEl=root.querySelector('.any-dialog-field');
+    if(!fieldEl){
+      fieldEl=document.createElement('div');
+      fieldEl.className='any-dialog-field';
+      root.querySelector('.any-dialog-msg')?.after(fieldEl);
     }
     const box=root.querySelector('.any-dialog-box');
     const titleEl=root.querySelector('.any-dialog-title');
@@ -98,10 +118,22 @@ function uiDialog(opts){
     const btnsEl=root.querySelector('.any-dialog-btns');
     const prevFocus=document.activeElement;
     const isConfirm=o.kind==='confirm';
-    const title=o.title||(isConfirm?'请确认':'提示');
+    const isPrompt=o.kind==='prompt';
+    const title=o.title||(isPrompt?'请输入':isConfirm?'请确认':'提示');
     titleEl.textContent=title;
     root.setAttribute('aria-label',title);
     msgEl.textContent=String(o.message??'');
+    fieldEl.innerHTML='';
+    let inputEl=null;
+    if(isPrompt){
+      inputEl=document.createElement(o.multiline?'textarea':'input');
+      inputEl.className='any-dialog-input'+(o.multiline?' multiline':'');
+      if(!o.multiline)inputEl.type=o.inputType||'text';
+      if(o.multiline)inputEl.rows=o.rows||3;
+      inputEl.value=String(o.defaultValue??'');
+      if(o.placeholder)inputEl.placeholder=o.placeholder;
+      fieldEl.appendChild(inputEl);
+    }
     btnsEl.innerHTML='';
     let done=false;
     const finish=val=>{
@@ -116,37 +148,42 @@ function uiDialog(opts){
       }
       resolve(val);
     };
-    const cancelBtn=isConfirm?document.createElement('button'):null;
+    const cancelVal=isPrompt?null:false;
+    const cancelBtn=(isConfirm||isPrompt)?document.createElement('button'):null;
     if(cancelBtn){
       cancelBtn.type='button';
       cancelBtn.className='any-dialog-btn';
       cancelBtn.textContent=o.cancelText||'取消';
-      cancelBtn.onclick=()=>finish(false);
+      cancelBtn.onclick=()=>finish(cancelVal);
       btnsEl.appendChild(cancelBtn);
     }
     const okBtn=document.createElement('button');
     okBtn.type='button';
     okBtn.className='any-dialog-btn '+(o.danger?'danger':'pri');
-    okBtn.textContent=isConfirm?(o.confirmText||'确定'):(o.okText||'知道了');
-    okBtn.onclick=()=>finish(true);
+    okBtn.textContent=(isConfirm||isPrompt)?(o.confirmText||'确定'):(o.okText||'知道了');
+    okBtn.onclick=()=>finish(isPrompt?(inputEl?inputEl.value:''):true);
     btnsEl.appendChild(okBtn);
     const onKey=e=>{
-      if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();finish(false);return}
+      if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();finish(cancelVal);return}
+      if(isPrompt&&e.key==='Enter'&&!e.isComposing&&(!o.multiline||e.ctrlKey||e.metaKey)){
+        if(document.activeElement===inputEl){e.preventDefault();e.stopImmediatePropagation();finish(inputEl.value);return}
+      }
       if(e.key==='Tab'){
-        const focusables=[...btnsEl.querySelectorAll('button:not(:disabled)')];
+        const focusables=[...box.querySelectorAll('input:not(:disabled),textarea:not(:disabled),button:not(:disabled)')];
         if(!focusables.length){e.preventDefault();box.focus();return}
         const first=focusables[0],last=focusables[focusables.length-1];
         if(e.shiftKey&&(document.activeElement===first||document.activeElement===box)){e.preventDefault();last.focus()}
         else if(!e.shiftKey&&(document.activeElement===last||document.activeElement===box)){e.preventDefault();first.focus()}
       }
     };
-    const onBackdrop=e=>{if(e.target===root)finish(false)};
+    const onBackdrop=e=>{if(e.target===root)finish(cancelVal)};
     document.addEventListener('keydown',onKey,true);
     root.addEventListener('click',onBackdrop);
     root.hidden=false;
     root.classList.add('show');
-    const initial=(isConfirm&&o.danger&&cancelBtn)?cancelBtn:okBtn;
+    const initial=inputEl||((isConfirm&&o.danger&&cancelBtn)?cancelBtn:okBtn);
     initial.focus({preventScroll:true});
+    if(inputEl&&typeof inputEl.select==='function'&&!o.multiline)inputEl.select();
   });
   const next=uiDialogQueue.then(run,run);
   uiDialogQueue=next.then(()=>{},()=>{});
@@ -154,7 +191,8 @@ function uiDialog(opts){
 }
 function uiAlert(message,opts){return uiDialog({...(opts||{}),kind:'alert',message})}
 function uiConfirm(message,opts){return uiDialog({...(opts||{}),kind:'confirm',message})}
-if(typeof window!=='undefined'){window.uiAlert=uiAlert;window.uiConfirm=uiConfirm;}
+function uiPrompt(message,opts){return uiDialog({...(opts||{}),kind:'prompt',message})}
+if(typeof window!=='undefined'){window.uiAlert=uiAlert;window.uiConfirm=uiConfirm;window.uiPrompt=uiPrompt;window.setModalBeforeClose=setModalBeforeClose;window.requestCloseModal=requestCloseModal;}
 function apiError(status){return status===404?'后台缺少这个功能，可能仍在运行旧版本。请退出旧后台并重新打开 AnY。':status===403?'页面的连接凭证已失效，请刷新页面后重试。':status>=500?'后台处理失败，请查看应用日志并检查数据目录是否可写。':'请求失败（HTTP '+status+'）'}
 async function post(url,obj){let r;try{r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(obj||{})})}catch(e){return [false,{error:'无法连接 AnY 后台，请确认应用正在运行。'}]}let j;try{j=await r.json()}catch(e){return [false,{error:apiError(r.status)}]}if(!j||typeof j!=='object')return [false,{error:apiError(r.status)}];if(!r.ok){const msg=typeof j.error==='string'?j.error:'';const stale=!msg||msg==='owner only'||msg==='origin not allowed'||msg.startsWith('这个接口只给网页上的用户用');j.error=r.status===403?(stale?apiError(403):msg):(msg||apiError(r.status));}return [r.ok,j]}
 function fallbackCopy(t){

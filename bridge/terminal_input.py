@@ -20,27 +20,32 @@ def plain(value):
 
 
 def composer_mention(text, members, picked=None):
-    """Keep a single recipient while preserving the draft text."""
-    ids = sorted(set(members) | {"用户", "user"}, key=len, reverse=True)
-    selected = ""
-    count = 0
-
-    def strip_mention(match):
-        nonlocal selected, count
-        name = match[1].lower()
-        member = "用户" if name == "user" else name
-        count += 1
-        selected = "" if selected == member else member
-        return ""
-
-    pattern = r"@(" + "|".join(map(re.escape, ids)) + r")(?![A-Za-z0-9_])[ \t]?"
-    body = re.sub(pattern, strip_mention, text, flags=re.I)
-    if picked:
-        selected = "" if selected == picked else picked
-    if count < 2 and not picked:
+    """Preserve multiple @mentions; toggle or append when a member is explicitly picked."""
+    raw_ids = list(dict.fromkeys([*members, "用户", "user"]))
+    id_map = {("user" if mid.lower() == "user" else mid.lower()): ("用户" if mid.lower() == "user" else mid) for mid in raw_ids}
+    ids = sorted(raw_ids, key=len, reverse=True)
+    pattern = r"(^|[\s(（])@(" + "|".join(map(re.escape, ids)) + r")(?![A-Za-z0-9_])"
+    found: list[str] = []
+    for match in re.finditer(pattern, text, flags=re.I):
+        member = id_map.get(match[2].lower(), match[2].lower())
+        if member not in found:
+            found.append(member)
+    if not picked:
         return text
-    body = body.lstrip()
-    return (f"@{selected}" + (" " if body or picked else "") if selected else "") + body
+    target = id_map.get(str(picked).lower(), str(picked))
+    if target in found:
+        if target == "用户":
+            remove_pat = r"(^|[\s(（])@(?:用户|user)(?![A-Za-z0-9_])[ \t]?"
+        else:
+            remove_pat = r"(^|[\s(（])@" + re.escape(target) + r"(?![A-Za-z0-9_])[ \t]?"
+        return re.sub(remove_pat, lambda m: m[1], text, flags=re.I).lstrip(" \t")
+    lead_pat = r"^(?:@(?:" + "|".join(map(re.escape, ids)) + r")(?![A-Za-z0-9_])[ \t]*)+"
+    lead = re.match(lead_pat, text, flags=re.I)
+    if lead:
+        prefix = lead[0].rstrip(" \t")
+        rest = text[lead.end():]
+        return f"{prefix} @{target} {rest}"
+    return f"@{target} " + text.lstrip(" \t")
 
 
 @dataclass(frozen=True)
@@ -60,6 +65,13 @@ COMMANDS = {
     "mode": Command("切换讨论或干活模式", "discuss|work"),
     "status": Command("查看目录、成员和执行状态"),
     "stop": Command("停止当前回复", "[成员]", optional=True),
+    "approve": Command("批准等待确认的工具操作", "[成员]", optional=True),
+    "reject": Command("拒绝等待确认的工具操作", "[成员]", optional=True),
+    "wrapup": Command("整理本场结论并落盘"),
+    "undo": Command("撤回最近一步干活文件修改", "[步骤号]", optional=True),
+    "recall": Command("撤回最近一条自己发出的消息", "[消息ID]", optional=True),
+    "rename": Command("修改当前会话名称", "新名称"),
+    "skills": Command("查看当前会话成员启用的技能与工具", "[成员]", optional=True),
     "compact": Command("压缩成员上下文", "[成员]", optional=True),
     "agents": Command("查看已配置的联系人"),
     "scan": Command("查找本机 CLI / ACP Harness"),
@@ -78,6 +90,50 @@ COMMANDS = {
     "help": Command("查看键盘操作和命令"),
     "quit": Command("退出终端客户端"),
 }
+
+COMMAND_ALIASES = {
+    "新建": "new",
+    "切换": "resume",
+    "模型": "model",
+    "论道": "debate",
+    "继续论道": "debate-continue",
+    "总结论道": "debate-finish",
+    "模式": "mode",
+    "状态": "status",
+    "停止": "stop",
+    "批准": "approve",
+    "拒绝": "reject",
+    "落盘": "wrapup",
+    "撤回": "undo",
+    "撤回消息": "recall",
+    "改名": "rename",
+    "技能": "skills",
+    "压缩": "compact",
+    "成员": "agents",
+    "扫描": "scan",
+    "接入": "connect",
+    "邀请": "invite",
+    "交终端": "handoff",
+    "收回": "return",
+    "项目": "project",
+    "目标": "announce",
+    "公告": "announce",
+    "待办": "todo",
+    "完成": "done",
+    "账号": "account",
+    "登录": "login",
+    "退出账号": "logout",
+    "更新": "update",
+    "帮助": "help",
+    "退出": "quit",
+}
+
+
+def resolve_command_name(raw: str) -> str:
+    key = (raw or "").strip().lower()
+    if key in COMMANDS:
+        return key
+    return COMMAND_ALIASES.get(key, key)
 
 
 @dataclass(frozen=True)
@@ -236,24 +292,32 @@ class Composer(Vertical):
             name, space, argument = value[1:].partition(" ")
             if not space:
                 name = name.lower()
-                matched = sorted((key for key in COMMANDS if key.startswith(name)), key=lambda key: key != name)
+                alias_set = {COMMAND_ALIASES[alias] for alias in COMMAND_ALIASES if name and alias.startswith(name)}
+                canonical = resolve_command_name(name)
+                matched = sorted(
+                    (key for key in COMMANDS if key.startswith(name) or key in alias_set),
+                    key=lambda key: key != canonical,
+                )
                 return [Completion(f"/{key}", COMMANDS[key].description,
                                    f"/{key}" + (" " if COMMANDS[key].arguments else ""),
-                                   not COMMANDS[key].arguments or (key == name and COMMANDS[key].optional))
+                                   not COMMANDS[key].arguments or (key == canonical and COMMANDS[key].optional))
                         for key in matched]
-            if name.lower() in COMMANDS:
-                return self.complete_argument(name.lower(), argument)
+            canonical = resolve_command_name(name)
+            if canonical in COMMANDS:
+                return self.complete_argument(canonical, argument)
             return []
         mention = re.search(r"(?<![\w@])@([\w.-]*)$", value[:position])
         if mention:
             suffix = re.match(r"[\w.-]+", value[position:])
             end = position + (len(suffix[0]) if suffix else 0)
-            draft = value[:mention.start()] + value[end:]
-            members = [member for member, _ in self.complete_argument("@", "")]
+            before = value[:mention.start()]
+            after = value[end:]
+            space = "" if after[:1].isspace() else " "
             candidates = []
             for member, label in self.complete_argument("@", mention[1]):
-                updated = composer_mention(draft, members, member)
-                cursor = len(member) + 1 + int(not value[end:end + 1].isspace()) if updated.startswith("@" + member + " ") else 0
+                inserted = "@" + member + space
+                updated = before + inserted + after
+                cursor = len(before) + len(inserted)
                 candidates.append(Completion("@" + member, label, updated, cursor=cursor))
             return candidates
         return []

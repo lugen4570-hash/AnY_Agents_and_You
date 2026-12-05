@@ -78,8 +78,10 @@ def probe(base, timeout=.5):
     return "foreign", None
 
 
-def spawn_core(command, cwd):
+def spawn_core(command, cwd, port=None):
     env = dict(os.environ)
+    if port is not None:
+        env["ROUNDTABLE_PORT"] = str(port)
     if sys.platform == "darwin":
         primary = Path.home() / "Library" / "Application Support" / "AnY"
         legacy = Path.home() / "Library" / "Application Support" / "Cojam"

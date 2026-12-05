@@ -9,7 +9,13 @@ async function checkConnectionBackend(signal) {
     if (!response.ok) throw Error();
     info = await response.json();
   } catch (e) { if (signal && signal.aborted) throw e; throw Error('无法连接 AnY 后台，请重新打开 AnY 后重试。'); }
-  if (info.app !== 'AI Bridge' || info.version !== '2.8.55' || info.api_revision !== 3)
+  const expectedVersion = typeof document !== 'undefined' ? (document.querySelector('meta[name=rt-version]')?.content || '') : '';
+  const expectedRevRaw = typeof document !== 'undefined' ? (document.querySelector('meta[name=rt-api-rev]')?.content || '') : '';
+  const expectedRev = /^\d+$/.test(expectedRevRaw) ? Number(expectedRevRaw) : 3;
+  const validApp = info.app === 'AI Bridge' || info.brand === 'AnY';
+  const validSemver = /^\d+\.\d+\.\d+/.test(String(info.version || ''));
+  const versionMismatch = !validSemver || (expectedVersion && expectedVersion !== '__RT_VERSION__' && info.version !== expectedVersion);
+  if (!validApp || info.api_revision !== expectedRev || versionMismatch)
     throw Error('界面与后台版本不一致。请重新打开最新的 AnY，再刷新此页面。');
   return info;
 }
@@ -661,15 +667,32 @@ function renderConnectionSetup(w) {
       + '<h4>邀请与游客</h4><div id="connInviteList">正在读取…</div>';
   } else if (w.type === 'local') {
     const local = localAgentChoices();
-    w.localChoice = w.localChoice || (local.find(a => a.enabled) || {}).id || '__custom__';
-    if (w.localChoice !== '__custom__' && !local.some(a => a.id === w.localChoice)) {
-      w.localChoice = (local[0] || {}).id || '__custom__';
+    const hasLocal = local.length > 0;
+    if (!w.localChoice) w.localChoice = hasLocal ? ((local.find(a => a.enabled) || local[0]).id) : '__guide__';
+    if (w.localChoice !== '__custom__' && w.localChoice !== '__guide__' && !local.some(a => a.id === w.localChoice)) {
+      w.localChoice = hasLocal ? local[0].id : '__guide__';
       w.id = ''; w.saved = false; w.status = null;
     }
-    content += '<p class="hint">选择一个已检索到的程序。安装或卸载后可以重新检索。</p><button id="connRescan" type="button">重新检索已安装程序</button>'
-      + '<div id="connProgramList">' + connectionProgramRows(local, w.localChoice, '手动添加 CLI 或 ACP 程序') + '</div>' + '<section id="connCustom"' + (w.localChoice === '__custom__' ? '' : ' hidden') + '><h4>手动填写程序</h4>' + connectionNameFields(w.localChoice === '__custom__' ? w : {...w, saved: false}) + '<label>协议类型<select id="connLocalDriver"><option value="cli"' + (w.form.localDriver !== 'acp' ? ' selected' : '') + '>无头命令行 (CLI)</option><option value="acp"' + (w.form.localDriver === 'acp' ? ' selected' : '') + '>ACP 协议 (Agent Client Protocol)</option></select></label><label>命令或可执行文件路径<input id="connCommand" placeholder="my-agent 或完整程序路径" value="' + esc(w.form.command || '') + '"></label><h4>调用参数</h4><p class="hint">每个参数单独添加，不需要引号或配置文件。</p><div id="connArgs">' + connectionArgsMarkup(w) + '</div></section><button id="connCheck" class="pri">检测并验证程序</button><p class="hint">检查程序是否可用；登录和模型权限将在首次回复时确认。</p>';
-    if (!local.length) content += '<p class="hint">还没找到可以直接调用的命令行程序。安装并登录后，再回来检索。</p>';
-    content += '<p><button type="button" id="connCustomHttp">连接自建 Harness 服务</button></p>';
+    const installStarters = [
+      { id: 'claude', name: 'Claude Code', cmd: 'npm install -g @anthropic-ai/claude-code', doc: 'https://docs.anthropic.com/en/docs/claude-code/overview', tip: '安装后在终端运行 claude 完成一次登录即可' },
+      { id: 'codex', name: 'Codex CLI', cmd: 'npm install -g @openai/codex', doc: 'https://github.com/openai/codex', tip: '安装后在终端运行 codex 登录 OpenAI 账号' },
+      { id: 'gemini', name: 'Gemini CLI', cmd: 'npm install -g @google/gemini-cli', doc: 'https://github.com/google-gemini/gemini-cli', tip: '安装后在终端运行 gemini 登录 Google 账号' },
+    ];
+    if (!hasLocal && w.localChoice !== '__custom__') {
+      content += '<div class="cli-install-guide"><h4>本机还没有可用的 AI CLI？2 分钟装好一个</h4>'
+        + '<p class="hint">先在终端安装任意一个命令行 AI 工具并登录一次，然后点下方「重新检索」即可自动接入：</p>'
+        + '<div class="cli-install-cards">' + installStarters.map(item =>
+          '<div class="cli-install-card"><div class="cli-install-card-head"><b>' + esc(item.name) + '</b><a href="' + item.doc + '" target="_blank" rel="noopener noreferrer">官方说明 ↗</a></div>'
+          + '<code>' + esc(item.cmd) + '</code>'
+          + '<div class="cli-install-card-actions"><button type="button" data-copy-install="' + esc(item.cmd) + '">复制安装命令</button><span class="hint" style="margin:0">' + esc(item.tip) + '</span></div></div>'
+        ).join('') + '</div>'
+        + '<div class="btns" style="justify-content:flex-start"><button id="connRescan" type="button" class="pri">我装好了，重新检索</button><button type="button" id="connOpenManual">手动添加 CLI / ACP 程序</button></div></div>'
+        + '<p><button type="button" id="connCustomHttp">连接自建 AI 服务（HTTP）</button></p>';
+    } else {
+      content += '<p class="hint">选择一个已检索到的本机程序。安装或卸载后可以重新检索。</p><button id="connRescan" type="button">重新检索已安装程序</button>'
+        + '<div id="connProgramList">' + connectionProgramRows(local, w.localChoice, '手动添加 CLI 或 ACP 程序') + '</div>' + '<section id="connCustom"' + (w.localChoice === '__custom__' ? '' : ' hidden') + '><h4>手动填写程序</h4>' + connectionNameFields(w.localChoice === '__custom__' ? w : {...w, saved: false}) + '<label>协议类型<select id="connLocalDriver"><option value="cli"' + (w.form.localDriver !== 'acp' ? ' selected' : '') + '>无头命令行 (CLI)</option><option value="acp"' + (w.form.localDriver === 'acp' ? ' selected' : '') + '>ACP 协议 (Agent Client Protocol)</option></select></label><label>命令或可执行文件路径<input id="connCommand" placeholder="my-agent 或完整程序路径" value="' + esc(w.form.command || '') + '"></label><h4>调用参数</h4><p class="hint">每个参数单独添加，不需要引号或配置文件。</p><div id="connArgs">' + connectionArgsMarkup(w) + '</div></section><button id="connCheck" class="pri">检测并验证程序</button><p class="hint">检查程序是否可用；登录和模型权限将在首次回复时确认。</p>';
+      content += '<p><button type="button" id="connCustomHttp">连接自建 AI 服务（HTTP）</button></p>';
+    }
   } else {
     content += connectionNameFields(w);
     if (w.type === 'http') {
@@ -707,6 +730,15 @@ function renderConnectionSetup(w) {
     renderDeviceSetup(w);
   }
   if (w.type === 'local') {
+    document.querySelectorAll('[data-copy-install]').forEach(btn => {
+      btn.onclick = async () => {
+        const ok = typeof copyText === 'function' ? await copyText(btn.dataset.copyInstall) : false;
+        btn.textContent = ok ? '已复制命令' : '复制失败，请手动复制';
+        setTimeout(() => { if (btn.isConnected) btn.textContent = '复制安装命令'; }, 2000);
+      };
+    });
+    const openManual = document.getElementById('connOpenManual');
+    if (openManual) openManual.onclick = () => { w.localChoice = '__custom__'; renderConnectionWizard(); };
     const argsBox = document.getElementById('connArgs');
     if (argsBox) argsBox.onclick = event => {
       const remove = event.target.closest('[data-agent-remove]');
@@ -731,6 +763,7 @@ function renderConnectionSetup(w) {
       try {
         await refreshContacts(w.controller.signal, true);
         if (wizardCurrent(w) && w.type === 'local' && w.step === 2 && !w.busy) {
+          if (w.localChoice === '__guide__' && localAgentChoices().length) w.localChoice = '';
           w.status = (agCat.connections || {})[w.id] || null;
           w.scanning = false;
           renderConnectionWizard();
@@ -742,13 +775,13 @@ function renderConnectionSetup(w) {
       button.onclick = () => {
         if (w.busy || w.scanning || w.localChoice === button.dataset.connProgram) return;
         w.localChoice = button.dataset.connProgram;
-        w.id = w.localChoice === '__custom__' ? '' : w.localChoice;
+        w.id = (w.localChoice === '__custom__' || w.localChoice === '__guide__') ? '' : w.localChoice;
         w.saved = !!w.id; w.status = (agCat.connections || {})[w.id] || null; w.form = {};
         renderConnectionWizard();
-        document.getElementById('connProgramList').querySelector('[aria-pressed="true"]')?.focus({preventScroll:true});
+        document.getElementById('connProgramList')?.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true});
       };
     });
-    if (w.localChoice !== '__custom__') { w.id = w.localChoice; w.saved = true; w.status = (agCat.connections || {})[w.id] || w.status; }
+    if (w.localChoice !== '__custom__' && w.localChoice !== '__guide__') { w.id = w.localChoice; w.saved = true; w.status = (agCat.connections || {})[w.id] || w.status; }
   }
   if (w.type === 'user') {
     renderGuestSetup(w);

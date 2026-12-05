@@ -7,7 +7,7 @@
 3. 增量在拿到锁之后才取快照，所以排着队的那段时间里新来的消息也会带上。
 
 本文件后半段是会议目录的增删（新建、列表、归档、回收站）和 Rooms（已经读进内存的会议）。"""
-import copy, json, os, queue, re, secrets, shutil, stat, subprocess, threading, time
+import copy, json, math, os, queue, re, secrets, shutil, stat, subprocess, threading, time
 from contextlib import ExitStack
 from datetime import datetime
 from typing import Any, Sequence
@@ -27,6 +27,7 @@ ai_caller = drivers.call
 ai_native_compact = agents.compact_native   # (ai, sid, room) -> bool
 
 QUOTE_LEN = 200
+APPROVAL_TIMEOUT = 90
 MAX_CONTEXT = 120          # context = full 的 AI（没有会话、每轮递整份记录）最多递多少条，再长就只给最近的
 MAX_BOARD = 100
 MAX_BOARD_TEXT = 500
@@ -950,13 +951,28 @@ class Room:
             return False, "没装或没启用：%s" % "、".join(bad)
         want = [a for a in ok_ids if a in want]      # 按注册表的顺序
         with self.lock:
-            if self.busy_for():
-                return False, "AI 还在回复，等它们说完再改"
             old = list(self.ais)
             if want == old and member_permissions is None and guest_discussion is None and dispatch_devices is None:
                 return True, ""
+            old_perms = {pid: access.permissions(self, pid) for pid in old}
+            old_guest = dict(self.meta.get("guest_discussion", {}))
+            affected: set[str] = set(old) - set(want)
+            if member_permissions is not None:
+                for pid in want:
+                    if pid in old:
+                        next_perm = dict(access.HUMAN_PERMISSIONS if access.human(pid) else access.PERMISSIONS,
+                                         **member_permissions.get(pid, {}))
+                        if next_perm != old_perms.get(pid):
+                            affected.add(pid)
+            if guest_discussion is not None:
+                for pid in want:
+                    if pid in old and bool(guest_discussion.get(pid)) != bool(old_guest.get(pid)):
+                        affected.add(pid)
+            busy_affected = [pid for pid in affected if self.busy_for(pid)]
+            if busy_affected:
+                return False, "%s 还在回复，等它说完再调整其权限或移除" % "、".join(busy_affected)
             previous = copy.deepcopy(self.meta)
-            old_work = {pid: access.permissions(self, pid)["work"] for pid in old}
+            old_work = {pid: old_perms[pid]["work"] for pid in old}
             self._ensure_meta_for(want)
             self.meta["participants"] = want
             for pid in set(old) - set(want):
@@ -1014,10 +1030,23 @@ class Room:
                 pid not in ids or not access.guest_model(pid) or type(value) is not bool
                 for pid, value in guest_discussion.items())):
             return False, "当前没有可隔离开放给外部成员的 Agent"
+        with self.lock:
+            codex_before = (
+                "codex" in self.ais,
+                copy.deepcopy(access.permissions(self, "codex")) if "codex" in self.ais else None,
+                bool(self.meta.get("guest_discussion", {}).get("codex")),
+            )
         ok, msg = self.set_participants(ids, permissions, guest_discussion, dispatch_devices)
         if not ok:
             return ok, msg
-        agents.stop_codex(self)
+        with self.lock:
+            codex_after = (
+                "codex" in self.ais,
+                copy.deepcopy(access.permissions(self, "codex")) if "codex" in self.ais else None,
+                bool(self.meta.get("guest_discussion", {}).get("codex")),
+            )
+        if codex_before != codex_after:
+            agents.stop_codex(self)
         return True, ""
 
     def remove_external_human(self, pid):
@@ -1137,8 +1166,8 @@ class Room:
         with self.lock:
             if self.closed or ai not in self.ais:
                 return False, "此 Agent 不在当前会话"
-            if self.busy_for() or self.meta.get("handed_off", {}).get(ai) or execution.binding(self, ai)["phase"] != "ready":
-                return False, "请先等会话空闲并收回执行端"
+            if self.busy_for(ai) or self.meta.get("handed_off", {}).get(ai) or execution.binding(self, ai)["phase"] != "ready":
+                return False, "请先等 %s 空闲并收回执行端" % ai
             sid = self.meta.get(ai + "_session")
             if not sid:
                 return False, "此 Agent 没有可重开的会话"
@@ -1299,11 +1328,21 @@ class Room:
                 and all(access.allowed(self, ai, perm) for perm in ("read", "post", "work")))
 
     def request_turn_approval(self, ai, title):
-        deadline = time.monotonic() + 90
+        timeout = max(0.1, float(APPROVAL_TIMEOUT))
+        deadline = time.monotonic() + timeout
+        expires_at = time.time() + timeout
+        timed_out = False
+        approval_title = title[:300]
         with self.turn_ready:
             if not self._approval_active(ai) or ai in self.turn_approvals:
                 return False
-            approval = {"id": secrets.token_urlsafe(12), "ai": ai, "title": title[:300]}
+            approval = {
+                "id": secrets.token_urlsafe(12),
+                "ai": ai,
+                "title": approval_title,
+                "timeout": int(math.ceil(timeout)),
+                "expires_at": round(expires_at, 3),
+            }
             pending = {"request": approval, "decision": None, "deadline": deadline}
             self.turn_approvals[ai] = pending
             try:
@@ -1312,10 +1351,15 @@ class Room:
                 while self._approval_active(ai):
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
+                        timed_out = True
                         break
                     if pending["decision"] is not None:
                         return pending["decision"] == "allow"
                     self.turn_ready.wait(min(remaining, 0.5))
+                if timed_out and pending["decision"] is None and self._approval_active(ai):
+                    self.system_note("%s 的工具确认已超时（%d 秒），操作已自动拒绝：%s" % (
+                        ai, int(math.ceil(timeout)), approval["title"],
+                    ))
                 return False
             finally:
                 self.turn_approvals.pop(ai, None)
@@ -1391,8 +1435,8 @@ class Room:
             return "没有这一步", None, None, None
         if st.get("undone"):
             return "这一步已经撤回过了", None, None, None
-        if self.busy_for():
-            return "AI 还在回复，等它们说完再撤回", None, None, None
+        if self.busy_for(st["ai"]):
+            return "%s 还在回复，等它说完再撤回" % st["ai"], None, None, None
         try:
             top, _ = ws.git_dirs(self.workdir())
             paths = {f["path"]: ws.full_of(top, f["path"]) for f in st["files"] if not f.get("nb")}
@@ -2301,9 +2345,15 @@ class Room:
                 failure = self.turn_failures.get(a)
                 failure_id = failure["id"] if failure and failure["id"] not in self.recalled else None
                 pending = self.turn_approvals.get(a)
+                approval_payload = None
+                if pending and pending["decision"] is None:
+                    approval_payload = {
+                        **pending["request"],
+                        "remaining": max(0, int(math.ceil(pending["deadline"] - time.monotonic()))),
+                    }
                 ais[a] = {"session": bool(self.meta.get(a + "_session")), "handed_off": self.meta["handed_off"][a],
                           "failure": failure_id,
-                          "approval": pending["request"] if pending and pending["decision"] is None else None,
+                          "approval": approval_payload,
                           "busy": self.busy_for(a), "compacting": a in self.state["compacting"],
                           "can_compact": self._can_compact_locked(a)[0] and a not in self.state["compacting"],
                           "compact_at": cp_at, "cmd": self.handoff_cmd(a),
@@ -2323,6 +2373,7 @@ class Room:
                     "archived": is_archived(self.meta["status"]),
                     "announcement": self.meta["announcement"], "ann_ver": self.meta["ann_ver"], "ais": ais,
                     "board": self.meta["board"], "workdir": self.workdir(), "default_workdir": PROJECT, "stop_each": True,
+                    "wrapup_target": self._wrapup_target(),
                     "mode": self.mode(),
                     "debate": debate.snapshot(self),
                     "steps_undone": [int(k) for k, v in self.meta["steps"].items() if v.get("undone")],

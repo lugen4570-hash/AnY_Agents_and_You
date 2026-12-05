@@ -5,6 +5,7 @@
 // - Global Settings center (General / Agents & Connections / Extensions / About & Updates)
 (function (root) {
   const notifyAlert = (msg, opts) => typeof root.uiAlert === 'function' ? root.uiAlert(msg, opts) : (alert(msg), Promise.resolve());
+  const notifyConfirm = (msg, opts) => typeof root.uiConfirm === 'function' ? root.uiConfirm(msg, opts) : Promise.resolve(confirm(msg));
   const THEME_KEY = 'any_theme';
   const LANG_KEY = 'any_lang';
   const SIDE_TAB_KEY = 'any_side_tab';
@@ -14,8 +15,29 @@
     'zh-CN': {
       'nav.settings': '设置',
       'nav.new': '＋ 新建会话',
+      'nav.newLabel': '新建会话',
+      'nav.sessions': '会话',
+      'nav.contacts': '联系人',
+      'nav.projects': '项目与会话',
+      'nav.allContacts': '全部联系人',
+      'nav.manage': '管理',
+      'nav.connect': '＋ 接入',
+      'nav.localUser': '本机用户',
+      'nav.cloudAccount': '账号与同步',
+      'nav.update': '更新',
+      'nav.quit': '退出 AnY',
       'nav.search': '搜索项目或会话',
-      'side.title': '会议详情与看板',
+      'side.title': '会话详情与看板',
+      'side.rename': '改名',
+      'side.members': '成员与权限',
+      'side.wrapup': '整理并落盘',
+      'side.goal': '目标',
+      'side.edit': '编辑',
+      'side.cancel': '取消',
+      'side.claims': '正在改的文件',
+      'side.claimMine': '我在改…',
+      'side.env': '环境',
+      'side.ctx': '上下文',
       'side.tabAgents': '成员',
       'side.tabBoard': '看板',
       'side.tabOutput': '产出',
@@ -96,8 +118,29 @@
     en: {
       'nav.settings': 'Settings',
       'nav.new': '+ New Session',
+      'nav.newLabel': 'New Session',
+      'nav.sessions': 'Sessions',
+      'nav.contacts': 'Contacts',
+      'nav.projects': 'Projects & Sessions',
+      'nav.allContacts': 'All Contacts',
+      'nav.manage': 'Manage',
+      'nav.connect': '+ Connect',
+      'nav.localUser': 'Local User',
+      'nav.cloudAccount': 'Account & Sync',
+      'nav.update': 'Update',
+      'nav.quit': 'Quit AnY',
       'nav.search': 'Search projects or sessions',
       'side.title': 'Session Inspector',
+      'side.rename': 'Rename',
+      'side.members': 'Members & Permissions',
+      'side.wrapup': 'Wrap Up',
+      'side.goal': 'Goal',
+      'side.edit': 'Edit',
+      'side.cancel': 'Cancel',
+      'side.claims': 'Active File Locks',
+      'side.claimMine': 'Lock File…',
+      'side.env': 'Environment',
+      'side.ctx': 'Context',
       'side.tabAgents': 'Agents',
       'side.tabBoard': 'Board',
       'side.tabOutput': 'Output',
@@ -223,6 +266,12 @@
       const theme = tag.dataset.theme;
       tag.media = value === 'system' ? tag.dataset.systemMedia : value === theme ? 'all' : 'not all';
     });
+    try {
+      const resolvedDark = value === 'dark' || (value === 'system' && typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: dark)').matches);
+      const resolvedMode = resolvedDark ? 'dark' : 'light';
+      if (root.pywebview?.api?.set_theme) root.pywebview.api.set_theme(resolvedMode);
+      if (root.anyDesktop?.setTheme) root.anyDesktop.setTheme(resolvedMode);
+    } catch (e) {}
     return value;
   }
 
@@ -278,30 +327,61 @@
   }
 
   function composerMention(text, state, clicked) {
-    const ids = [...new Set([...(state?.participants || []), ...getRoomAiIds(state), '用户', 'user'])]
-      .sort((a, b) => b.length - a.length).map(id => id.replaceAll('.', '\\.'));
-    let selected = '';
-    let count = 0;
+    const rawIds = [...new Set([...(state?.participants || []), ...getRoomAiIds(state), '用户', 'user'])];
+    const idMap = new Map(rawIds.map(id => [id.toLowerCase() === 'user' ? 'user' : id.toLowerCase(), id.toLowerCase() === 'user' ? '用户' : id]));
+    const escaped = rawIds.slice().sort((a, b) => b.length - a.length).map(id => id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
     const original = String(text || '');
-    const pattern = new RegExp('@(' + ids.join('|') + ')(?![A-Za-z0-9_])[ \\t]?', 'gi');
-    const body = original.replace(pattern, (full, name) => {
-      const id = name.toLowerCase() === 'user' ? '用户' : name.toLowerCase();
-      count++;
-      selected = selected === id ? '' : id;
-      return '';
-    });
-    if (clicked) selected = selected === clicked ? '' : clicked;
-    if (count < 2 && !clicked) return {selected, count, text:original};
-    return {selected, count, text:(selected ? '@' + selected + (clicked || body.trimStart() ? ' ' : '') : '') + body.trimStart()};
+    const pattern = new RegExp('(^|[\\s(（])@(' + escaped.join('|') + ')(?![A-Za-z0-9_])', 'gi');
+    const mentions = [];
+    let m;
+    while ((m = pattern.exec(original)) !== null) {
+      const id = idMap.get(m[2].toLowerCase()) || m[2].toLowerCase();
+      if (!mentions.includes(id)) mentions.push(id);
+    }
+    const targetId = clicked ? (idMap.get(String(clicked).toLowerCase()) || String(clicked)) : '';
+    if (!targetId) {
+      const selected = mentions.length === 1 ? mentions[0] : (mentions[mentions.length - 1] || '');
+      return { selected, mentions, count: mentions.length, text: original };
+    }
+    let nextMentions;
+    let nextText;
+    if (mentions.includes(targetId)) {
+      nextMentions = mentions.filter(id => id !== targetId);
+      const targetEsc = targetId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const removeRe = targetId === '用户'
+        ? /(^|[\s(（])@(?:用户|user)(?![A-Za-z0-9_])[ \t]?/gi
+        : new RegExp('(^|[\\s(（])@' + targetEsc + '(?![A-Za-z0-9_])[ \\t]?', 'gi');
+      nextText = original.replace(removeRe, (full, lead) => lead).replace(/^[ \t]+/, '');
+    } else {
+      nextMentions = [...mentions, targetId];
+      const leadRe = new RegExp('^(?:@(?:' + escaped.join('|') + ')(?![A-Za-z0-9_])[ \\t]*)+', 'i');
+      const leadMatch = original.match(leadRe);
+      if (leadMatch) {
+        const prefix = leadMatch[0].replace(/[ \t]+$/, '');
+        const rest = original.slice(leadMatch[0].length);
+        nextText = prefix + ' @' + targetId + ' ' + rest;
+      } else {
+        const body = original.trimStart();
+        nextText = '@' + targetId + ' ' + body;
+      }
+    }
+    const selected = nextMentions.length === 1 ? nextMentions[0] : (nextMentions[nextMentions.length - 1] || '');
+    return { selected, mentions: nextMentions, count: nextMentions.length, text: nextText };
   }
 
   function resolveComposerTarget(text, state) {
     const aiIds = getRoomAiIds(state);
-    const {selected} = composerMention(text, state);
-    if (selected && aiIds.includes(selected)) {
-      return { mode: 'single', aiId: selected, explicit: true, aiIds };
+    const { mentions } = composerMention(text, state);
+    if (mentions.length) {
+      const mentionedAis = mentions.filter(id => aiIds.includes(id));
+      if (mentionedAis.length === 1) {
+        return { mode: 'single', aiId: mentionedAis[0], explicit: true, aiIds: mentionedAis };
+      }
+      if (mentionedAis.length > 1) {
+        return { mode: 'multi', aiIds: mentionedAis, explicit: true, allAiIds: aiIds };
+      }
+      return { mode: 'multi', aiIds: [], explicit: true, allAiIds: aiIds };
     }
-    if (selected) return { mode: 'multi', aiIds: [], explicit: true, allAiIds: aiIds };
     if (aiIds.length === 1) {
       return { mode: 'single', aiId: aiIds[0], explicit: false, aiIds };
     }
@@ -590,6 +670,14 @@
       fillArgs: false,
       desc: '预览并按步撤回最近一次干活文件修改',
       descEn: 'Preview and undo latest edit step',
+    },
+    {
+      name: 'update',
+      aliases: ['更新'],
+      argsHint: '',
+      fillArgs: false,
+      desc: '检查并安装 AnY 新版本',
+      descEn: 'Check for AnY updates',
     },
     {
       name: 'new',
@@ -1239,9 +1327,39 @@
     element.appendChild(controls);
   }
 
+  let approvalCountdownTimer = 0;
+
+  function updateApprovalCountdowns() {
+    const cards = typeof feed !== 'undefined' && feed ? [...feed.querySelectorAll('[data-approval-deadline]')] : [];
+    if (!cards.length) {
+      if (approvalCountdownTimer) { clearInterval(approvalCountdownTimer); approvalCountdownTimer = 0; }
+      return;
+    }
+    let expired = false;
+    const now = Date.now();
+    cards.forEach(card => {
+      const deadline = Number(card.dataset.approvalDeadline || 0);
+      const note = card.querySelector('.room-feedback-state');
+      if (!note || !deadline) return;
+      const secs = Math.max(0, Math.ceil((deadline - now) / 1000));
+      if (secs > 0) {
+        note.textContent = '这次操作需要你确认（剩余 ' + secs + ' 秒，超时将自动拒绝）。';
+      } else {
+        note.textContent = '确认已超时，正在刷新状态…';
+        delete card.dataset.approvalDeadline;
+        expired = true;
+      }
+    });
+    if (expired) {
+      if (typeof loadState === 'function') loadState();
+      if (typeof poll === 'function') poll();
+    }
+  }
+
   function syncRoomFeedback() {
     const room = S?.meeting;
     if (!room) return;
+    let hasActiveApproval = false;
     feed.querySelectorAll('[data-feedback-id]').forEach(card => {
       const id = Number(card.dataset.feedbackId), message = msgById[id];
       if (!message) return;
@@ -1249,6 +1367,19 @@
       const failure = message.failure;
       const agent = S.ais?.[(approval || failure).ai];
       const active = approval ? agent?.approval?.id === approval.id : agent?.failure === id && !agent.busy && failure.retryable;
+      if (approval && active) {
+        hasActiveApproval = true;
+        const liveApproval = agent?.approval || approval;
+        let deadline = 0;
+        if (typeof liveApproval.remaining === 'number' && Number.isFinite(liveApproval.remaining)) {
+          deadline = Date.now() + Math.max(0, liveApproval.remaining) * 1000;
+        } else if (typeof liveApproval.expires_at === 'number' && Number.isFinite(liveApproval.expires_at)) {
+          deadline = liveApproval.expires_at * 1000;
+        }
+        if (deadline) card.dataset.approvalDeadline = String(deadline);
+      } else {
+        delete card.dataset.approvalDeadline;
+      }
       const signature = JSON.stringify([active, S.mode, S.running, S.queued, S.steps_undone, (S.claims || []).map(claim => claim.key)]);
       if (card.dataset.state === signature) return;
       card.dataset.state = signature;
@@ -1266,7 +1397,7 @@
         button.textContent = label;
         button.onclick = async () => {
           if (submitting) return;
-          if (confirmText && !window.confirm(confirmText)) return;
+          if (confirmText && !await notifyConfirm(confirmText, { title: '请确认', confirmText: '继续', cancelText: '取消' })) return;
           submitting = true;
           actions.querySelectorAll('button').forEach(action => { action.disabled = true; });
           error.hidden = true;
@@ -1278,6 +1409,7 @@
             error.hidden = false;
             actions.querySelectorAll('button').forEach(action => { action.disabled = false; });
           } else {
+            delete card.dataset.approvalDeadline;
             actions.replaceChildren();
             note.textContent = approval ? '确认已提交。' : '已安排重试。';
             poll();
@@ -1286,10 +1418,16 @@
         actions.appendChild(button);
       }
       if (approval) {
-        note.textContent = active ? '这次操作需要你确认。' : '确认已结束。';
         if (active) {
+          const dl = Number(card.dataset.approvalDeadline || 0);
+          const secs = dl ? Math.max(0, Math.ceil((dl - Date.now()) / 1000)) : 0;
+          note.textContent = secs > 0
+            ? '这次操作需要你确认（剩余 ' + secs + ' 秒，超时将自动拒绝）。'
+            : '这次操作需要你确认。';
           addAction('仅允许这次', 'turn/approval', {id:approval.id, decision:'allow'});
           addAction('拒绝', 'turn/approval', {id:approval.id, decision:'deny'});
+        } else {
+          note.textContent = '确认已结束。';
         }
         return;
       }
@@ -1312,6 +1450,16 @@
         });
       }
     });
+    if (hasActiveApproval) {
+      updateApprovalCountdowns();
+      if (!approvalCountdownTimer && typeof setInterval === 'function') {
+        approvalCountdownTimer = setInterval(updateApprovalCountdowns, 1000);
+        if (approvalCountdownTimer && typeof approvalCountdownTimer.unref === 'function') approvalCountdownTimer.unref();
+      }
+    } else if (approvalCountdownTimer) {
+      clearInterval(approvalCountdownTimer);
+      approvalCountdownTimer = 0;
+    }
   }
 
   // ---- Right Inspector ----
@@ -1406,12 +1554,19 @@
       extBtn.textContent = t('composer.ext');
     }
     if (modelBtn) {
-      const {selected} = composerMention(taEl ? taEl.value : '', state);
+      const { mentions } = composerMention(taEl ? taEl.value : '', state);
       document.getElementById('quick')?.querySelectorAll?.('[data-mention]').forEach(button => {
-        button.setAttribute('aria-pressed', String(button.dataset.mention === selected));
+        button.setAttribute('aria-pressed', String(mentions.includes(button.dataset.mention)));
       });
       const chip = buildModelChipState(taEl ? taEl.value : '', state, contacts);
       modelBtn.disabled = chip.disabled;
+      if (chip.disabled) {
+        if (!has) modelBtn.title = '请先新建或打开一个会话';
+        else if (!getRoomAiIds(state).length) modelBtn.title = '当前会话暂无 AI 成员，请先在「成员与权限」中邀请 AI';
+        else modelBtn.title = '当前仅 @ 人类成员，无需切换 AI 模型';
+      } else {
+        modelBtn.title = '查看或切换当前会话模型';
+      }
       modelBtn.classList.toggle('readonly', chip.readonly);
       modelBtn.classList.toggle('pending', chip.pending);
       modelBtn.innerHTML = (chip.pending ? '<span class="chip-dot" title="' + esc(t('composer.pending')) + '"></span>' : '')
@@ -1763,6 +1918,10 @@
         } else if (typeof openRename === 'function' && S) {
           openRename(RID, S.title);
         }
+        return true;
+      case 'update':
+        if (root.anyUpdate && typeof root.anyUpdate.open === 'function') root.anyUpdate.open();
+        else openAppSettings('about');
         return true;
       case 'help':
         showSlashHelpModal();
@@ -2257,7 +2416,7 @@
       about: t('settings.about'),
     };
     const bodyHtml = settingsTab === 'general' ? renderGeneralTab()
-      : settingsTab === 'personal' ? '<div class="settings-group"><div class="ext-toolbar"><div><h4>已连接的个人设备</h4><p class="hint" style="margin:0">让手机、平板或另一台电脑以你的身份打开 AnY，并配置每台设备的名称与派活权限。</p></div><div class="ext-actions"><button type="button" class="pri" id="settingsPersonalDevices">＋ 接入新设备</button></div></div><div id="personalDeviceList"><p class="hint">正在读取已连接设备…</p></div></div>'
+      : settingsTab === 'personal' ? '<div class="settings-group"><div class="ext-toolbar"><div><h4>本机直连设备（局域网 / Tailscale）</h4><p class="hint" style="margin:0">让手机、平板或另一台电脑直接访问这台主机的工作区并配置派活权限（与「账号与同步」中的云账号偏好同步设备相互独立）。</p></div><div class="ext-actions"><button type="button" class="pri" id="settingsPersonalDevices">＋ 接入新设备</button></div></div><div id="personalDeviceList"><p class="hint">正在读取已连接设备…</p></div></div>'
       : settingsTab === 'agents' ? renderAgentsTab()
       : settingsTab === 'about' ? renderAboutTab()
       : settingsTab === 'tutorial' ? ''
@@ -2283,12 +2442,92 @@
   }
 
   // ---- Wire DOM Events ----
+  let greetGuideSig = '';
+
+  function syncEmptyGreetGuide() {
+    const guide = document.getElementById('greetGuide');
+    if (!guide) return;
+    const state = typeof S !== 'undefined' ? S : null;
+    const contacts = typeof CONTACTS !== 'undefined' ? CONTACTS : [];
+    const hasRoom = Boolean(state && state.meeting);
+    if (!hasRoom) {
+      greetGuideSig = '';
+      guide.innerHTML = '';
+      return;
+    }
+    const model = buildOnboardingState(state, contacts);
+    const lang = resolveLang(getLangPref());
+    const starters = lang === 'en'
+      ? ['Summarize the project structure and main entry points', 'Discuss a design plan for a new feature', 'Investigate a recent error or failing test']
+      : ['先帮我梳理这个项目的目录和核心入口', '我想做一个新功能，先一起讨论方案', '帮我排查最近的一处报错原因'];
+    const sig = JSON.stringify([state.meeting, lang, model.roomAiIds, model.availableContactAis.length > 0]);
+    if (greetGuideSig === sig) return;
+    greetGuideSig = sig;
+    if (!model.roomAis.length) {
+      guide.innerHTML = '<div class="greet-guide-tip">这个会话还没有 AI 成员，先添加一位即可开始协作。</div>'
+        + '<div class="greet-guide-actions">'
+        + '<button type="button" class="pri" data-greet-action="connect">＋ 接入本机 AI</button>'
+        + (model.availableContactAis.length ? '<button type="button" data-greet-action="manage">从联系人邀请</button>' : '')
+        + '<button type="button" class="subtle" data-greet-action="tutorial">新手 3 步引导</button>'
+        + '</div>';
+    } else {
+      guide.innerHTML = '<div class="greet-guide-starters">'
+        + starters.map((text, idx) => '<button type="button" data-greet-starter="' + idx + '">' + htmlEsc(text) + '</button>').join('')
+        + '</div>'
+        + '<div class="greet-guide-actions">'
+        + '<button type="button" class="subtle" data-greet-action="send-test">发一条实测消息</button>'
+        + '<button type="button" class="subtle" data-greet-action="tutorial">新手 3 步引导</button>'
+        + '</div>';
+    }
+    guide.onclick = async e => {
+      const starter = e.target.closest('[data-greet-starter]');
+      if (starter) {
+        const text = starters[Number(starter.dataset.greetStarter)];
+        if (text) fillComposerText(text, false);
+        return;
+      }
+      const btn = e.target.closest('[data-greet-action]');
+      if (!btn) return;
+      const act = btn.dataset.greetAction;
+      if (act === 'connect') {
+        if (typeof startConnectionWizard === 'function') startConnectionWizard('', 'ai');
+        else if (typeof openConnection === 'function') openConnection();
+      } else if (act === 'manage') {
+        if (typeof openAgents === 'function') openAgents();
+      } else if (act === 'tutorial') {
+        openAppSettings('tutorial');
+      } else if (act === 'send-test') {
+        if (S?.meeting !== state.meeting) return;
+        verifyTracker = {
+          roomId: state.meeting,
+          baselineMaxId: currentMaxMessageId(),
+          targetAiIds: model.roomAiIds.slice(),
+          prompt: model.testPrompt,
+          dismissed: false,
+        };
+        verifySig = '';
+        btn.disabled = true;
+        const attempt = verifyTracker;
+        const [ok, data] = await post(api('send'), { text: model.testPrompt });
+        if (verifyTracker !== attempt || S?.meeting !== state.meeting) return;
+        if (!ok) {
+          verifyTracker = null;
+          btn.disabled = false;
+          await notifyAlert(data.error || '发送失败，请重试。', { title: '发送失败' });
+        } else {
+          poll();
+        }
+      }
+    };
+  }
+
   function syncHarnessUi() {
     syncComposerBar();
     setSideTab(currentSideTab);
     prewarmRoomTools();
     syncVerificationBanner();
     syncRoomFeedback();
+    syncEmptyGreetGuide();
   }
 
   root.syncHarnessUi = syncHarnessUi;
@@ -2417,15 +2656,7 @@
 
   const taEl = document.getElementById('ta');
   if (taEl) {
-    taEl.addEventListener('input', event => {
-      if (!event.isComposing && taEl.selectionEnd === taEl.value.length
-          && (/\s$/.test(taEl.value) || event.inputType === 'insertFromPaste')) {
-        const result = composerMention(taEl.value, typeof S !== 'undefined' ? S : null);
-        if (result.count > 1) {
-          taEl.value = result.text;
-          if (typeof saveDraft === 'function') saveDraft();
-        }
-      }
+    taEl.addEventListener('input', () => {
       syncComposerBar(); updateSlashMenu();
     });
     taEl.addEventListener('click', () => { syncComposerBar(); updateSlashMenu(); });
@@ -2493,7 +2724,7 @@
       });
       accountMenu.addEventListener('click',e=>{if(e.target.closest('button'))setMenu(false)});
     }
-    const greetNew=document.getElementById('greetNew'),rNew=document.getElementById('rNew');
+    const greetEl=document.getElementById('greet'),greetNew=document.getElementById('greetNew'),greetGuide=document.getElementById('greetGuide'),rNew=document.getElementById('rNew');
     if(greetNew&&rNew)greetNew.addEventListener('click',()=>rNew.click());
     const feedEl=document.getElementById('feed');
     const syncEmpty=()=>{
@@ -2503,7 +2734,9 @@
       let noRoom=true;
       try{noRoom=(typeof RID==='undefined')||!RID}catch(e){}
       document.body.classList.toggle('no-room',noRoom);
+      if(greetEl)greetEl.hidden=!empty;
       if(greetNew)greetNew.hidden=!noRoom;
+      if(greetGuide)greetGuide.hidden=noRoom||!empty;
     };
     if(feedEl&&typeof MutationObserver==='function')new MutationObserver(syncEmpty).observe(feedEl,{childList:true,subtree:true});
     if(typeof setInterval==='function'){const gui2Timer=setInterval(syncEmpty,700);if(gui2Timer&&typeof gui2Timer.unref==='function')gui2Timer.unref()}

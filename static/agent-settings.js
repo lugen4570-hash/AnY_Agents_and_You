@@ -159,8 +159,36 @@ function bindAgentSettings(config) {
     root.querySelectorAll('[data-agent-tab]').forEach(b=>b.setAttribute('aria-pressed',String(b===button)));
     root.querySelectorAll('[data-agent-panel]').forEach(panel=>panel.hidden=panel.dataset.agentPanel!==button.dataset.agentTab);
   });
-  const close=()=>{if(saving)return;if(Object.keys(collectAgentSettings(root,config)).length && !confirm('尚有未保存的 Agent 设置，关闭并放弃这些修改？'))return;hideModal();};
-  get('agentSettingsBack').onclick=()=>{if(saving)return;if(Object.keys(collectAgentSettings(root,config)).length&&!confirm('放弃未保存的高级设置并返回？'))return;if(typeof hasModalBack==='function'&&hasModalBack())popModalBack();else openAgentSettings(config.id);};
+  const hasDirtyChanges=()=>{
+    try{return Object.keys(collectAgentSettings(root,config)).length>0;}catch(e){return false;}
+  };
+  const askDiscard=async text=>typeof uiConfirm==='function'
+    ? await uiConfirm(text,{title:'未保存的修改',confirmText:'放弃修改',cancelText:'继续编辑',danger:true})
+    : confirm(text);
+  const canLeave=async text=>{
+    if(saving)return false;
+    if(!hasDirtyChanges())return true;
+    return await askDiscard(text);
+  };
+  if(typeof setModalBeforeClose==='function'){
+    setModalBeforeClose(()=>canLeave('尚有未保存的 Agent 设置，关闭并放弃这些修改？'));
+  }
+  const close=()=>{
+    if(saving)return;
+    if(!hasDirtyChanges()){hideModal();return;}
+    if(typeof requestCloseModal==='function'){requestCloseModal();return;}
+    askDiscard('尚有未保存的 Agent 设置，关闭并放弃这些修改？').then(ok=>{if(ok)hideModal();});
+  };
+  const goBack=()=>{
+    if(typeof setModalBeforeClose==='function')setModalBeforeClose(null);
+    if(typeof hasModalBack==='function'&&hasModalBack())popModalBack();
+    else openAgentSettings(config.id);
+  };
+  get('agentSettingsBack').onclick=()=>{
+    if(saving)return;
+    if(!hasDirtyChanges()){goBack();return;}
+    askDiscard('放弃未保存的高级设置并返回？').then(ok=>{if(ok)goBack();});
+  };
   get('agentSettingsClose').onclick=close;get('agentSettingsCancel').onclick=close;
   root.onclick=event=>{
     const remove=event.target.closest('[data-agent-remove]');if(remove)remove.closest('.agent-value-row').remove();

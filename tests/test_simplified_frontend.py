@@ -199,6 +199,7 @@ vm.runInContext(modalCore,ctx);
 const origShow=ctx.showModal, origHide=ctx.hideModal;
 ctx.showModal=html=>{resetNodes(html);return origShow(html)};
 ctx.hideModal=()=>{resetNodes('');return origHide()};
+ctx.uiConfirm=async()=>true;
 
 vm.runInContext(agentJs,ctx);
 vm.runInContext(connJs,ctx);

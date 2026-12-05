@@ -12,6 +12,7 @@ import tempfile
 import threading
 import time
 from typing import Any
+from urllib.parse import urlsplit
 import urllib.request
 
 from . import pal
@@ -34,6 +35,18 @@ STATE: dict[str, Any] = {'state': 'idle', 'current': VERSION}
 RELEASE: dict[str, Any] | None = None
 CHECK_REVISION = 0
 _BUSY_STATES = ('downloading', 'installing')
+_CANCEL_EVENT = threading.Event()
+_TRUSTED_REDIRECT_HOSTS = (
+    'lugen4570-hash.github.io',
+    'github.com',
+    'objects.githubusercontent.com',
+    'release-assets.githubusercontent.com',
+    'raw.githubusercontent.com',
+)
+
+
+class _DownloadCancelled(Exception):
+    pass
 
 # Run out of process: the backend executable must exit before Inno Setup can
 # replace it. All variable values are passed through environment variables.
@@ -59,7 +72,8 @@ public static class AnYUpdateWindows {
       uint pid; GetWindowThreadProcessId(h, out pid);
       if (pid == (uint)id) {
         StringBuilder title = new StringBuilder(256); GetWindowText(h, title, title.Capacity);
-        if (title.ToString() == "AnY" || title.ToString() == "合拍 Cojam") PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero);
+        string t = title.ToString();
+        if (t == "AnY" || t == "合拍 Cojam" || t.EndsWith(" · AnY") || t.EndsWith(" - AnY") || t.Contains("AnY")) PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero);
       }
       return true;
     }, IntPtr.Zero);
@@ -95,14 +109,20 @@ def version(value):
     return tuple(map(int, text.split('.')))
 
 
-class NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args):
-        return None
+class TrustedRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        parsed = urlsplit(str(newurl or ''))
+        if parsed.scheme != 'https' or (parsed.hostname or '').lower() not in _TRUSTED_REDIRECT_HOSTS:
+            return None
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+NoRedirect = TrustedRedirect
 
 
 def _open(url, headers=None):
     target: Any = urllib.request.Request(url, headers=headers) if headers else url
-    return urllib.request.build_opener(NoRedirect).open(target, timeout=20)
+    return urllib.request.build_opener(TrustedRedirect).open(target, timeout=45)
 
 
 def install_root():
@@ -174,13 +194,30 @@ def check():
                          latest=release['version'], notes=release['notes'], error='', path='', downloaded=0,
                          speed=0, size=release['size'], macos_dmg=bool(macos_arch))
             return status()
-    except Exception:
+    except Exception as exc:
+        logger.debug("Update check failed: %s", exc)
+        detail = _format_check_error(exc)
         with LOCK:
             if revision != CHECK_REVISION or STATE['state'] in (*_BUSY_STATES, 'downloaded'):
                 return status()
             RELEASE = None
-            STATE.update(state='error', current=VERSION, error='无法检查更新，请检查网络后重试', path='', speed=0)
+            STATE.update(state='error', current=VERSION, error=detail, path='', speed=0)
             return status()
+
+
+def _format_check_error(exc: Exception) -> str:
+    if isinstance(exc, TimeoutError):
+        return '检查更新超时，请检查网络连接后重试'
+    if isinstance(exc, urllib.error.HTTPError):
+        return f'检查更新失败（HTTP {exc.code}），请稍后重试'
+    if isinstance(exc, urllib.error.URLError):
+        reason = getattr(exc, 'reason', '')
+        if isinstance(reason, TimeoutError):
+            return '检查更新超时，请检查网络连接后重试'
+        return f'无法连接更新服务器（{str(reason)[:80]}），请检查网络或代理设置'
+    if isinstance(exc, (ValueError, json.JSONDecodeError)):
+        return f'更新清单解析失败：{str(exc)[:100]}'
+    return '无法检查更新，请检查网络后重试'
 
 
 def status():
@@ -199,9 +236,21 @@ def start_download(directory=None, auto_install=False, busy=None, stop_backend=N
             raise ValueError('应用内安装仅支持已安装的 Windows 桌面版。')
         release = dict(RELEASE)
         CHECK_REVISION += 1
+        _CANCEL_EVENT.clear()
         STATE.update(state='downloading', downloaded=0, speed=0, path='', error='')
     threading.Thread(target=_download, args=(release, directory, auto_install, busy, stop_backend), daemon=True).start()
     return status()
+
+
+def cancel_download():
+    global CHECK_REVISION
+    with LOCK:
+        if STATE.get('state') != 'downloading':
+            return status()
+        _CANCEL_EVENT.set()
+        CHECK_REVISION += 1
+        STATE.update(state='available' if RELEASE else 'idle', downloaded=0, speed=0, path='', error='')
+        return status()
 
 
 def start_install(stop_backend=None):
@@ -315,6 +364,8 @@ def _write_slice_response(
     expected = end - pos + 1
     written = 0
     while written < expected:
+        if _CANCEL_EVENT.is_set():
+            raise _DownloadCancelled()
         chunk = response.read(min(CHUNK_SIZE, expected - written))
         if not chunk:
             break
@@ -349,8 +400,10 @@ def _download_slice(
             if pos > end:
                 return
             raise ValueError('分片下载未完成')
+        except _DownloadCancelled:
+            raise
         except Exception:
-            if attempt >= RANGE_RETRIES:
+            if _CANCEL_EVENT.is_set() or attempt >= RANGE_RETRIES:
                 raise
             response = None
             time.sleep(0.3 * (attempt + 1))
@@ -358,6 +411,8 @@ def _download_slice(
 
 def _stream_single(response: Any, out: Any, limit: int, tracker: _ProgressTracker) -> None:
     while True:
+        if _CANCEL_EVENT.is_set():
+            raise _DownloadCancelled()
         chunk = response.read(CHUNK_SIZE)
         if not chunk:
             break
@@ -460,6 +515,15 @@ def _download(release, directory=None, auto_install=False, busy=None, stop_backe
                     start_install(stop_backend)
                 except ValueError as error:
                     STATE.update(state='downloaded', error=str(error))
+    except _DownloadCancelled:
+        if created:
+            try:
+                created.unlink(missing_ok=True)
+            except OSError:
+                pass
+        with LOCK:
+            if STATE.get('state') == 'downloading':
+                STATE.update(state='available' if RELEASE else 'idle', downloaded=0, speed=0, path='', error='')
     except Exception as error:
         logger.debug("Update download/install failed: %s", error)
         if created:
@@ -468,7 +532,8 @@ def _download(release, directory=None, auto_install=False, busy=None, stop_backe
             except OSError as cleanup_err:
                 logger.debug("Cleanup temp installer %s failed: %s", created, cleanup_err)
         with LOCK:
-            STATE.update(state='error', error='下载失败或文件校验未通过，请重试', path='', speed=0)
+            if not _CANCEL_EVENT.is_set():
+                STATE.update(state='error', error='下载失败或文件校验未通过，请重试', path='', speed=0)
     finally:
         if temp and os.path.exists(temp):
             os.unlink(temp)
