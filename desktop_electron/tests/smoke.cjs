@@ -38,26 +38,19 @@ async function run() {
     const window = await until(() => BrowserWindow.getAllWindows()[0]);
     log('Window created');
     const evaluate = source => window.webContents.executeJavaScript(source);
-    await until(async () => {
-      if (!window.webContents.getURL().endsWith('/startup.html')) return false;
-      const state = await evaluate('anyDesktop.getStatus()').catch(() => null);
-      return state?.phase === 'error';
-    });
-    log('Port conflict visible');
-    assert.equal(await evaluate('document.body.dataset.phase'), 'error');
-    assert.equal(await evaluate('document.getElementById("actions").hidden'), false);
-    await new Promise(resolve => occupied.close(resolve));
-    await evaluate('document.getElementById("retry").click()');
-    log('Retry requested');
+    // The base port stays occupied by a foreign service for the whole test: the shell must
+    // skip it and boot the core on the next free port instead of showing a fatal error.
+    const fallbackPort = Number(process.env.ROUNDTABLE_PORT) + 1;
     const loaded = () => until(async () => {
       if (!window.webContents.getURL().startsWith('any-desktop://app/?')) return false;
       return evaluate('fetch("/api/rooms").then(response => response.status === 200)').catch(() => false);
     });
     await loaded();
-    log('Workspace ready');
+    log('Workspace ready on fallback port');
+    assert.equal(await evaluate('anyDesktop.getStatus()').then(s => s.phase), 'ready');
     assert.equal(await evaluate('typeof require'), 'undefined');
     assert.equal(await evaluate('anyDesktop.canChooseWorkdir()'), true);
-    assert.equal(await evaluate('connectionBrowserOrigin()'), 'http://127.0.0.1:' + process.env.ROUNDTABLE_PORT);
+    assert.equal(await evaluate('connectionBrowserOrigin()'), 'http://127.0.0.1:' + fallbackPort);
     assert.equal(await evaluate('Boolean(document.getElementById("anyDesktopConnPill"))'), true);
     assert.equal(await evaluate('checkConnectionBackend().then(info=>info.app)'), 'AI Bridge');
     const update = await evaluate('fetch("/api/update/status").then(r=>r.json())');
