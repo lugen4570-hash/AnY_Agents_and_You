@@ -1,5 +1,17 @@
 # AnY 交接摘要
 
+## AnY 2.8.56 / CLI 2.8.47 首轮体验大修（2026-12-05）
+
+- 对照审计清单 `any-ux-friction.txt` 的首轮体验大修（43 个文件、+1612 行，外部完成后由本机逐项验收）：首启空态引导恢复渲染、空房间开场白与新手引导前置、无 CLI 时安装向导、工具审批三端闭环（CLI 新增 `/approve` `/reject` 与 F7/F8、看板倒计时、Web 审批卡实时读秒与超时明示）、落盘按钮按真实收回状态解锁、全房连坐锁改为按成员粒度、多 @ 保留、弹窗未保存守卫与全套自制对话框替代原生 confirm、用户消息 markdown 渲染、Windows 与 macOS 两壳端口占用自动避让（35 端口扫描）、断连横幅与流式回复预览、移动端与成员连接端打磨、「会议室」改「会话」等术语收口。默认工作目录改 `~/AnY-Workspace`，版本校验改 meta 注入不再硬编码。
+- 验收：隔离实例加真实浏览器实测确认首启引导、空房引导、默认目录、markdown 渲染与版本机制；静态 diff 逐条核对审批簇、落盘、锁粒度、模态守卫等；7 个重点测试文件 116 项全过。验收中发现并修复空房引导区与副标题 10px 叠字（`.greet-guide` 负 margin）。
+- 版本递增 `VERSION 2.8.56` / `CLI_VERSION 2.8.47` / `API_REVISION 3`，同步 `any.iss` 与 `tauri.conf.json`。本地全套 682 项测试、57 个模块全绿，mypy 与 ruff 通过。清单中 #9/#19/#22/#24/#29/#32 等条目本轮未动，留待后续。
+- CI 两轮失败的修复：`test_agent_parity_and_sidebar.py` JS 夹具未跟上成员行折叠新 markup（补 classList 与正则）；Electron 烟测仍断言「端口被占必须报错」旧语义，与本轮端口自动避让直接冲突，重写为占用端口常驻、验证落到备用端口并核对连接来源。两轮修复均属测试对齐，非产品回归。
+- 最终源码 `39ef217`。Windows 构建与发布成功，Release `v2.8.56-unsigned-windows` 七项附件齐全：安装版 154866694 字节，SHA-256 `1760de9a9128d4dbd4136734f94d7dd4e7a75b0cc68e079b9e24ecb6e10e7bcc`；便携版 13688592 字节。[Windows 构建](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/47517674409) · [发布](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/47518447887)
+- macOS 双架构构建与发布成功，Release `v2.8.56-macos-electron` 含 Apple 芯片与 Intel 的 DMG/ZIP、Python 包及校验单。arm64 DMG 134121329 字节，x86_64 DMG 142198815 字节。[macOS 构建](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/47517679624) · [发布](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/47518136689)
+- CLI `cli-v2.8.47` 标签与版本一致性验证通过，官网 CLI 清单由 Pages 从标签自动组装为 2.8.47。
+- 官网提交 `39ef217` 部署成功。线上 `update.json` 核对为 2.8.56、SHA-256 与大小和 Release 一致；`cli/current.json` 为 2.8.47。Pages 组装流水线在安装包落地前逐项校验 SHA-256（不匹配即失败），本轮部署成功即代表官网副本与 Release 逐字节一致；另独立核对官网安装版与便携版的 Content-Length 分别为 154866694 与 13688592 字节，与 Release 附件一致且区别于 2.8.55，排除缓存滞留。本机全量下载复核因带宽不足未完成，留待补验。[Pages 部署](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/47519012580)
+
+
 ## macOS CLI 键盘验证（2026-12-04）
 
 - macOS 使用官网同一份 CLI 2.8.46 归档。Intel Mac 已验证全新安装、Tab 看板开关、候选补全和宽窄窗口，Windows 与 Linux 发布检查通过。Apple 芯片的 macOS 15 与 26 运行器排队未分配，运行中的 macOS 15 验证见 [Actions](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/47323248264)。
