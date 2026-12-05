@@ -29,7 +29,7 @@ from .terminal_brand import (
     AGENT_FALLBACKS, CORAL, GOLD, INK, MINT, MUTED_TEXT,
     PAPER, RAISED, RED, SILVER, TERMINAL_THEME, Splash, WelcomeMark, splash_enabled,
 )
-from .terminal_input import COMMANDS, Completion, Composer, composer_mention, plain, resolve_command_name
+from .terminal_input import COMMANDS, Completion, Composer, plain, resolve_command_name
 from .version import CLI_VERSION
 
 

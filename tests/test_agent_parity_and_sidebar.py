@@ -612,7 +612,7 @@ const makeClassList = () => {
 };
 function parseOpenAgents(html) {
   const rows = [];
-  const rowRe = /<section class="member-row" data-member="([^"]+)" data-permissions="([^"]*)">([\s\S]*?)<\/section>/g;
+  const rowRe = /<section class="member-row[^"]*" data-member="([^"]+)" data-permissions="([^"]*)">([\s\S]*?)<\/section>/g;
   let m;
   while ((m = rowRe.exec(html))) {
     const id = m[1], initialPermissions = m[2].replace(/&quot;/g, '"'), inner = m[3];
@@ -627,7 +627,13 @@ function parseOpenAgents(html) {
       dataset: {member: id, permissions: initialPermissions},
       memberCheck,
       perms,
-      querySelector: sel => sel === '[data-member-check]' ? memberCheck : perms[sel.match(/data-perm-group="([^"]+)"/)[1]],
+      classList: makeClassList(),
+      querySelector: sel => {
+        if (sel === '[data-member-check]') return memberCheck;
+        if (sel === '.perm-grid' || sel === '.member-ext-note') return null;
+        const gm = sel.match(/data-perm-group="([^"]+)"/);
+        return gm ? perms[gm[1]] : null;
+      },
       querySelectorAll: sel => sel === '[data-perm-group]' ? Object.values(perms) : [],
     });
   }

@@ -520,6 +520,7 @@ def _download(release, directory=None, auto_install=False, busy=None, stop_backe
             try:
                 created.unlink(missing_ok=True)
             except OSError:
+                # Expected: 半截下载文件可能已被占用或清理，取消路径不因删除失败而中断
                 pass
         with LOCK:
             if STATE.get('state') == 'downloading':

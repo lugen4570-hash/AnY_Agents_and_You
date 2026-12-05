@@ -2,7 +2,6 @@
 
 from argparse import Namespace
 from contextlib import contextmanager
-from getpass import getpass
 import json
 from secrets import token_urlsafe
 import sys
@@ -75,6 +74,7 @@ def login_lease(client: LocalClient):
         try:
             update("close")
         except CliError:
+            # Expected: 会话收尾时后台连接可能已断开，关闭心跳属于尽力而为
             pass
 
 
@@ -96,6 +96,7 @@ def oauth_login(client: LocalClient, provider: str, consent: str):
         try:
             cloud(client, "oauth_cancel", attempt=attempt)
         except CliError:
+            # Expected: 授权尝试可能已结束或过期，取消失败无需阻断返回
             pass
 
 
