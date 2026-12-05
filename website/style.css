@@ -521,6 +521,8 @@ html:not(.has-js) .stage-tabs { display: none; }
 .install-guide-foot .button { background: transparent; color: var(--ink); border-color: var(--control-line); }
 .install-guide-foot .button.primary { background: var(--action); color: var(--action-text); border-color: var(--action); }
 .dl-subnote { margin: 12px 0 0; color: var(--muted); font-size: 14px; }
+.dl-compat-note { margin: 20px auto 0; max-width: 760px; color: var(--muted); font-size: 13px; line-height: 1.7; text-align: center; }
+.dl-link-note { display: block; margin-top: 6px; color: var(--muted); font-size: 12px; }
 .platform-links { display: flex; flex-wrap: wrap; gap: 6px 19px; margin-top: 14px; font-size: 14px; }
 .platform-links a, .doc-steps a, .doc-callout a, .mac-doc-step a { text-decoration: underline; text-underline-offset: 3px; }
 .cli-card { min-width: 0; overflow: hidden; background: #0b0e13; color: #e6eef6; border: 1px solid #344353; border-radius: 9px; }
