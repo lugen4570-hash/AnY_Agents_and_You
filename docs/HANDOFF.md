@@ -600,3 +600,9 @@ GitHub 账号 suspended 仍阻止源码推送、Release、Pages 与线上下载�
 ## 后续工作
 
 本轮请求已完成。当前没有待提交的功能修改；如继续分发最新导航布局，下一步是新补丁版本的打包、安装验证与发布。需要重启服务时，先核实实际数据目录，确认没有运行或排队任务，保留原目录及浏览器授权。
+
+## 2026-12-06 2.8.57 迭代进行中（未发布）
+
+已提交 main 未发布：`abfc5d6`（教学并入关于页+排版收敛、账号面板缓存stale-while-revalidate、账号入口并入设置弹窗cloud tab）、`efa1398`（论道轮数默认进conn_settings、消除默认模型/强度占位文案、设置弹窗加权限初始化）、`7d5054e`（图像链路穿到member/bridge/external通道、devin CLI编目补acp+stdin cli规格、drivers.py通用超长提示词兜底=临时文件+读文件指令）。
+
+待办：(1) 条目3 自定义CLI联通后自动导入模型配置未做——devin有`devin models`可解析，但通用机制需编目声明models命令+解析器，未实施；(2) 条目4残余：join.html访客/成员端发图（外部api需加upload+post附件）、cli.py终端发图、member.py跨设备附件需下载同步（现 payload 已带路径但跨机无效，需配 /api/external/attachment 类端点按附件id拉取）——本机claude/codex/acp两模式发图实证已通；(3) 未跑全套682测试、未发版2.8.57。验证注意：测试必须单文件跑，并行shell跑也会LOG_DIR串扰假失败。
