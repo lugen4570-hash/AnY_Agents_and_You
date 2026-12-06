@@ -51,6 +51,9 @@
     snapshot = null;
     conflict = null;
     profile = null;
+    lastMountAt = 0;
+    devicesCache = null;
+    devicesCacheAt = 0;
     caps && (caps.signed_in = false);
     status = signedOutMessage = message;
     closeSocket();
@@ -461,15 +464,11 @@
     box.querySelector('[data-use-cloud]').onclick = () => resolve(false);
   }
 
-  async function showDevices() {
-    const list = currentView() && pane.querySelector('[data-devices]');
-    if (!list) return;
-    const available = await api('devices');
-    if (!list.isConnected || !currentView()) return;
-    if (!Array.isArray(available.devices)) {
-      if (available.error !== 'signed_out') say(messages[available.error] || '无法读取登录设备。');
-      return;
-    }
+  let devicesCache = null;
+  let devicesCacheAt = 0;
+  const DEVICES_TTL = 180000;   // 设备列表 3 分钟内重开不重新拉取；刷新按钮与变更操作强制更新
+
+  function paintDevices(list, available) {
     list.replaceChildren();
     pane.querySelector('[data-device-limit]').textContent = '已登录 ' + available.devices.length + ' / ' + available.limit + ' 台设备';
     for (const row of available.devices) {
@@ -496,7 +495,7 @@
           remove.disabled = true;
           const result = await api('revoke', { id: row.id });
           if (result.ok) {
-            await showDevices();
+            await showDevices(true);
             say('设备已下线。');
           } else {
             remove.disabled = false;
@@ -509,12 +508,30 @@
     }
   }
 
+  async function showDevices(force = false) {
+    const list = currentView() && pane.querySelector('[data-devices]');
+    if (!list) return;
+    if (!force && devicesCache && Date.now() - devicesCacheAt < DEVICES_TTL) {
+      paintDevices(list, devicesCache);
+      return;
+    }
+    const available = await api('devices');
+    if (!list.isConnected || !currentView()) return;
+    if (!Array.isArray(available.devices)) {
+      if (available.error !== 'signed_out') say(messages[available.error] || '无法读取登录设备。');
+      return;
+    }
+    devicesCache = available;
+    devicesCacheAt = Date.now();
+    paintDevices(list, available);
+  }
+
   function bindDevicePairing() {
     const button = pane.querySelector('[data-pair-create]');
     if (!button) return;
     const output = pane.querySelector('[data-pair-output]');
     let expiry;
-    pane.querySelector('[data-refresh-devices]').onclick = () => void showDevices();
+    pane.querySelector('[data-refresh-devices]').onclick = () => void showDevices(true);
     button.onclick = async () => {
       clearTimeout(expiry);
       output.replaceChildren();
@@ -578,7 +595,7 @@
       nameForm.onsubmit = async event => {
         event.preventDefault();
         const result = await api('rename', { name: nameForm.elements.name.value });
-        if (result.ok) await showDevices();
+        if (result.ok) await showDevices(true);
         if (result.error !== 'signed_out') say(result.ok ? '设备名称已保存。' : messages[result.error] || '名称未保存。');
       };
       pane.querySelector('[data-logout]').onclick = async () => {
@@ -647,9 +664,17 @@
     say(signedOutMessage || (selected === 'wechat' && !caps.wechat ? '微信扫码暂未开放。' : ''));
   }
 
+  let lastMountAt = 0;
+  const MOUNT_TTL = 120000;   // 2 分钟内重复打开直接用已验证状态渲染，不再闪加载
+
   async function mount(element) {
     pane = element;
     selected = 'wechat';
+    if (caps && Date.now() - lastMountAt < MOUNT_TTL) {
+      lastMountAt = Date.now();
+      render();
+      return;
+    }
     pane.innerHTML = '<p class="hint" role="status">正在加载账号设置…</p>';
     const ready = await api('capabilities');
     if (pane !== element || !currentView()) return;
@@ -660,6 +685,7 @@
     caps = ready;
     updateAccountMenu();
     if (ready.signed_in) await verifySession();
+    lastMountAt = Date.now();
     if (pane === element && currentView()) render();
   }
 

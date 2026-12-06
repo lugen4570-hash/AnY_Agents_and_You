@@ -903,6 +903,28 @@ footer {
 }
 
 /* ===== Empty-Room Onboarding & Real-Reply Verification ===== */
+/* 关于页内嵌的使用教学：紧凑排版，区别于房间空态的迎宾尺寸 */
+.about-tutorial .room-onboarding {
+  max-width: none;
+  margin: 10px 0 0;
+  padding: 12px 14px;
+  border-radius: 10px;
+  box-shadow: none;
+}
+.about-tutorial .onboard-head h2 { font-size: 14px; }
+.about-tutorial .onboard-head p { font-size: 12px; margin-top: 4px; }
+.about-tutorial .onboard-steps { gap: 8px; margin-top: 10px; }
+.about-tutorial .onboard-step {
+  grid-template-columns: 22px minmax(0, 1fr);
+  gap: 9px;
+  padding: 9px 10px;
+  border-radius: 9px;
+}
+.about-tutorial .onboard-step-num { width: 22px; height: 22px; font-size: 11px; }
+.about-tutorial .onboard-step-body h3 { font-size: 12.5px; margin: 1px 0 4px; }
+.about-tutorial .onboard-step-body p { font-size: 12px; line-height: 1.45; }
+.about-tutorial .onboard-ai-chip { font-size: 11px; padding: 2px 8px; }
+
 .room-onboarding {
   max-width: 680px;
   margin: 24px auto;

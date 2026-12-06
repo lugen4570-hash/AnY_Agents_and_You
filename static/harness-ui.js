@@ -1000,6 +1000,8 @@
   let slashState = null;
   let currentSideTab = safeStorageGet(SIDE_TAB_KEY, 'agents');
   let extensionsCache = null;
+  let personalDevicesCache = null;
+  let personalDevicesCacheAt = 0;
   let settingsTab = 'general';
   let extSubTab = 'skill';
   let extImportOpen = false;
@@ -1109,13 +1111,13 @@
         const act = actionBtn.dataset.onboardAction;
         if (act === 'connect') {
           if (typeof pushModalBack === 'function' && card.closest('#appSettingsModal')) {
-            pushModalBack(() => openAppSettings('tutorial'));
+            pushModalBack(() => openAppSettings('about'));
           }
           if (typeof startConnectionWizard === 'function') startConnectionWizard('', 'ai');
           else if (typeof openConnection === 'function') openConnection();
         } else if (act === 'manage') {
           if (typeof pushModalBack === 'function' && card.closest('#appSettingsModal')) {
-            pushModalBack(() => openAppSettings('tutorial'));
+            pushModalBack(() => openAppSettings('about'));
           }
           if (typeof openAgents === 'function') openAgents();
         } else if (act === 'fill-test') {
@@ -2100,7 +2102,6 @@
       ['cloud', t('settings.cloud')],
       ['agents', t('settings.agents')],
       ['extensions', t('settings.extensions')],
-      ['tutorial', t('settings.tutorial')],
       ['about', t('settings.about')],
     ];
     return '<div id="appSettingsModal">'
@@ -2217,7 +2218,9 @@
       + '<p class="hint" id="aboutVersionText">正在读取版本信息…</p>'
       + '<div class="btns" style="justify-content:flex-start;margin-top:12px">'
       + '<button type="button" class="pri" id="aboutCheckUpdate">检查更新</button></div>'
-      + '<div id="aboutUpdateStatus" class="hint" style="margin-top:10px" aria-live="polite"></div></div>';
+      + '<div id="aboutUpdateStatus" class="hint" style="margin-top:10px" aria-live="polite"></div></div>'
+      + '<div class="settings-group"><h4>' + esc(t('settings.tutorial')) + '</h4>'
+      + '<div id="aboutTutorialMount" class="about-tutorial"></div></div>';
   }
 
   async function bindSettingsTab(tab) {
@@ -2244,32 +2247,43 @@
         pushModalBack(() => openAppSettings('personal'));
         startConnectionWizard('', 'mydevice');
       };
+      const personalDeviceHandlers = () => ({
+        onConfigure: (device, rooms) => {
+          if (typeof pushModalBack === 'function') pushModalBack(() => openAppSettings('personal'));
+          if (typeof openOwnerDeviceConfig === 'function') openOwnerDeviceConfig(device, rooms);
+        },
+        onRevoke: async id => {
+          const okConfirm = typeof uiConfirm === 'function'
+            ? await uiConfirm('撤销后，这台设备下次请求就会失去完整界面。继续？', { title: '撤销设备', confirmText: '撤销设备', danger: true })
+            : confirm('撤销后，这台设备下次请求就会失去完整界面。继续？');
+          if (!okConfirm) return;
+          const [ok, res] = await post('/api/devices/revoke', { id });
+          if (!ok) { await notifyAlert((res && res.error) || '撤销失败', { title: '撤销失败' }); return; }
+          personalDevicesCache = null;
+          personalDevicesCacheAt = 0;
+          if (typeof refreshContacts === 'function') await refreshContacts();
+          if (typeof loadState === 'function') await loadState();
+          if (listEl.isConnected) await loadPersonalDevices(true);
+        },
+      });
       const listEl = document.getElementById('personalDeviceList');
       if (listEl && typeof fetch === 'function') {
-        const loadPersonalDevices = async () => {
+        const loadPersonalDevices = async (force) => {
           try {
+            if (!force && personalDevicesCache && Date.now() - personalDevicesCacheAt < 120000) {
+              if (typeof renderOwnerDevicesList === 'function' && listEl.isConnected) {
+                renderOwnerDevicesList(listEl, personalDevicesCache.devices || [], personalDevicesCache.rooms || [], personalDeviceHandlers());
+              }
+              return;
+            }
             const response = await fetch('/api/devices', { cache: 'no-store' });
             const data = await response.json();
             if (!listEl.isConnected) return;
             if (!response.ok) throw Error((data && data.error) || '读取设备失败');
+            personalDevicesCache = data;
+            personalDevicesCacheAt = Date.now();
             if (typeof renderOwnerDevicesList === 'function') {
-              renderOwnerDevicesList(listEl, data.devices || [], data.rooms || [], {
-                onConfigure: (device, rooms) => {
-                  if (typeof pushModalBack === 'function') pushModalBack(() => openAppSettings('personal'));
-                  if (typeof openOwnerDeviceConfig === 'function') openOwnerDeviceConfig(device, rooms);
-                },
-                onRevoke: async id => {
-                  const okConfirm = typeof uiConfirm === 'function'
-                    ? await uiConfirm('撤销后，这台设备下次请求就会失去完整界面。继续？', { title: '撤销设备', confirmText: '撤销设备', danger: true })
-                    : confirm('撤销后，这台设备下次请求就会失去完整界面。继续？');
-                  if (!okConfirm) return;
-                  const [ok, res] = await post('/api/devices/revoke', { id });
-                  if (!ok) { await notifyAlert((res && res.error) || '撤销失败', { title: '撤销失败' }); return; }
-                  if (typeof refreshContacts === 'function') await refreshContacts();
-                  if (typeof loadState === 'function') await loadState();
-                  if (listEl.isConnected) await loadPersonalDevices();
-                },
-              });
+              renderOwnerDevicesList(listEl, data.devices || [], data.rooms || [], personalDeviceHandlers());
             }
           } catch (error) {
             if (listEl.isConnected) listEl.innerHTML = '<p class="ext-error" role="alert">' + esc(error.message || '读取设备失败') + '</p>';
@@ -2279,8 +2293,6 @@
       }
     } else if (tab === 'cloud') {
       root.anyCloudAccount?.mount(body);
-    } else if (tab === 'tutorial') {
-      renderOnboarding(body);
     } else if (tab === 'agents') {
       const pushSettingsAgentsBack = () => {
         if (typeof pushModalBack === 'function') pushModalBack(() => openAppSettings('agents'));
@@ -2377,6 +2389,8 @@
         await loadAndPaint(false);
       }
     } else if (tab === 'about') {
+      const tutorialMount = document.getElementById('aboutTutorialMount');
+      if (tutorialMount) renderOnboarding(tutorialMount);
       const verEl = document.getElementById('aboutVersionText');
       const statusEl = document.getElementById('aboutUpdateStatus');
       const checkBtn = document.getElementById('aboutCheckUpdate');
@@ -2419,7 +2433,6 @@
       : settingsTab === 'personal' ? '<div class="settings-group"><div class="ext-toolbar"><div><h4>本机直连设备（局域网 / Tailscale）</h4><p class="hint" style="margin:0">让手机、平板或另一台电脑直接访问这台主机的工作区并配置派活权限（与「账号与同步」中的云账号偏好同步设备相互独立）。</p></div><div class="ext-actions"><button type="button" class="pri" id="settingsPersonalDevices">＋ 接入新设备</button></div></div><div id="personalDeviceList"><p class="hint">正在读取已连接设备…</p></div></div>'
       : settingsTab === 'agents' ? renderAgentsTab()
       : settingsTab === 'about' ? renderAboutTab()
-      : settingsTab === 'tutorial' ? ''
       : '<p class="hint">正在加载…</p>';
     showModal(renderSettingsShell(settingsTab, bodyHtml, headings[settingsTab] || t('settings.title')));
     document.body.classList.remove('nav-open');
@@ -2547,8 +2560,6 @@
 
   const openSettingsBtn = document.getElementById('openSettingsBtn');
   if (openSettingsBtn) openSettingsBtn.onclick = () => openAppSettings('general');
-  const openCloudAccountBtn = document.getElementById('openCloudAccountBtn');
-  if (openCloudAccountBtn) openCloudAccountBtn.onclick = () => openAppSettings('cloud');
 
   const sideTabs = document.getElementById('sideTabs');
   if (sideTabs) {
