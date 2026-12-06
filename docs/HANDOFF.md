@@ -1,5 +1,14 @@
 # AnY 交接摘要
 
+## 模式切换同步与工作耗时显示，2.8.57 / 2.8.58 发布（2026-12-06）
+
+- 问题：讨论→干活后 AI 嘴上仍说只读、实际已改文件；误切讨论再切回干活，AI 停在讨论。根因两处：被打断或失败的讨论轮已把模式说明送进会话，但 `instruction_seen` 只在成功后更新，切回干活时签名不变不再通知；Codex `thread/resume` 不应用新的 `developerInstructions`（上游 openai/codex#19045），续接线程沿用开线程时的旧模式。修复：派发前清掉 `instruction_seen`，成功后再记；会话型 Agent 每轮开头带一行【当前模式】，规则文本声明以该行为准（`bridge/common.py` `current_mode_line` / `MODE_SWITCH_NOTE`）。前端 `/state` 加请求序号丢弃晚到旧响应，模式按钮在切换中或有 AI 运行 / 排队 / 论道时禁用。
+- 过程展示：运行中「› 工作中 23s」每秒计时、默认折叠，完成后在回复头下方显示「› 已工作 1m 18s」，点开看过程。消息新增 `duration` 字段（秒），CLI 实时行显示耗时、回复显示「› 已工作 …」。
+- 验证：新增 `tests/test_mode_sync.py`（HEAD 上失败、修复后通过）；`tests/run_all.py` 59 个模块 695 项全过；mypy 18 项为 HEAD 既有；隔离实例加假 Agent 用 Chrome 实测计时、折叠、展开、忙碌禁用与连点。
+- 发布：源码 `65b2200`、`dc1d286`（2.8.57 / CLI 2.8.48）。CLI 验证、Windows 构建与发布、macOS 双架构构建与发布均成功，Release `v2.8.57-unsigned-windows`（安装版 154963724 字节，SHA-256 `d684a3d5fed847a2acb4bc641ef67aaec2e82fecc66130a20d6029595dbbb766`）与 `v2.8.57-macos-electron` 附件齐全。官网更新前，另一会话已在其上发布 2.8.58 / CLI 2.8.49（`6335896`，含本轮修复与 `4e9c7cf`），官网直接从 2.8.56 升到 2.8.58，2.8.57 只保留 GitHub Release。
+- 修正：2.8.58 发布写入的 `website/update.json` 与 `website/cli-release.json` 更新说明是一串问号，`0971788` 改回中文说明，Pages 部署成功；线上 `update.json` 为 2.8.58（154963351 字节，哈希与 Release 一致），`cli/current.json` 为 2.8.49。
+- 工作区内 `bridge/agent_settings.py`、`tests/cloud_account_integration.mjs` 的未提交修改不属于本轮，未动。
+
 ## Windows Microsoft Store MSIX 配置与首包验证（2026-12-06）
 
 - 按用户在 Microsoft Partner Center 注册的产品标识（`FD3CD186.AnYagentsandyou`、`CN=24AE7AE8-0275-4797-AEB8-AFFD8B11DF9C`、`蔡庚衍`、Store ID `9NZST5K4R2LT`）完成 Windows MSIX 运行时适配、打包脚本与 CI 集成（单一真源 `packaging/msix_store.json`，说明见 `docs/MSIX_STORE.md`）。
