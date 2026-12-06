@@ -183,7 +183,8 @@ runpy.run_path('roundtable.py', run_name='__main__')
 `;
     start(process.env.ANY_CLOUD_TEST_PYTHON || 'python', ['-c', core], {
       PYTHONUTF8: '1', ROUNDTABLE_PORT: String(port), ROUNDTABLE_LOG_DIR: dataDir,
-      ROUNDTABLE_NO_BROWSER: '1', ANY_TEST_CLOUD_URL: cloud ? edge : '', ANY_TEST_CLOUD_KEY: cloud ? testKey : '',
+      ROUNDTABLE_NO_BROWSER: '1', ROUNDTABLE_OWNER_LIFECYCLE: '0',
+      ANY_TEST_CLOUD_URL: cloud ? edge : '', ANY_TEST_CLOUD_KEY: cloud ? testKey : '',
     });
     const base = 'http://127.0.0.1:' + port;
     const html = await (await waitFor(base)).text();
@@ -574,7 +575,9 @@ runpy.run_path('roundtable.py', run_name='__main__')
 
   if (process.env.ANY_CLOUD_TEST_CHROME) {
     const { chromium } = await import(pathToFileURL(resolve(modules, 'playwright-core/index.mjs')).href);
-    const browser = await chromium.launch({ executablePath: process.env.ANY_CLOUD_TEST_CHROME });
+    const browser = await chromium.launch({ executablePath: process.env.ANY_CLOUD_TEST_CHROME,
+      args: ['--host-resolver-rules=MAP any-host.test 127.0.0.1', '--no-proxy-server'],
+    });
     try {
       const pages = await Promise.all([browser.newPage(), browser.newPage()]);
       const [pageA, pageB] = pages;
@@ -618,9 +621,11 @@ runpy.run_path('roundtable.py', run_name='__main__')
         body: JSON.stringify({ title: '手机账号入口联调会议室' }),
       })).json();
       assert.ok(newRoom.ok);
-      const hostLink = await (await fetch(first.base + '/api/devices/link', {
+      // Resolve locally while using a host name that requires a paired device.
+      const phoneBase = first.base.replace('127.0.0.1', 'any-host.test');
+      const hostLink = await (await fetch(first.base + '/api/devices/code', {
         method: 'POST', headers: { 'Content-Type': 'application/json', 'X-RT-Token': first.token },
-        body: JSON.stringify({ label: '本地主机手机', base: first.base }),
+        body: JSON.stringify({ label: '本地主机手机', base: phoneBase, personal: true }),
       })).json();
       assert.ok(hostLink.ok);
       const restoreRequests = [];
@@ -632,37 +637,51 @@ runpy.run_path('roundtable.py', run_name='__main__')
       await phone.getByRole('button', { name: '进入会议室' }).click();
       assert.equal(await phone.getByLabel('连接链接').evaluate(input => input.validity.customError), true);
       await phone.getByLabel('连接链接').fill(hostLink.url);
-      await phone.getByRole('button', { name: '进入会议室' }).click();
-      await phone.getByText('目标主机：' + first.base, { exact: false }).waitFor();
+      await Promise.all([
+        phone.waitForURL(url => url.origin === phoneBase && url.pathname === '/enroll'),
+        phone.getByRole('button', { name: '进入会议室' }).click(),
+      ]);
+      assert.match(await phone.locator('#address').textContent(), /目标主机/);
       assert.equal(restoreRequests.length, 0);
-      const restoreResponse = phone.waitForResponse(response => new URL(response.url()).pathname === '/api/devices/restore');
       await phone.getByRole('button', { name: '连接主机' }).click();
-      assert.equal((await restoreResponse).status(), 200);
-      await phone.waitForURL(first.base + '/');
+      const pairingNotice = phone.getByRole('status').filter({ hasText: '请在主机上输入此验证码' });
+      await pairingNotice.waitFor({ state: 'visible' });
+      const check = (await pairingNotice.textContent()).trim().split(/\s+/).at(-1);
+      const approved = await (await fetch(first.base + '/api/devices/approve', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-RT-Token': first.token },
+        body: JSON.stringify({ id: hostLink.id, check }),
+      })).json();
+      assert.ok(approved.ok, approved.error);
+      assert.equal(approved.device.personal, true);
+      assert.equal(approved.device.default_dispatch, true);
+      await phone.waitForURL(phoneBase + '/');
       await phone.getByText('手机账号入口联调会议室', { exact: true }).first().waitFor();
+      const hostToken = await phone.evaluate(() => localStorage.getItem('any_owner_device_token'));
+      assert.ok(hostToken);
       await phone.goto(pairPage);
       const workspaceLink = phone.getByRole('link', { name: '进入会议室' });
       await workspaceLink.waitFor();
-      assert.equal(await workspaceLink.getAttribute('href'), first.base + '/enroll');
-      assert.equal(await phone.evaluate(() => localStorage.getItem('any-mobile-workspace-origin')), first.base);
+      assert.equal(await workspaceLink.getAttribute('href'), phoneBase + '/enroll');
+      assert.equal(await phone.evaluate(() => localStorage.getItem('any-mobile-workspace-origin')), phoneBase);
       await workspaceLink.click();
-      await phone.waitForURL(first.base + '/');
+      await phone.waitForURL(phoneBase + '/');
       await phone.getByText('手机账号入口联调会议室', { exact: true }).first().waitFor();
       const roomInvite = await (await fetch(first.base + '/api/invites', {
         method: 'POST', headers: { 'Content-Type': 'application/json', 'X-RT-Token': first.token },
-        body: JSON.stringify({ room: newRoom.id, base: first.base }),
+        body: JSON.stringify({ room: newRoom.id, base: phoneBase }),
       })).json();
       assert.ok(roomInvite.ok);
       await phone.goto(pairPage);
       await phone.getByText('使用其他连接链接', { exact: true }).click();
       await phone.getByLabel('连接链接').fill(roomInvite.url);
       await phone.getByRole('button', { name: '进入会议室' }).click();
-      await phone.waitForURL(url => url.origin === first.base && url.searchParams.get('r') === newRoom.id);
+      await phone.waitForURL(url => url.origin === phoneBase && url.searchParams.get('r') === newRoom.id);
       await pageA.getByRole('button', { name: '下线 浏览器联调手机' }).click();
+      await pageA.getByRole('button', { name: '确认下线', exact: true }).click();
       await pageA.getByText('设备已下线。').waitFor();
       assert.equal((await fetch(first.base + '/api/devices/restore', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token: new URLSearchParams(new URL(hostLink.url).hash.slice(1)).get('device') }),
+        body: JSON.stringify({ token: hostToken }),
       })).status, 200);
       await phone.goto(pairPage);
       await phone.getByText('请选择登录方式。', { exact: true }).waitFor();
@@ -714,13 +733,14 @@ runpy.run_path('roundtable.py', run_name='__main__')
       assert.equal((await first.call('preferences')).preferences.theme, 'dark');
       await pageA.locator('[data-settings-tab="cloud"]').click();
       await pageA.locator('[data-devices] button').click();
+      await pageA.getByRole('button', { name: '确认下线', exact: true }).click();
       await pageA.getByText('设备已下线。').waitFor({ state: 'visible' });
       await pageB.evaluate(() => window.dispatchEvent(new Event('online')));
       await pageB.getByText('此设备的云账号已退出，可以继续使用本地功能。').waitFor({ state: 'visible' });
 
       await pageB.getByRole('button', { name: '邮箱验证码' }).click();
       await pageB.locator('[data-send-code]').click();
-      await pageB.getByText('请先阅读并勾选用户协议和隐私政策，再继续登录。').waitFor({ state: 'visible' });
+      await pageB.getByRole('status').filter({ hasText: '请先阅读并勾选用户协议和隐私政策，再继续登录。' }).waitFor();
       await pageB.locator('[data-consent]').check();
       let previous = (await browserUrl(second)).href;
       await pageB.getByRole('button', { name: '使用 Microsoft 登录' }).click();

@@ -73,7 +73,9 @@ history.replaceState(null, '', location.pathname + location.search);
 async function alreadyEnrolled() {
   try {
     const page = await (await fetch('/', {cache: 'no-store'})).text();
-    if (page.includes('name="rt-token"')) return true;   // cookie 仍有效，首页直接给了完整界面
+    const token = new DOMParser().parseFromString(page, 'text/html')
+      .querySelector('meta[name="rt-token"]')?.content;
+    if (token) return true;
   } catch (e) {}
   let own = '';
   try { own = localStorage.getItem('any_owner_device_token') || localStorage.getItem('cojam_owner_device_token') || ''; } catch (e) {}
