@@ -1,5 +1,14 @@
 # AnY 交接摘要
 
+## AnY 2.8.58 / CLI 2.8.49 · 个人设备接入（2026-12-06）
+
+- 复核 `0b723d3`、`2bda8b0`、`687ce85`。本地账号集成测试运行实际 Python 后台、Deno Edge Function 与 PGlite，使用测试邮件和身份服务。设备名额已满时可用原邮箱验证码与恢复密钥登录，旧会话被吊销，已登记主机冻结远程派活。Chrome 模拟手机通过主机确认个人设备、默认派活权限、受邀进房，以及云账号会话与主机授权独立撤销的测试。
+- Chrome 复验发现连接页把访客页脚本中的 `rt-token` 字样误判为已配对。`4e9c7cf` 改为读取 HTML 凭证元数据。设备、联系人授权与前端运行时单测合计 104 项通过，账号集成测试含 CLI 与 Chrome 扩展通过。
+- 发布源码 `6335896`。Windows 核心、安装版、便携版、成员连接端及 MSIX 构建验证通过，官网安装版通过覆盖升级测试。安装包为 154963351 字节，SHA-256 为 `8065e0d0f9966b7116afaa813e26b7509217230e1b9257f109c31c55c7bd8068`。成员 ZIP 已重新下载并检查完整性和哈希。[Windows CI](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/47629190776) · [Windows Release](https://github.com/lugen4570-hash/AnY_Agents_and_You/releases/tag/v2.8.58-unsigned-windows)
+- macOS Apple 芯片和 Intel 两版均从 DMG 安装并通过窗口和账号冒烟。CLI 验证覆盖 Windows、Linux 和 macOS 双架构，Linux 通过真实 Docker 隔离执行测试。[macOS CI](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/47629181272) · [macOS Release](https://github.com/lugen4570-hash/AnY_Agents_and_You/releases/tag/v2.8.58-macos-electron) · [CLI CI](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/47629173932)
+- 官网下载和更新清单指向 2.8.58 与 CLI 2.8.49。Pages 组装阶段核对完整 Windows 哈希，本地通过公开地址确认安装版与便携版的长度和文件头，完整下载因本地带宽超时。Pages 部署后从官网完整下载并校验两个 DMG。CLI 官网归档已完整校验并确认包含手机修复，595170 字节，SHA-256 为 `1715a6e6fd687075cbfcd522f5df0ef19769336f9683869fc10849fcaf6cc023`。发布说明的中文编码已在 `0971788` 修正。[官网部署与校验](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/47630194826)
+- 正式 Supabase 已识别恢复请求，并拒绝未授权的主机轮询。当前 CLI 会话缺 Supabase 管理认证，正式迁移历史和函数版本待管理端核对。正式邮箱全流程恢复、离线 iOS 设备的跨网联调及 Microsoft Store 审核仍待验收。
+
 ## 模式切换同步与工作耗时显示，2.8.57 / 2.8.58 发布（2026-12-06）
 
 - 问题：讨论→干活后 AI 嘴上仍说只读、实际已改文件；误切讨论再切回干活，AI 停在讨论。根因两处：被打断或失败的讨论轮已把模式说明送进会话，但 `instruction_seen` 只在成功后更新，切回干活时签名不变不再通知；Codex `thread/resume` 不应用新的 `developerInstructions`（上游 openai/codex#19045），续接线程沿用开线程时的旧模式。修复：派发前清掉 `instruction_seen`，成功后再记；会话型 Agent 每轮开头带一行【当前模式】，规则文本声明以该行为准（`bridge/common.py` `current_mode_line` / `MODE_SWITCH_NOTE`）。前端 `/state` 加请求序号丢弃晚到旧响应，模式按钮在切换中或有 AI 运行 / 排队 / 论道时禁用。
