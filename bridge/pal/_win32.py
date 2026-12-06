@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.wintypes as wintypes
+import json
 import logging
 import os
 import re
@@ -456,6 +457,37 @@ def apply_exclusive_socket(sock: socket.socket) -> None:
         sock.setsockopt(socket.SOL_SOCKET, option, 1)
 
 
+def is_msix_packaged(
+    executable: str | None = None,
+    *,
+    platform: str | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> bool:
+    """Return True when running from a Microsoft Store / MSIX packaged installation."""
+    plat = sys.platform if platform is None else platform
+    if plat != "win32":
+        return False
+    env = os.environ if environ is None else environ
+    if (env.get("ANY_DISTRIBUTION_CHANNEL") or "").strip().lower() == "microsoft_store":
+        return True
+    exe_str = str(sys.executable if executable is None else executable)
+    if "\\windowsapps\\" in exe_str.replace("/", "\\").lower():
+        return True
+    try:
+        core = Path(exe_str).resolve()
+        if core.parent.name.lower() == "core" and core.parent.parent.name.lower() == "resources":
+            meta_path = core.parent.parent / "distribution.json"
+            if meta_path.is_file():
+                meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                if isinstance(meta, dict) and (
+                    meta.get("format") == "msix" or meta.get("channel") == "microsoft_store"
+                ):
+                    return True
+    except (OSError, ValueError):
+        pass
+    return False
+
+
 def desktop_update_install_root(
     frozen: bool | None = None,
     executable: str | None = None,
@@ -471,6 +503,9 @@ def desktop_update_install_root(
     env = os.environ if environ is None else environ
     # Portable builds unpack to a temporary directory, so overwriting it never updates the real program.
     if env.get("PORTABLE_EXECUTABLE_DIR"):
+        return None
+    # Microsoft Store / MSIX builds are updated by the Store; never run an external .exe installer.
+    if is_msix_packaged(executable=executable, platform=plat, environ=env):
         return None
     core = Path(sys.executable if executable is None else executable).resolve()
     if core.name.lower() != "anycore.exe":

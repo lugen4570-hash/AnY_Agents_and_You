@@ -285,6 +285,47 @@ class PalTests(unittest.TestCase):
             self.assertIn("bridge/pal/_posix.py", names)
             self.assertIn("bridge/pal/_shared.py", names)
 
+    def test_msix_packaged_detection_and_update_guard(self):
+        import json
+
+        from bridge.pal import _posix, _win32
+
+        self.assertFalse(_posix.is_msix_packaged(platform="linux"))
+        self.assertTrue(
+            _win32.is_msix_packaged(
+                r"C:\Program Files\WindowsApps\FD3CD186.AnYagentsandyou_2.8.56.0_x64__r8aabh75qh1ze\app\resources\core\AnYCore.exe",
+                platform="win32",
+                environ={},
+            )
+        )
+        self.assertTrue(
+            _win32.is_msix_packaged(
+                r"C:\Users\dev\AnYCore.exe",
+                platform="win32",
+                environ={"ANY_DISTRIBUTION_CHANNEL": "microsoft_store"},
+            )
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            core = root / "resources" / "core" / "AnYCore.exe"
+            gui = root / "AnY.exe"
+            core.parent.mkdir(parents=True)
+            core.write_bytes(b"")
+            gui.write_bytes(b"")
+            self.assertFalse(_win32.is_msix_packaged(str(core), platform="win32", environ={}))
+            self.assertEqual(
+                _win32.desktop_update_install_root(True, str(core), platform="win32", environ={}),
+                root.resolve(),
+            )
+            (root / "resources" / "distribution.json").write_text(
+                json.dumps({"channel": "microsoft_store", "format": "msix", "storeId": "9NZST5K4R2LT"}),
+                encoding="utf-8",
+            )
+            self.assertTrue(_win32.is_msix_packaged(str(core), platform="win32", environ={}))
+            self.assertIsNone(
+                _win32.desktop_update_install_root(True, str(core), platform="win32", environ={})
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

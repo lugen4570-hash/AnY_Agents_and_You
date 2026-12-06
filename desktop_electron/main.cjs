@@ -3,7 +3,7 @@ const { randomBytes } = require('node:crypto');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { createCore } = require('./core.cjs');
+const { createCore, isMsixRuntime, readDistribution } = require('./core.cjs');
 
 const scheme = 'any-desktop';
 const origin = `${scheme}://app`;
@@ -11,7 +11,7 @@ const startup = `${origin}/renderer/startup.html`;
 const assets = app.isPackaged ? path.join(process.resourcesPath, 'ui') : path.join(__dirname, '..');
 const renderer = path.join(__dirname, 'renderer');
 const tab = randomBytes(24).toString('base64url');
-if (process.platform === 'win32' && app.isPackaged && app.name === 'AnY') {
+if (process.platform === 'win32' && app.isPackaged && app.name === 'AnY' && !isMsixRuntime(app, readDistribution(app))) {
   app.setAppUserModelId('com.any.desktop');
 }
 if (process.platform === 'darwin' && app.isPackaged) {

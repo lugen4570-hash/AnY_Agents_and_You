@@ -47,9 +47,13 @@
     else if(data.state==='installing')body+='<p>正在安装更新，AnY 将关闭并在安装完成后重新打开。</p>';
     else if(data.state==='installed')body+='<p>安装完成。如果 AnY 没有自动重新打开，请退出后重新打开。</p>';
     else if(data.state==='cli_only')body+='<p>当前由 AnY CLI 后台运行。CLI 更新已与桌面端分离，请在终端输入 <code>/update</code> 或运行 <code>any update</code>。</p>';
+    else if(data.state==='store_managed'){
+      const storeUrl=typeof data.store_url==='string'&&/^https:\/\//.test(data.store_url)?data.store_url:'https://apps.microsoft.com/detail/9NZST5K4R2LT';
+      body+='<p>'+esc(data.message||'当前版本通过 Microsoft Store 安装，更新由 Microsoft Store 自动管理。')+'</p><p><a href="'+esc(storeUrl)+'" target="_blank" rel="noopener noreferrer">前往 Microsoft Store 查看</a></p>';
+    }
     else if(data.state==='current')body+='<p>当前已是最新发布版本（'+esc(data.latest)+'）。</p>';
     else body+='<p role="alert">'+esc(data.error||'正在检查更新…')+'</p>';
-    box.innerHTML=body+'<p><a href="'+officialDownloads+'" target="_blank" rel="noopener noreferrer">打开官网下载页</a></p>';
+    box.innerHTML=body+(data.state==='store_managed'?'':'<p><a href="'+officialDownloads+'" target="_blank" rel="noopener noreferrer">打开官网下载页</a></p>');
     const button=document.getElementById('updateDownload');
     if(button)button.onclick=async()=>{const ask=m=>typeof uiConfirm==='function'?uiConfirm(m,{title:'更新 AnY',confirmText:'继续更新'}):Promise.resolve(confirm(m));if(data.can_install&&!await ask('更新时会关闭并重新打开 AnY。请确认当前没有未完成的操作。继续吗？'))return;button.disabled=true;try{const [ok,result]=await post('/api/update/download',data.can_install?{auto_install:true}:{});if(!ok)throw Error(result.error||'下载失败');render(result);poll()}catch(e){box.insertAdjacentHTML('beforeend','<p role="alert">'+esc(e.message)+'</p>');button.disabled=false}};
     const install=document.getElementById('updateInstall');

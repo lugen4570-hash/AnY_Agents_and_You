@@ -107,5 +107,49 @@ vm.runInContext(fs.readFileSync('static/update.js','utf8'),ctx);
         r=subprocess.run(['node','-e',code],cwd=root,capture_output=True,text=True,timeout=15)
         self.assertEqual(r.returncode,0,r.stdout+r.stderr)
 
+    @unittest.skipUnless(shutil.which('node'), 'Node is needed for the update UI test')
+    def test_store_managed_update_ui_and_msix_data_migration(self):
+        root=Path(__file__).resolve().parents[1]
+        code=r'''
+const fs=require('fs'),os=require('os'),path=require('path'),vm=require('vm'),assert=require('assert/strict');
+const elements={};
+function node(id){return elements[id]||=({innerHTML:'',disabled:false,hidden:true,classList:{toggle(){}},insertAdjacentHTML(){}})}
+const ctx=vm.createContext({document:{getElementById:node},esc:String,showModal(){},hideModal(){},
+ setTimeout:()=>1,clearTimeout(){},
+ fetch:async()=>({ok:true,json:async()=>({state:'store_managed',current:'2.8.56',latest:'2.8.56',can_install:false,store_url:'https://apps.microsoft.com/detail/9NZST5K4R2LT'})}),
+ post:async()=>[false,{}]});
+vm.runInContext(fs.readFileSync('static/update.js','utf8'),ctx);
+(async()=>{
+ node('updateApp').onclick();
+ await new Promise(r=>global.setTimeout(r,10));
+ assert.equal(node('updateApp').hidden,true);
+ assert.match(node('updateContent').innerHTML,/Microsoft Store/);
+ assert.ok(node('updateContent').innerHTML.includes('https://apps.microsoft.com/detail/9NZST5K4R2LT'));
+ assert.equal(node('updateContent').innerHTML.includes('download.html#desktop'),false);
+
+ const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'any-msix-data-'));
+ try{
+  const Module=require('module');
+  const origLoad=Module._load;
+  Module._load=function(req,...rest){return req==='electron'?{}:origLoad.call(this,req,...rest)};
+  const coreMod=require('./desktop_electron/core.cjs');
+  Module._load=origLoad;
+  const home=path.join(tmp,'home');
+  const localApp=path.join(tmp,'local');
+  const legacy=path.join(localApp,'Programs','AnY','data');
+  fs.mkdirSync(path.join(legacy,'meetings'),{recursive:true});
+  fs.writeFileSync(path.join(legacy,'devices.json'),'{"ok":true}');
+  const migrated=coreMod.ensureMsixDataDir(home,localApp);
+  assert.equal(migrated,path.join(home,'.any','data'));
+  assert.equal(fs.readFileSync(path.join(migrated,'devices.json'),'utf8'),'{"ok":true}');
+  assert.equal(fs.existsSync(path.join(legacy,'devices.json')),true);
+ }finally{
+  fs.rmSync(tmp,{recursive:true,force:true});
+ }
+})().catch(e=>{console.error(e);process.exitCode=1});
+'''
+        r=subprocess.run(['node','-e',code],cwd=root,capture_output=True,text=True,timeout=15)
+        self.assertEqual(r.returncode,0,r.stdout+r.stderr)
+
 
 if __name__ == '__main__': unittest.main()

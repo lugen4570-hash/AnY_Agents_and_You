@@ -202,11 +202,19 @@ jobs:
           if ($env:ANY_PRODUCTION_SMOKE -ne '1') { $reportArgs += '--test-build' }
           python packaging/build_report.py @reportArgs
 
+      - name: Build and verify Microsoft Store MSIX package
+        run: |
+          .\build_msix.ps1
+          if ($LASTEXITCODE -ne 0) { throw "Microsoft Store MSIX build failed" }
+          node desktop_electron/tests/msix-runtime.cjs
+          if ($LASTEXITCODE -ne 0) { throw "Microsoft Store MSIX runtime E2E failed" }
+
       - uses: actions/upload-artifact@v4
         with:
           name: any-${{ steps.meta.outputs.version }}-windows
           path: |
             dist/${{ steps.meta.outputs.installer }}
+            dist/AnY-${{ steps.meta.outputs.version }}-win-x64.msix
             dist/AnY-Desktop-${{ steps.meta.outputs.version }}-win64.zip
             dist/AnY-${{ steps.meta.outputs.version }}-win64.zip
             dist/AnY-Member-${{ steps.meta.outputs.version }}.zip

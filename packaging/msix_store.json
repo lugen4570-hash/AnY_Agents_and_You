@@ -1,0 +1,16 @@
+{
+  "channel": "microsoft_store",
+  "format": "msix",
+  "identityName": "FD3CD186.AnYagentsandyou",
+  "publisher": "CN=24AE7AE8-0275-4797-AEB8-AFFD8B11DF9C",
+  "publisherDisplayName": "蔡康衍",
+  "displayName": "AnY_agents and you",
+  "applicationId": "AnY",
+  "pfn": "FD3CD186.AnYagentsandyou_r8aabh75qh1ze",
+  "storeId": "9NZST5K4R2LT",
+  "storeUrl": "https://apps.microsoft.com/detail/9NZST5K4R2LT",
+  "storeProtocolUrl": "ms-windows-store://pdp/?productid=9NZST5K4R2LT",
+  "webInstallerUrl": "https://get.microsoft.com/installer/download/9NZST5K4R2LT",
+  "minVersion": "10.0.19041.0",
+  "maxVersionTested": "10.0.26100.0"
+}

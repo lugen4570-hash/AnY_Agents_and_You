@@ -9,6 +9,7 @@
     "start": "electron .",
     "test:smoke": "electron tests/smoke.cjs",
     "dist:win": "node package-desktop.cjs win",
+    "dist:msix": "node package-desktop.cjs win x64 --release-layout --msix",
     "dist:mac": "node package-desktop.cjs mac"
   },
   "devDependencies": {

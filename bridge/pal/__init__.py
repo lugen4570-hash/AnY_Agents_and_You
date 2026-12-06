@@ -87,6 +87,15 @@ def apply_exclusive_socket(sock: socket.socket) -> None:
     _impl.apply_exclusive_socket(sock)
 
 
+def is_msix_packaged(
+    executable: str | None = None,
+    *,
+    platform: str | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> bool:
+    return _impl.is_msix_packaged(executable=executable, platform=platform, environ=environ)
+
+
 def desktop_update_install_root(
     frozen: bool | None = None,
     executable: str | None = None,
@@ -129,6 +138,7 @@ __all__ = [
     "find_command_path",
     "installed_app_names",
     "is_macos",
+    "is_msix_packaged",
     "kill_process_tree",
     "launch_hidden_powershell",
     "prepend_member_gui_paths",

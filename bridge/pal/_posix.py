@@ -110,6 +110,20 @@ def apply_exclusive_socket(sock: socket.socket) -> None:
     del sock
 
 
+def is_msix_packaged(
+    executable: str | None = None,
+    *,
+    platform: str | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> bool:
+    if platform == "win32":
+        from ._win32 import is_msix_packaged as win_is_msix_packaged
+
+        return win_is_msix_packaged(executable=executable, platform=platform, environ=environ)
+    del executable, environ
+    return False
+
+
 def desktop_update_install_root(
     frozen: bool | None = None,
     executable: str | None = None,

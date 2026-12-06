@@ -4,15 +4,67 @@ const { spawn } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
 const { net } = require('electron');
 
+function readDistribution(app) {
+  if (!app.isPackaged) return null;
+  const metaPath = path.join(process.resourcesPath, 'distribution.json');
+  try {
+    if (fs.existsSync(metaPath)) {
+      const parsed = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+      if (parsed && typeof parsed === 'object') return parsed;
+    }
+  } catch { /* ignore unreadable distribution metadata */ }
+  return null;
+}
+
+function isMsixRuntime(app, distribution) {
+  if (process.platform !== 'win32' || !app.isPackaged) return false;
+  if (process.windowsStore === true) return true;
+  if (distribution?.format === 'msix' || distribution?.channel === 'microsoft_store') return true;
+  return /[\\/]windowsapps[\\/]/i.test(process.execPath || '');
+}
+
+function hasExistingUserData(dir) {
+  if (!dir || !fs.existsSync(dir)) return false;
+  return ['meetings', 'devices.json', 'connections.json', 'agent_settings.json'].some(
+    entry => fs.existsSync(path.join(dir, entry))
+  );
+}
+
+function ensureMsixDataDir(homeDir, localAppDataDir) {
+  // Store MSIX data in a non-virtualized user folder so it survives uninstall/reinstall
+  // and stays visible to external CLIs (Claude Code, Codex, Gemini CLI, AnY CLI).
+  const target = path.join(homeDir, '.any', 'data');
+  if (!fs.existsSync(target)) {
+    const legacy = localAppDataDir ? path.join(localAppDataDir, 'Programs', 'AnY', 'data') : '';
+    if (legacy && hasExistingUserData(legacy)) {
+      try {
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.cpSync(legacy, target, { recursive: true, errorOnExist: false });
+      } catch {
+        fs.mkdirSync(target, { recursive: true });
+      }
+    } else {
+      fs.mkdirSync(target, { recursive: true });
+    }
+  }
+  return target;
+}
+
 function locateCore(app) {
   const root = path.resolve(__dirname, '..');
   const cwd = app.isPackaged ? path.join(process.resourcesPath, 'core') : root;
   const script = path.join(root, 'roundtable.py');
   const executable = path.join(cwd, process.platform === 'win32' ? 'AnYCore.exe' : 'AnYCore');
+  const distribution = readDistribution(app);
+  const msix = isMsixRuntime(app, distribution);
   const support = path.join(app.getPath('home'), 'Library', 'Application Support');
   const macData = path.join(support, 'AnY');
   const legacyMacData = path.join(support, 'Cojam');
-  const windowsData = path.join(path.dirname(process.execPath), 'data');
+  const localAppData = process.env.LOCALAPPDATA || path.join(app.getPath('home'), 'AppData', 'Local');
+  const msixHome = process.env.ANY_HOME_DIR || app.getPath('home');
+  const windowsData = msix
+    ? ensureMsixDataDir(msixHome, localAppData)
+    : path.join(path.dirname(process.execPath), 'data');
   const portable = process.env.PORTABLE_EXECUTABLE_DIR;
   const defaultData = !app.isPackaged ? path.join(root, 'data')
     : portable ? path.join(portable, 'data')
@@ -28,6 +80,8 @@ function locateCore(app) {
     install: app.isPackaged ? executable : root,
     data: path.resolve(cwd, process.env.ROUNDTABLE_LOG_DIR || defaultData),
     versionFile,
+    distribution,
+    isMsix: msix,
   };
 }
 
@@ -45,6 +99,10 @@ function coreEnvironment(app, location, port) {
   const env = { ...process.env, ROUNDTABLE_NO_BROWSER: '1', ROUNDTABLE_OWNER_LIFECYCLE: '1',
     ROUNDTABLE_LOG_DIR: location.data, ROUNDTABLE_PORT: String(port) };
   if (app.isPackaged) env.ROUNDTABLE_CORE_BOOT_LOG = '1';
+  if (location.isMsix || location.distribution?.channel === 'microsoft_store') {
+    env.ANY_DISTRIBUTION_CHANNEL = location.distribution?.channel || 'microsoft_store';
+    if (location.distribution?.storeUrl) env.ANY_STORE_URL = location.distribution.storeUrl;
+  }
   if (process.platform === 'darwin') {
     const home = app.getPath('home');
     env.PATH = [
@@ -186,4 +244,4 @@ function createCore(app) {
   };
 }
 
-module.exports = { createCore };
+module.exports = { createCore, ensureMsixDataDir, isMsixRuntime, readDistribution };

@@ -322,6 +322,29 @@ class Updates(unittest.TestCase):
             self.assertEqual(result['state'], 'downloaded')
             self.assertEqual(Path(result['path']).read_bytes(), payload)
 
+    def test_microsoft_store_managed_update_endpoints(self):
+        import os
+        with patch('bridge.web.pal.is_msix_packaged', return_value=True), \
+             patch.dict(os.environ, {'ANY_STORE_URL': 'https://apps.microsoft.com/detail/9NZST5K4R2LT'}):
+            code, body = support.call('/api/update/check', owner=True)
+            self.assertEqual(code, 200)
+            self.assertEqual(body['state'], 'store_managed')
+            self.assertEqual(body['channel'], 'microsoft_store')
+            self.assertFalse(body['can_install'])
+            self.assertEqual(body['store_url'], 'https://apps.microsoft.com/detail/9NZST5K4R2LT')
+
+            code, status_body = support.call('/api/update/status', owner=True)
+            self.assertEqual(code, 200)
+            self.assertEqual(status_body['state'], 'store_managed')
+
+            code, dl_body = support.call('/api/update/download', {}, owner=True)
+            self.assertEqual(code, 409)
+            self.assertIn('Microsoft Store', dl_body['error'])
+
+            code, inst_body = support.call('/api/update/install', {}, owner=True)
+            self.assertEqual(code, 409)
+            self.assertIn('Microsoft Store', inst_body['error'])
+
 
 if __name__ == '__main__':
     unittest.main()
