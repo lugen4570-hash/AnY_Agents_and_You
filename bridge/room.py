@@ -15,7 +15,7 @@ from urllib.parse import quote
 
 from . import access, agents, debate, detached_jobs, devices, drivers, execution, model_catalog, registry, workspace as ws
 from .common import (AIS, ATT_BASE, LAST_FILE, LOG_DIR, MAX_ATTACH, MAX_IMAGES, MAX_UPLOAD, MEET_DIR, MODES, PROJECT,
-                     ROOM_RE, TRASH_DIR, get_logger, in_dir, is_archived, kill_tree, kind_of, mentions, mode_key,
+                     ROOM_RE, TRASH_DIR, current_mode_line, get_logger, in_dir, is_archived, kill_tree, kind_of, mentions, mode_key,
                      norm, now_str, preamble, read_json, ref_safe, safe_title, sanitize_name, write_json)
 from .guard import guard
 
@@ -371,7 +371,7 @@ class Room:
         elif message.get("origin") != "external":
             self.turn_failures.pop(message.get("retry_ai", message["speaker"]), None)
 
-    def add_message(self, speaker, text, attachments=None, to_user=False, quiet=False, step=None, not_for=None, origin=None, reply_to=None, progress=None, source=None, failure=None, retry_ai=None, approval=None, dispatch_device="", shared_with=None):
+    def add_message(self, speaker, text, attachments=None, to_user=False, quiet=False, step=None, not_for=None, origin=None, reply_to=None, progress=None, duration=None, source=None, failure=None, retry_ai=None, approval=None, dispatch_device="", shared_with=None):
         now = datetime.now()
         with self.lock:
             m = {"id": len(self.messages), "speaker": speaker, "text": text, "time": now.strftime("%H:%M:%S")}
@@ -391,6 +391,8 @@ class Room:
                 m["origin"] = origin   # 不显示；external = 会议室外的同名 AI 经 /api/post 发的
             if progress:
                 m["progress"] = progress
+            if duration:
+                m["duration"] = duration
             if attachments:
                 m["attachments"] = attachments
             if to_user:
@@ -818,6 +820,8 @@ class Room:
                 parts.append("【AnY 模式与权限已更新】当前为%s；最新允许：%s（最新权限：%s）。以此为准，覆盖此前会话中的旧模式/旧权限。" %
                              ("干活模式" if mode == "work" else "讨论模式，只读", "、".join(allowed) or "无",
                               json.dumps(perms, ensure_ascii=False)))
+            if not first and not parts:
+                parts.append(current_mode_line(mode))
             if first:
                 if self.goal():
                     parts.append("这场会议的目标：\n" + self.goal_text())
@@ -1376,7 +1380,7 @@ class Room:
                             and not any(f.get("nb") for f in saved["files"]))
             context = self.turn_dispatch.get(ai) or self.dispatch_context(source, mode)
             self.add_message("系统", text or "%s 执行失败" % ai, source=source,
-                             progress=self.live.get(ai, {}).get("details"),
+                             progress=self.live.get(ai, {}).get("details"), duration=self.turn_secs(ai),
                              failure={"ai": ai, "mode": mode, "step": step, "undo_possible": can_undo,
                                       "dispatch": context.stored() if context else None,
                                       "changes": "recorded" if step is not None else "none" if mode == "discuss" else "unknown",
@@ -1781,7 +1785,8 @@ class Room:
             if text or attachments or not (changes or send_errs):
                 progress = self.live.get(speaker, {}).get("details") if not external else None
                 message = self.add_message(speaker, text, attachments, to_user, origin="external" if external else None,
-                                           reply_to=reply_to, progress=progress, source=source, dispatch_device=dispatch_device)
+                                           reply_to=reply_to, progress=progress, duration=None if external else self.turn_secs(speaker),
+                                           source=source, dispatch_device=dispatch_device)
                 if human:
                     source = message["id"]
             self.board_note(speaker, changes, not_for=None if external else speaker)
@@ -1826,6 +1831,10 @@ class Room:
                 return {"deferred": True}
             return self.add_message(ai, text, atts or None, to_user="用户" in mentions(text, exclude=ai),
                                     source=self.turn_sources.get(ai))
+
+    def turn_secs(self, ai):
+        since = (self.live.get(ai) or {}).get("since")
+        return max(1, int(time.time() - since)) if since else None
 
     def push_live(self, ai, res):
         """Keep user-visible commentary for the current turn and its final reply."""
@@ -2057,6 +2066,8 @@ class Room:
                     self._prepare_recall_context(ai)
                     prompt, upto, ver, imgs = self.build_prompt(ai, mode)
                     sid = self.meta.get(ai + "_session")
+                    # 这轮成功才记"已告知"；失败、被打断时会话里可能已收到本轮的模式说明，下轮无条件重发最新模式
+                    self.meta.get("instruction_seen", {}).pop(ai, None)
                 if debate_prompt:
                     prompt += "\n\n" + debate_prompt
                 model_revision = model_catalog.request_id(self, ai)
@@ -2129,14 +2140,15 @@ class Room:
                             return
                         progress = self.live.get(ai, {}).get("details")
                         if debate_summary:
-                            self.add_message(ai, out, to_user=True, origin="debate-summary", progress=progress)
+                            self.add_message(ai, out, to_user=True, origin="debate-summary", progress=progress, duration=self.turn_secs(ai))
                             return out
                         text, is_ready, is_skipped = debate.parse_turn(out)
                         if debate_defer:
-                            return {"raw": out, "text": text, "ready": is_ready, "skipped": is_skipped, "progress": progress}
+                            return {"raw": out, "text": text, "ready": is_ready, "skipped": is_skipped, "progress": progress,
+                                    "duration": self.turn_secs(ai)}
                         if is_skipped:
                             return out
-                        self.add_message(ai, text, to_user=False, origin="debate", progress=progress)
+                        self.add_message(ai, text, to_user=False, origin="debate", progress=progress, duration=self.turn_secs(ai))
                         return out
                     elif was_stopped and remote:
                         self.add_message(ai, out, to_user="用户" in mentions(out, exclude=ai), source=source)

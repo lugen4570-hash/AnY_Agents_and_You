@@ -250,11 +250,18 @@ header{position:relative}
 .side-actions{display:flex;flex-wrap:wrap;gap:7px;margin:12px 0}
 .side-actions button{min-height:36px;padding:6px 10px}
 .agent-progress{width:fit-content;max-width:100%;margin:0 0 12px;color:var(--mut);font-size:13px}
-.agent-progress summary{display:flex;align-items:center;gap:8px;width:fit-content;cursor:pointer;list-style:none;border-radius:9px}
+.msg .agent-progress{margin:0 0 8px}
+.agent-progress summary{display:flex;align-items:center;gap:6px;width:fit-content;cursor:pointer;list-style:none;border-radius:8px;padding:2px 6px 2px 2px;color:var(--mut)}
 .agent-progress summary::-webkit-details-marker{display:none}
-.progress-face{display:grid;place-items:center;width:28px;height:28px;border-radius:9px;background:color-mix(in srgb,var(--c) 14%,var(--bar));color:var(--c);font-weight:700}
-.progress-label{font-size:12px;color:var(--mut)}
-.progress-text{white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto;margin:6px 0 0 35px;padding:10px 12px;border-radius:9px;border:1px solid var(--line);background:var(--bar)}
+.agent-progress summary:hover{color:var(--fg)}
+.progress-chevron{width:14px;height:14px;flex:none;transition:transform .15s ease}
+.agent-progress[open] .progress-chevron{transform:rotate(90deg)}
+.agent-progress.no-detail summary{cursor:default}.agent-progress.no-detail .progress-chevron{visibility:hidden}
+.progress-who{display:inline-flex;align-items:center;gap:6px;font-weight:600;color:var(--fg)}
+.progress-dot{width:7px;height:7px;border-radius:50%;background:var(--c,var(--btn))}
+.agent-progress.is-done .progress-who{display:none}
+.progress-label{font-size:13px;color:inherit;font-variant-numeric:tabular-nums}
+.progress-text{white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto;margin:6px 0 0 20px;padding:10px 12px;border-radius:9px;border:1px solid var(--line);background:var(--bar)}
 .progress-text:empty{display:none}
 .debate-rounds{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .debate-agents{border:1px solid var(--line);border-radius:10px;margin:10px 0;padding:8px 12px}
@@ -342,14 +349,13 @@ body.work .chat-toolbar{box-shadow:none}
 /* Keep running AI separate from actions that need the host. */
 .rl .dot.run{background:var(--ai-edge);border-color:var(--ai-edge)}
 .cap.think .cs,.agent-progress.is-running .progress-label,.msg.ai .tag.debate-summary{color:var(--ai)}
-.agent-progress.is-running .progress-face{border:1px solid var(--border-strong)}
 .msg.touser{background:var(--soft);box-shadow:none}
 .msg .tag{background:var(--soft);color:var(--mut)}
 .undo{color:var(--danger);border-color:color-mix(in srgb,var(--danger) 52%,var(--line))}
 .undo:hover:not(:disabled){background:color-mix(in srgb,var(--danger) 10%,transparent)}
 @media(prefers-reduced-motion:no-preference){
- .agent-progress.is-running .progress-face{animation:ai-signal 2.6s ease-in-out infinite}
- @keyframes ai-signal{50%{box-shadow:0 0 0 3px color-mix(in srgb,var(--text-primary) 12%,transparent)}}
+ .agent-progress.is-running .progress-dot{animation:ai-signal 2.6s ease-in-out infinite}
+ @keyframes ai-signal{50%{box-shadow:0 0 0 3px color-mix(in srgb,var(--c,var(--text-primary)) 22%,transparent)}}
 }
 
 /* Signature wordmark (handwritten AnY) — ink adapts to theme, gold accent kept */

@@ -207,7 +207,8 @@ def run(room):
                         else:
                             for text, attachments in posts[ai]:
                                 room.post_progress(ai, text, attachments)
-                            room.add_message(ai, res["text"], to_user=False, origin="debate", progress=res.get("progress"))
+                            room.add_message(ai, res["text"], to_user=False, origin="debate", progress=res.get("progress"),
+                                             duration=res.get("duration"))
                         ready = ready and (res["ready"] or res["skipped"])
             else:
                 for ai in state["participants"]:

@@ -192,8 +192,17 @@ SEND_RULES = (
 )
 
 
+MODE_SWITCH_NOTE = "用户会在会话中途切换讨论 / 干活模式：以每轮消息开头的【当前模式】或【AnY 模式与权限已更新】为准，它覆盖此前任何说明里的模式。"
+
+
 def mode_text(mode: str) -> str:
-    return (MODE_WORK if mode == "work" else MODE_DISCUSS) + "\n" + BRIDGE_RULES + "\n" + BOARD_RULES + "\n" + SEND_RULES
+    return ((MODE_WORK if mode == "work" else MODE_DISCUSS) + MODE_SWITCH_NOTE + "\n" + BRIDGE_RULES + "\n" + BOARD_RULES
+            + "\n" + SEND_RULES)
+
+
+def current_mode_line(mode: str) -> str:
+    return ("【当前模式】干活模式：可以修改文件、执行命令。" if mode == "work"
+            else "【当前模式】讨论模式：只读，不能修改文件或执行有副作用的命令。")
 
 
 def mode_key(mode: str) -> str:

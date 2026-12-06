@@ -1555,7 +1555,9 @@
     if (modeTag) modeTag.textContent = work ? t('mode.work') : '';
 
     if (modeBtn) {
-      modeBtn.disabled = !has;
+      const debateState = state && state.debate && state.debate.status;
+      const busy = has && Boolean((state.running || []).length || state.queued || debateState === 'running' || debateState === 'summarizing');
+      modeBtn.disabled = !has || busy || (typeof modeSwitching !== 'undefined' && modeSwitching);
       modeBtn.classList.toggle('work', work);
       modeBtn.textContent = work ? t('mode.work') : t('mode.discuss');
       const restricted = work ? (state.participants || []).filter(id=>state.ais?.[id]&&state.permissions?.[id]?.work===false) : [];
@@ -2555,6 +2557,7 @@
   }
 
   root.syncHarnessUi = syncHarnessUi;
+  root.syncComposerBar = syncComposerBar;
   root.attachRoomFeedback = attachRoomFeedback;
   root.drawSideAgentsPane = drawSideAgentsPane;
   root.openAppSettings = openAppSettings;

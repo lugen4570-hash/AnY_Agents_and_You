@@ -56,8 +56,19 @@ def agent_colors(state):
     }
 
 
+def elapsed_text(seconds):
+    seconds = max(0, int(seconds or 0))
+    if seconds < 60:
+        return f"{seconds}s"
+    if seconds < 3600:
+        return f"{seconds // 60}m {seconds % 60}s"
+    return f"{seconds // 3600}h {seconds % 3600 // 60}m"
+
+
 def _message_body_items(message, *, markdown=False):
     items: list[Any] = []
+    if duration := message.get("duration"):
+        items.append(Text(f"› 已工作 {elapsed_text(duration)}", style=f"dim {MUTED_TEXT}"))
     if reply := message.get("reply_to"):
         items.append(Text(f"↳ {plain(reply.get('speaker', ''))}：{plain(reply.get('text', ''))}", style=f"dim {MUTED_TEXT}"))
     if message.get("recalled"):
@@ -1130,7 +1141,8 @@ class AnYTerminal(App):
             details.append("\n  用 /agents 查看并邀请联系人", style=f"dim {MUTED_TEXT}")
 
         self.query_one("#details", Static).update(details)
-        live = [f"{name} · {entry['text']}" for name, entry in state.get("live", {}).items() if entry.get("text")]
+        live = [f"{names.get(member, member)} · 工作中 {elapsed_text(entry.get('secs'))} · {entry['text']}"
+                for member, entry in state.get("live", {}).items() if entry.get("text")]
         if pending_approvals:
             for member, approval in reversed(pending_approvals):
                 rem = approval.get("remaining")
@@ -1142,7 +1154,9 @@ class AnYTerminal(App):
             finish = " · 已请求收尾" if debate.get("finish_requested") and debate_state == "running" else ""
             live.insert(0, f"论道 · {stage}" + (" · " + names.get(speaker, speaker) if speaker else "") + finish)
         if not live and state.get("running"):
-            live.append("回复中 · " + "、".join(state["running"]))
+            live.append("工作中 · " + "、".join(
+                f"{names.get(member, member)} {elapsed_text(state.get('live', {}).get(member, {}).get('secs'))}"
+                for member in state["running"]))
         if state.get("queued"):
             live.append(f"排队 {state['queued']}")
         active = next((member for member in state.get("live", {})

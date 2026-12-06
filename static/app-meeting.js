@@ -3,29 +3,40 @@ const meetAlert=(m,o)=>typeof uiAlert==='function'?uiAlert(m,o):(alert(m),Promis
 const meetConfirm=(m,o)=>typeof uiConfirm==='function'?uiConfirm(m,o):Promise.resolve(confirm(m));
 let lastRun={running:[],queued:0};
 const liveCards=new Map();
+const PROGRESS_CHEVRON='<svg class="progress-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
+let progressTicker=0;
+function fmtElapsed(s){s=Math.max(0,Math.floor(s||0));return s<60?s+'s':s<3600?Math.floor(s/60)+'m '+s%60+'s':Math.floor(s/3600)+'h '+Math.floor(s%3600/60)+'m'}
 function newAgentProgress(id){
+  const name=(agentMeta(id)||{}).label||id;
   const node=document.createElement('details');node.className='agent-progress';node.style.setProperty('--c',agentColor(id));
-  node.innerHTML='<summary><span class="progress-face">'+esc(agentLetter(id))+'</span><span>'+esc((agentMeta(id)||{}).label||id)+'</span><span class="progress-label"></span></summary><div class="progress-text"></div>';
+  node.innerHTML='<summary>'+PROGRESS_CHEVRON+'<span class="progress-who"><span class="progress-dot"></span>'+esc(name)+'</span><span class="progress-label"></span></summary><div class="progress-text"></div>';
   const answerNode=document.createElement('div');answerNode.className='live-answer-preview';answerNode.style.setProperty('--c',agentColor(id));answerNode.hidden=true;
-  answerNode.innerHTML='<div class="live-answer-head"><span class="live-answer-dot"></span><span>'+esc((agentMeta(id)||{}).label||id)+' 正在回复…</span></div><div class="live-answer-body"></div>';
-  return {node,label:node.querySelector('.progress-label'),text:node.querySelector('.progress-text'),answerNode,answerBody:answerNode.querySelector('.live-answer-body')};
+  answerNode.innerHTML='<div class="live-answer-head"><span class="live-answer-dot"></span><span>'+esc(name)+' 正在回复…</span></div><div class="live-answer-body"></div>';
+  return {node,label:node.querySelector('.progress-label'),text:node.querySelector('.progress-text'),answerNode,answerBody:answerNode.querySelector('.live-answer-body'),startAt:0};
 }
+function syncProgressDetail(card){card.node.classList.toggle('no-detail',!card.text.textContent)}
 function attachAgentProgress(message,element){
   const active=liveCards.get(message.speaker);
   if(active&&active.answerNode)active.answerNode.remove();
-  if(!message.progress){settleAgentProgress(message.speaker);return}
+  if(!message.progress&&!message.duration){settleAgentProgress(message.speaker);return}
   const card=active||newAgentProgress(message.speaker);
   liveCards.delete(message.speaker);
-  card.node.classList.remove('is-running');
-  card.label.textContent='过程';card.text.textContent=message.progress;
-  element.appendChild(card.node);
+  card.node.classList.remove('is-running');card.node.classList.add('is-done');card.node.open=false;
+  card.text.textContent=message.progress||'';syncProgressDetail(card);
+  card.label.textContent=message.duration?'已工作 '+fmtElapsed(message.duration):'过程';
+  const who=[...element.children].find(child=>child.classList.contains('who'));
+  if(who)who.after(card.node);else element.prepend(card.node);
 }
 function settleAgentProgress(ai){
   const card=liveCards.get(ai);if(!card)return;
   liveCards.delete(ai);
   card.node.classList.remove('is-running');
   if(card.answerNode)card.answerNode.remove();
-  if(!card.text.textContent)card.node.remove();else card.label.textContent='过程';
+  if(!card.text.textContent)card.node.remove();else{card.node.classList.add('is-done');card.label.textContent=card.startAt?'已工作 '+fmtElapsed((Date.now()-card.startAt)/1000):'过程'}
+}
+function tickAgentProgress(){
+  for(const card of liveCards.values())if(card.startAt)card.label.textContent='工作中 '+fmtElapsed((Date.now()-card.startAt)/1000);
+  if(!liveCards.size&&progressTicker){clearInterval(progressTicker);progressTicker=0}
 }
 function drawLiveCards(running,live){
   for(const id of liveCards.keys())if(!running.includes(id))settleAgentProgress(id);
@@ -36,8 +47,10 @@ function drawLiveCards(running,live){
       card=newAgentProgress(id);card.node.classList.add('is-running');liveCards.set(id,card);feed.appendChild(card.node);feed.appendChild(card.answerNode);
     }
     const entry=live[id]||{};
-    card.label.textContent=entry.secs>=60?'思考中 · '+fmtDur(entry.secs):'思考中';
+    const startAt=Date.now()-(Number(entry.secs)||0)*1000;
+    if(!card.startAt||Math.abs(card.startAt-startAt)>3000)card.startAt=startAt;
     const text=entry.details||entry.text;if(text&&card.text.textContent!==text)card.text.textContent=text;
+    syncProgressDetail(card);
     const answer=String(entry.answer||'');
     if(answer){
       card.answerNode.hidden=false;
@@ -46,6 +59,8 @@ function drawLiveCards(running,live){
       card.answerNode.hidden=true;
     }
   }
+  tickAgentProgress();
+  if(liveCards.size&&!progressTicker)progressTicker=setInterval(tickAgentProgress,1000);
   if(atBottom&&running.length)feed.scrollTop=feed.scrollHeight;
 }
 function fmtDur(s){return s<60?s+' 秒':s<3600?Math.floor(s/60)+' 分钟':Math.floor(s/3600)+' 小时 '+Math.floor(s%3600/60)+' 分'}
@@ -377,12 +392,24 @@ async function undoStep(n){
   if(!ok)await meetAlert(j.error||'失败',{title:'撤回失败'});
   await loadState();poll();
 }
+let modeSwitching=false;
 async function toggleMode(to=(S&&S.mode==='work')?'discuss':'work'){
   if(S?.mode===to)return true;
-  const [ok,j]=await post(api('mode'),{mode:to});
-  if(!ok)await meetAlert(j.error||'失败',{title:'切换模式失败'});
-  await loadState();poll();
-  return ok;
+  if(modeSwitching)return false;
+  modeSwitching=true;
+  if(typeof syncComposerBar==='function')syncComposerBar();
+  try{
+    const [ok,j]=await post(api('mode'),{mode:to});
+    if(ok){
+      if(typeof discardPendingStates==='function')discardPendingStates();
+      if(S){S.mode=to;drawState();}
+    }else await meetAlert(j.error||'失败',{title:'切换模式失败'});
+    await loadState();poll();
+    return ok;
+  }finally{
+    modeSwitching=false;
+    if(typeof syncComposerBar==='function')syncComposerBar();
+  }
 }
 function openMoveRoom(room,projects){
   const destinations=projects.filter(p=>p.id!==room.project);

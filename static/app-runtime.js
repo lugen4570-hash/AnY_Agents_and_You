@@ -54,15 +54,18 @@ async function poll(){
   if(needStateSync)await loadState();
   drawStatus();
 }
+let stateRequestSeq=0, stateAppliedSeq=0;   // 并发的 /state 晚到的旧响应不能盖掉新状态
+function discardPendingStates(){stateAppliedSeq=Math.max(stateAppliedSeq,stateRequestSeq)}
 async function loadState(){
-  if(!RID)return;const generation=roomViewGeneration;
+  if(!RID)return;const generation=roomViewGeneration, seq=++stateRequestSeq;
   try{
     const r=await fetch(api('state'),{cache:'no-store'});
-    if(generation!==roomViewGeneration)return;
+    if(generation!==roomViewGeneration||seq<=stateAppliedSeq)return;
     if(r.status===404)return roomGone();
     if(r.ok===false||(typeof r.status==='number'&&r.status>=400))throw new Error('HTTP '+r.status);
     const j=await r.json();
-    if(generation!==roomViewGeneration)return;
+    if(generation!==roomViewGeneration||seq<=stateAppliedSeq)return;
+    stateAppliedSeq=seq;
     const prevLive=S&&S.live;
     if(prevLive&&j&&j.live){
       for(const [k,v] of Object.entries(j.live)){
