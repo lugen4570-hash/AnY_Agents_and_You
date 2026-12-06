@@ -19,10 +19,10 @@ function agentModelRow(id, efforts) {
   const levels = [...new Set([...AGENT_EFFORTS,...efforts])];
   return '<div class="agent-model-row"><div class="agent-value-row"><input data-agent-model-id value="'+esc(id)+'" placeholder="模型 ID"><button type="button" data-agent-remove-model aria-label="删除模型">×</button></div><div class="agent-efforts">'+levels.map(e=>'<label><input type="checkbox" data-agent-model-effort="'+esc(e)+'"'+(efforts.includes(e)?' checked':'')+'>'+esc(e)+'</label>').join('')+'</div></div>';
 }
-function agentDefaultModelOptions(caps, models, current, custom = false) {
+function agentDefaultModelOptions(caps, models, current, custom = false, programDefault = '') {
   const choices = [...new Set([...(caps.models || []), ...models])];
   const showCustom = custom || (!!current && !choices.includes(current));
-  const options = '<option value="">使用程序默认模型</option>'
+  const options = '<option value="">' + esc(programDefault || '由程序决定') + '</option>'
     +choices.map(id=>{
       const label = Object.prototype.hasOwnProperty.call(caps.model_labels || {}, id) ? caps.model_labels[id] : id;
       return '<option value="'+esc(id)+'"'+(!showCustom && id===current?' selected':'')+'>'+esc(label)+'</option>';
@@ -33,7 +33,7 @@ function agentDefaultModelOptions(caps, models, current, custom = false) {
 function agentSettingsMarkup(config) {
   const v = config.values, caps = config.capabilities || {}, desktop = v.desktop || {};
   const local = ['cli','acp','claude','codex'].includes(config.driver), builtin = ['claude','codex'].includes(config.driver);
-  const defaultModel = agentDefaultModelOptions(caps, v.models || [], v.default[0]);
+  const defaultModel = agentDefaultModelOptions(caps, v.models || [], v.default[0], false, (config.program_default || {}).model || '');
   const modelMap = v.model_efforts || {};
   let html = '<div id="agentSettings" class="agent-settings"><div class="connection-heading"><button type="button" class="modal-back" id="agentSettingsBack">← 返回</button><span class="eyebrow">高级设置</span><button type="button" id="agentSettingsClose" aria-label="关闭设置">×</button></div>'
     +'<h3>'+esc(v.label)+'</h3><p class="hint">@'+esc(config.id)+' · '+esc(AG_DRV[config.driver] || config.driver)+' · '+(config.enabled?'已检测到':'程序未找到或未启用')+'</p>'
@@ -204,7 +204,8 @@ function bindAgentSettings(config) {
       :Object.prototype.hasOwnProperty.call(caps.efforts_by_model || {},model)?caps.efforts_by_model[model]:values.efforts || [];
     const select=get('agentDefaultEffort'),previous=select.dataset.initialized?select.value:values.default[1];
     const options=[...new Set(levels)];if(!select.dataset.initialized && previous && !options.includes(previous))options.push(previous);
-    select.innerHTML='<option value="">使用程序默认值</option>'+options.map(v=>'<option value="'+esc(v)+'">'+esc(v)+'</option>').join('');
+    const progE=(config.program_default||{}).effort||'';
+    select.innerHTML='<option value="">'+esc(progE||'由程序决定')+'</option>'+options.map(v=>'<option value="'+esc(v)+'">'+esc(v)+'</option>').join('');
     select.value=options.includes(previous)?previous:'';select.dataset.initialized='true';
     get('agentEffortHint').textContent=options.length?'可选 effort 随模型变化。':'当前索引没有此模型的 effort 选项，可在下方补充。';
   };

@@ -306,6 +306,15 @@ debateBtn.onclick=async()=>{
   if(!ids.length){meetAlert('请先邀请能读消息和发言的 Agent。',{title:'无法开始论道'});return;}
   showModal('<h3>开始论道</h3><form id="debateForm"><label>议题<textarea name="topic" required placeholder="要讨论什么？"></textarea></label><div class="debate-rounds"><label>最少轮数<input name="minimum" type="number" min="0" step="1" value="0" required></label><label>最多轮数<input name="maximum" type="number" min="0" step="1" value="3" placeholder="留空不限"></label></div><p class="hint">第 1 轮各参辩 Agent 并行独立表态（互不可见，避免先入为主）；第 2 轮起互相可见并交叉反驳。无异议的 Agent 可跳过发言（仍计轮数）。最多填 0 时直接总结，留空则不限轮数。</p><fieldset class="debate-agents"><legend>参辩成员</legend>'+ids.map(id=>'<label class="contact-pick"><input type="checkbox" name="participant" value="'+esc(id)+'" checked>'+esc(label(id))+'</label>').join('')+'</fieldset><label>总结由谁负责<select name="moderator" required></select></label><p class="form-error" role="alert"></p><div class="btns"><button type="button" id="debateCancel">取消</button><button class="pri" type="submit">开始论道</button></div></form>');
   const form=document.getElementById('debateForm'),moderator=form.elements.namedItem('moderator'),submit=form.querySelector('[type=submit]');
+  if (!window.__debateDefs) {
+    window.__debateDefs = 1;
+    fetch('/api/settings/connection').then(r => r.json()).then(j => {
+      const g = (j && j.global) || {};
+      const minI = form.elements.namedItem('minimum'), maxI = form.elements.namedItem('maximum');
+      if (minI && g.debate_min_rounds != null && minI.value === '0') minI.value = String(g.debate_min_rounds);
+      if (maxI && g.debate_max_rounds != null && maxI.value === '3') maxI.value = String(g.debate_max_rounds);
+    }).catch(() => {});
+  }
   const selected=()=>[...form.querySelectorAll('input[name=participant]:checked')].map(i=>i.value);
   const sync=()=>{
     const prev=moderator.value,participants=selected();

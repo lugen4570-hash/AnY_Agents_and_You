@@ -1510,7 +1510,7 @@
         ? 'API Key 直连已停用'
         : desktop
           ? (mo.observed && mo.observed.model ? '实际回报：' + mo.observed.model : t('composer.desktopManaged'))
-          : ((mo.model || mo.observed?.model) ? (mo.label || mo.model || mo.observed.model) : '跟随接入设置');
+          : ((mo.model || mo.observed?.model) ? (mo.label || mo.model || mo.observed.model) : inheritModelText(mo));
       const ctxDesc = typeof ctxTitle === 'function' ? ctxTitle(x) : '';
       const permBlocked = state.mode === 'work' && state.permissions && state.permissions[id] && state.permissions[id].work === false;
       const [activity, activityClass] = x.approval ? ['等你确认', 'is-approval']
@@ -1527,6 +1527,16 @@
         + '<button type="button" data-open-ai="' + esc(id) + '">模型与执行端</button>'
         + '</div></div>';
     }).join('');
+  }
+
+  // 继承项的具体文案：直接显示实际生效的模型 / 强度，不再用「跟随接入设置」占位
+  function inheritModelText(mo) {
+    const v = (mo && (mo.default_model || (mo.observed && mo.observed.model) || mo.model)) || '';
+    return v || '跟随接入设置';
+  }
+  function inheritEffortText(mo) {
+    const e = (mo && (mo.default_effort || (mo.observed && mo.observed.effort) || mo.effort)) || '';
+    return e ? (EFFORT_LABELS[e] || e) : '跟随接入设置';
   }
 
   // ---- Composer Bar + Model Popover ----
@@ -1626,10 +1636,10 @@
       const efforts = typeof modelEfforts === 'function' ? modelEfforts(mo, curModel) : (mo.efforts || []);
       const curEffort = mo.effort || '';
       const statusText = busy ? t('composer.busy') : (mo.apply_status === 'pending' ? t('composer.pending') : ((mo.model || mo.observed?.model) ? (mo.label || '') : ''));
-      const modelOptions = '<option value="">跟随接入设置</option>'
+      const modelOptions = '<option value="">' + esc(inheritModelText(mo)) + '</option>'
         + models.map(v => '<option value="' + esc(v) + '"' + (v === curModel ? ' selected' : '') + '>' + esc(modelOptionLabel(mo, v)) + '</option>').join('');
       const effortOptions = efforts.length
-        ? '<label class="pop-agent-field"><span>' + esc(t('composer.effortField')) + '</span><select data-pop-effort="' + esc(id) + '"' + (busy ? ' disabled' : '') + '><option value="">跟随接入设置</option>'
+        ? '<label class="pop-agent-field"><span>' + esc(t('composer.effortField')) + '</span><select data-pop-effort="' + esc(id) + '"' + (busy ? ' disabled' : '') + '><option value="">' + esc(inheritEffortText(mo)) + '</option>'
           + efforts.map(e => '<option value="' + esc(e) + '"' + (e === curEffort ? ' selected' : '') + '>' + esc((EFFORT_LABELS[e] || e)) + '</option>').join('') + '</select></label>'
         : '';
       return '<div class="pop-agent-row" data-pop-ai="' + esc(id) + '">'
@@ -2624,7 +2634,7 @@
       const effSel = composerPopover.querySelector('[data-pop-effort="' + aiId + '"]');
       if (!effSel || typeof modelEfforts !== 'function') return;
       const choices = modelEfforts(mo, sel.value);
-      effSel.innerHTML = '<option value="">跟随接入设置</option>' + choices.map(c => '<option value="' + esc(c) + '">' + esc(EFFORT_LABELS[c] || c) + '</option>').join('');
+      effSel.innerHTML = '<option value="">' + esc(inheritEffortText(mo)) + '</option>' + choices.map(c => '<option value="' + esc(c) + '">' + esc(EFFORT_LABELS[c] || c) + '</option>').join('');
       effSel.disabled = !choices.length;
     });
     composerPopover.addEventListener('click', async e => {

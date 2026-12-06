@@ -1283,7 +1283,7 @@ async function openConnectionSettingsModal(contactId = '') {
   const fields = snap.fields || {};
   const current = pid ? {...snap.global, ...((snap.contacts || {})[pid] || {})} : (snap.global || {});
   const hasOverride = pid && snap.contacts && snap.contacts[pid] && Object.keys(snap.contacts[pid]).length > 0;
-  const order = ['heartbeat_interval', 'offline_after', 'long_poll', 'standby_poll', 'standby_max', 'task_timeout_discuss', 'task_timeout_work', 'reconnect', 'reconnect_max', 'idle_reap'];
+  const order = ['heartbeat_interval', 'offline_after', 'long_poll', 'standby_poll', 'standby_max', 'task_timeout_discuss', 'task_timeout_work', 'reconnect', 'reconnect_max', 'idle_reap', 'debate_min_rounds', 'debate_max_rounds'];
   const inputsHtml = order.filter(k => fields[k]).map(k => {
     const f = fields[k];
     if (k === 'reconnect') {

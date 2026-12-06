@@ -26,6 +26,8 @@ FIELDS = {
     "reconnect_max": (60, 2, 600),           # 重连退避上限
     "standby_max": (120, 5, 1440),           # MCP 待命最长多少分钟后自动结束
     "idle_reap": (15, 1, 240),               # 本机常驻进程（ACP 等）空闲多少分钟后回收
+    "debate_min_rounds": (1, 0, 20),         # 论道默认最少轮数（0 = 不设下限）
+    "debate_max_rounds": (3, 0, 50),         # 论道默认最多轮数（0 = 不限）
 }
 LABELS = {
     "heartbeat_interval": "心跳间隔（秒）",
@@ -38,6 +40,8 @@ LABELS = {
     "reconnect_max": "重连最长间隔（秒）",
     "standby_max": "待命最长时长（分钟）",
     "idle_reap": "常驻进程空闲回收（分钟）",
+    "debate_min_rounds": "论道默认最少轮数",
+    "debate_max_rounds": "论道默认最多轮数",
 }
 DEFAULTS = {k: v[0] for k, v in FIELDS.items()}
 

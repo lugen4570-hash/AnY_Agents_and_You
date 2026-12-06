@@ -23,7 +23,11 @@ function modelEfforts(info, model) {
   return Object.prototype.hasOwnProperty.call(catalog, key) ? catalog[key] : (info.efforts || []);
 }
 function roomModelSummary(info) {
-  return info.model || info.observed?.model ? (info.label || info.model || info.observed.model) : '跟随接入设置';
+  return info.model || info.observed?.model ? (info.label || info.model || info.observed.model) : inheritMsModelText(info);
+}
+function inheritMsModelText(info) {
+  const v = (info && (info.default_model || (info.observed && info.observed.model) || info.model)) || '';
+  return v || '跟随接入设置';
 }
 function modelSettingsMarkup(info, busy) {
   const supported = info.model_supported !== false;
@@ -87,7 +91,7 @@ function bindModelSettings(ai, info, busy) {
     if (!effort) return;
     const choices = modelEfforts(info, model ? model.value.trim() : '');
     const inherited = choices.includes(info.default_effort) ? info.default_effort : '';
-    effort.innerHTML = '<option value="">' + esc(inherited ? '会话默认（' + (EFFORT_LABELS[inherited] || inherited) + '）' : '由 Agent 决定') + '</option>'
+    effort.innerHTML = '<option value="">' + esc(inherited ? (EFFORT_LABELS[inherited] || inherited) : '由 Agent 决定') + '</option>'
       + choices.map(item => '<option value="' + esc(item) + '">' + esc((EFFORT_LABELS[item] || item) + ' · ' + item) + '</option>').join('');
     effort.value = choices.includes(value) ? value : '';
     effort.disabled = isBusy || saving || !choices.length;
@@ -154,7 +158,7 @@ function bindModelCatalogRefresh(ai, info, busy) {
       document.getElementById('mCatalogStatus').textContent=modelCatalogLabel(info);
       document.getElementById('mApplyStatus').textContent=modelApplicationLabel(info);
       const choice=document.getElementById('mModelChoice');
-      if(choice){const selected=choice.value;choice.innerHTML='<option value="">跟随接入设置</option>'+(info.models || []).map(value=>'<option value="'+esc(value)+'">'+esc(modelOptionLabel(info, value))+'</option>').join('')+'<option value="__custom__">自定义模型 ID…</option>';choice.value=[...(info.models || []),'','__custom__'].includes(selected)?selected:'__custom__';const input=document.getElementById('mModel');if(input && input.oninput)input.oninput();}
+      if(choice){const selected=choice.value;choice.innerHTML='<option value="">' + esc(inheritMsModelText(info)) + '</option>'+(info.models || []).map(value=>'<option value="'+esc(value)+'">'+esc(modelOptionLabel(info, value))+'</option>').join('')+'<option value="__custom__">自定义模型 ID…</option>';choice.value=[...(info.models || []),'','__custom__'].includes(selected)?selected:'__custom__';const input=document.getElementById('mModel');if(input && input.oninput)input.oninput();}
     }catch(error){if(RID===rid && document.getElementById('modelSettings')===box)document.getElementById('mCatalogStatus').textContent=error.message;}
     finally{if(!rebuilt && RID===rid && document.getElementById('modelSettings')===box)button.disabled=busy;}
   };

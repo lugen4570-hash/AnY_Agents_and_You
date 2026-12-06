@@ -44,7 +44,12 @@ def _validate_participants(available, participants, allow_single):
 
 def start(room, data):
     topic = data.get("topic")
-    minimum, maximum = data.get("min_rounds", 0), data.get("max_rounds")
+    if "min_rounds" in data or "max_rounds" in data:
+        minimum, maximum = data.get("min_rounds", 0), data.get("max_rounds")
+    else:
+        from . import conn_settings
+        _defs = conn_settings.effective()
+        minimum, maximum = _defs.get("debate_min_rounds", 0), _defs.get("debate_max_rounds")
     if not isinstance(topic, str) or not topic.strip() or len(topic.encode("utf-8")) > MAX_ANN:
         raise ValueError("请填写议题，长度不能超过 16 KB")
     if type(minimum) is not int or minimum < 0 or (maximum is not None and (type(maximum) is not int or maximum < minimum)):
