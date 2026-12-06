@@ -18,12 +18,15 @@ const deno = process.env.ANY_CLOUD_TEST_DENO || 'deno';
 const root = await mkdtemp(resolve(temporary, 'cloud-e2e-'));
 const db = new PGlite();
 const processes = [];
+const localBackends = [];
 const testKey = randomUUID() + randomUUID();
 const store = new Map();
 const mail = new Map();
 const grants = new Map();
 const linkedUser = randomUUID();
 const linkedEmail = 'linked@example.test';
+const cloudHostSubject = randomUUID();
+const recoveryEmail = 'recovery@example.test';
 const otp = '12345678';
 const challengeFor = verifier => createHash('sha256').update(verifier).digest('base64url');
 const notifications = [];
@@ -127,7 +130,7 @@ try {
           const message = mail.get(data.email);
           if (data.token !== otp || !message || message.expires <= Date.now()) return reply(res, { code: 'otp_expired' }, 403);
           mail.delete(data.email);
-          const id = data.email === linkedEmail ? linkedUser : randomUUID();
+          const id = data.email === linkedEmail ? linkedUser : data.email === recoveryEmail ? cloudHostSubject : randomUUID();
           return reply(res, { access_token: 'supabase-access', refresh_token: 'supabase-refresh', user: { id, email: linkedEmail } });
         }
         if (data.token !== '123456' || !store.has(data.phone)) return reply(res, {}, 400);
@@ -184,16 +187,28 @@ runpy.run_path('roundtable.py', run_name='__main__')
     });
     const base = 'http://127.0.0.1:' + port;
     const html = await (await waitFor(base)).text();
-    const token = html.match(/name="rt-token" content="([^"]+)"/)[1];
-    return {
-      base, dataDir, token,
+    let token = html.match(/name="rt-token" content="([^"]+)"/)[1];
+    const backend = {
+      base, dataDir, get token() { return token; },
       async call(action, data = {}) {
-        return await (await fetch(base + '/api/cloud/account', {
+        const send = () => fetch(base + '/api/cloud/account', {
           method: 'POST', headers: { 'Content-Type': 'application/json', 'X-RT-Token': token },
           body: JSON.stringify({ action, ...data }),
-        })).json();
+        });
+        let response = await send();
+        if (response.status === 403) {
+          const page = await (await waitFor(base)).text();
+          const refreshed = page.match(/name="rt-token" content="([^"]+)"/)?.[1];
+          if (refreshed && refreshed !== token) {
+            token = refreshed;
+            response = await send();
+          }
+        }
+        return await response.json();
       },
     };
+    localBackends.push(backend);
+    return backend;
   }
 
   async function fixture(action, data) {
@@ -460,7 +475,6 @@ runpy.run_path('roundtable.py', run_name='__main__')
   assert.deepEqual(await third.call('preferences'), { version: 0, preferences: {} });
   console.log('Supabase Auth E2E passed: email success/wrong/expired, three linked OAuth providers, cancellation, PKCE mismatch, invalid/replayed callbacks, device revocation and local access');
 
-  const cloudHostSubject = randomUUID();
   async function signedInHost(name, subject = cloudHostSubject) {
     const host = await client(name);
     const installation = randomUUID();
@@ -486,11 +500,17 @@ runpy.run_path('roundtable.py', run_name='__main__')
   const oldLink = await hostCall(hostB, '/link', { base: hostB.base });
   const oldToken = new URLSearchParams(new URL(oldLink.url).hash.slice(1)).get('device');
   assert.ok(oldToken);
+  assert.ok((await hostCall(hostA, '/cloud/recover', {
+    recovery: hostSecurity.recovery, new_recovery: hostSecurity.recovery,
+    new_approval: createHash('sha256').update(randomUUID()).digest('hex'),
+  })).error);
+  const replacementRecovery = createHash('sha256').update(randomUUID()).digest('hex');
   const reset = await hostCall(hostA, '/cloud/recover', {
     recovery: hostSecurity.recovery, new_approval: createHash('sha256').update(randomUUID()).digest('hex'),
-    new_recovery: createHash('sha256').update(randomUUID()).digest('hex'),
+    new_recovery: replacementRecovery,
   });
   assert.equal(reset.epoch, 1);
+  assert.ok((await hostCall(hostA, '/cloud/recover', { recovery: hostSecurity.recovery })).error);
   let hostBState;
   for (let attempt = 0; attempt < 25; attempt++) {
     hostBState = await hostCall(hostB, '');
@@ -501,6 +521,20 @@ runpy.run_path('roundtable.py', run_name='__main__')
   assert.equal(hostBState.dispatch_frozen, true);
   assert.equal((await fetch(hostB.base + '/api/rooms', { headers: { 'X-RT-Token': oldToken } })).status, 403);
   assert.equal((await hostB.call('session')).error, 'signed_out');
+  await db.query('update any_cloud.accounts set device_limit=1 where id=$1', [reset.account]);
+  const stranded = await client('recovery-new-device');
+  const emailPayload = {...consent, email: recoveryEmail};
+  assert.ok((await stranded.call('email_send', emailPayload)).ok);
+  assert.equal((await stranded.call('email_verify', {...emailPayload, code: otp})).error, 'device_limit');
+  assert.ok((await stranded.call('host_recovery_send', emailPayload)).ok);
+  const recovered = await stranded.call('host_recovery_login', {...emailPayload, code: otp,
+    recovery: replacementRecovery, new_recovery: createHash('sha256').update(randomUUID()).digest('hex'),
+    new_approval: createHash('sha256').update(randomUUID()).digest('hex'),
+  });
+  assert.equal(recovered.signed_in, true);
+  assert.equal(recovered.epoch, 2);
+  assert.equal((await hostA.call('session')).error, 'signed_out');
+  assert.equal((await stranded.call('session')).account, reset.account);
   console.log('Host recovery E2E passed: separate approval, account isolation, cross-host revocation and local freeze');
 
   const cliBackend = await client('terminal');
@@ -548,7 +582,8 @@ runpy.run_path('roundtable.py', run_name='__main__')
       for (const [index, page] of pages.entries()) {
         await page.goto([first, second][index].base);
         await page.locator('#accountBtn').click();
-        await page.locator('#openCloudAccountBtn').click();
+        await page.locator('#openSettingsBtn').click();
+        await page.locator('[data-settings-tab="cloud"]').click();
         await page.locator('[data-enable-sync]').click();
         await page.getByText('已恢复云端偏好。').waitFor({ state: 'visible' });
         assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
@@ -719,6 +754,14 @@ runpy.run_path('roundtable.py', run_name='__main__')
     }
   }
 } finally {
+  await Promise.allSettled(localBackends.map(async backend => {
+    const payload = await (await fetch(backend.base, { signal: AbortSignal.timeout(2000) })).text();
+    const token = payload.match(/name="rt-token" content="([^"]+)"/)?.[1];
+    if (token) await fetch(backend.base + '/api/server/exit', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-RT-Token': token },
+      body: '{}', signal: AbortSignal.timeout(2000),
+    });
+  }));
   for (const proc of processes) proc.kill();
   gateway?.closeAllConnections();
   gateway?.close();

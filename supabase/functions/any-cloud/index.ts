@@ -213,7 +213,7 @@ async function handle(req: Request) {
       test: !official, consent_version: consentVersion });
   }
   if (["host_bind", "host_poll", "host_recover"].includes(action)) {
-    if (!supabaseAuth || mobile || (action !== "host_poll" && !token)) return json({ error: "signed_out" }, 401);
+    if (!supabase || !service || mobile || (action !== "host_poll" && !token)) return json({ error: "signed_out" }, 401);
     const result = await rpc("any_cloud_host_security", { p_action: action.slice(5), p_token: token, p_data: data });
     return json(result, result.error === "signed_out" ? 401 : result.error ? 403 : 200);
   }
@@ -255,19 +255,26 @@ async function handle(req: Request) {
       auth_code: code, code_verifier: verifier,
     }), installation, name, "invalid_callback", pairing);
   }
-  if (supabaseAuth && ["email_send", "email_verify"].includes(action) && consent) {
+  if (supabaseAuth && ["email_send", "email_verify", "host_recovery_send", "host_recovery_login"].includes(action) && consent) {
     const email = field(data, "email").trim().toLowerCase();
     if (email.length > 254 || !emailPattern.test(email)) return json({ error: "invalid_request" }, 400);
-    if (action === "email_send") {
-      const sent = await auth("otp", { email, create_user: !pairing });
+    if (action === "email_send" || action === "host_recovery_send") {
+      const sent = await auth("otp", { email, create_user: !pairing && action === "email_send" });
       if (sent.status === 429) return json({ error: "auth_wait", retry_after: 60 }, 429);
       return sent.ok ? json({ ok: true, retry_after: 60 }) : json({ error: "email_failed" }, 502);
     }
     const code = field(data, "code");
     if (!enrollment || !/^\d{6,10}$/.test(code)) return json({ error: "invalid_request" }, 400);
-    return await enrollSupabaseUser(await auth("verify", {
-      type: "email", email, token: code,
-    }), installation, name, "invalid_code", pairing);
+    const proof = await auth("verify", { type: "email", email, token: code });
+    if (action === "host_recovery_login") {
+      if (!proof.ok) return json({ error: "invalid_code" }, 400);
+      const subject = (await proof.json()).user?.id;
+      if (typeof subject !== "string" || !uuid.test(subject)) return json({ error: "invalid_code" }, 400);
+      const result = await rpc("any_cloud_host_security", { p_action: "recover_login", p_token: "",
+        p_data: { ...data, subject: subject.toLowerCase(), installation, name } });
+      return json(result, result.error ? 403 : 200);
+    }
+    return await enrollSupabaseUser(proof, installation, name, "invalid_code", pairing);
   }
   if (action === "qr_create" && (allowed && wechat || fixture) && enrollment) {
     const key = secret();

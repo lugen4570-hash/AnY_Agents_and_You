@@ -177,7 +177,8 @@ def _add_device_commands(commands):
     accept.add_argument("id")
     accept.add_argument("file", help="交接 JSON 文件，使用 - 从标准输入读取")
     actions.add_parser("cloud-bind", help="把本机加入已登录云账号的受信任主机")
-    actions.add_parser("cloud-recover", help="经云账号撤销所有旧主机访问凭证")
+    recover = actions.add_parser("cloud-recover", help="经云账号撤销所有旧主机访问凭证")
+    recover.add_argument("--email", help="设备名额已用完时，用原云账号的邮箱验证码恢复")
 
 
 def _run_device(client, args):
@@ -213,6 +214,13 @@ def _run_device(client, args):
         print(payload["new_recovery"], payload["new_approval"], sep="\n", file=sys.stderr)
         if input("输入 YES 确认恢复并撤销其他设备：").strip() != "YES":
             raise CliError("未确认恢复")
+        if args.email:
+            capabilities = client.call("/api/cloud/account", {"action": "capabilities"})
+            consent = capabilities.get("consent_version")
+            client.call("/api/cloud/account", {"action": "host_recovery_send", "email": args.email, "consent": consent})
+            code = getpass("请输入原账号邮箱收到的验证码：")
+            return client.call("/api/cloud/account", {**payload, "action": "host_recovery_login", "email": args.email,
+                                                     "code": code, "consent": consent})
         return client.call("/api/devices/cloud/recover", payload)
     return client.call("/api/devices" + args.endpoint, {key: getattr(args, key) for key in args.fields})
 

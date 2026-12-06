@@ -27,6 +27,8 @@ declare
   new_approval text := p_data->>'new_approval';
   new_recovery text := p_data->>'new_recovery';
   bootstrap boolean := false;
+  recover_subject text := p_data->>'subject';
+  current_account uuid;
 begin
   if p_action = 'poll' then
     select * into host from any_cloud.execution_hosts
@@ -36,27 +38,47 @@ begin
     return jsonb_build_object('account', security.account, 'epoch', security.epoch);
   end if;
 
-  select * into session from any_cloud.devices where token_hash = any_cloud.digest(p_token);
-  if not found then return '{"error":"signed_out"}'; end if;
-  perform 1 from any_cloud.accounts where id = session.account for update;
-  select * into session from any_cloud.devices
-    where token_hash = any_cloud.digest(p_token) and revoked_at is null and expires_at > now();
-  if not found then return '{"error":"signed_out"}'; end if;
-  select * into security from any_cloud.host_security where account = session.account;
+  if p_action = 'recover_login' then
+    if coalesce(recover_subject, '') !~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+       or coalesce(p_data->>'installation', '') !~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+       or coalesce(length(trim(p_data->>'name')), 0) not between 1 and 60 then
+      return '{"error":"invalid_request"}';
+    end if;
+    perform pg_advisory_xact_lock(hashtextextended('supabase:' || recover_subject, 0));
+    select account into current_account from any_cloud.identities where provider = 'supabase' and subject = recover_subject;
+    if not found then return '{"error":"recovery_denied"}'; end if;
+    perform 1 from any_cloud.accounts where id = current_account for update;
+  else
+    select * into session from any_cloud.devices where token_hash = any_cloud.digest(p_token);
+    if not found then return '{"error":"signed_out"}'; end if;
+    perform 1 from any_cloud.accounts where id = session.account for update;
+    select * into session from any_cloud.devices
+      where token_hash = any_cloud.digest(p_token) and revoked_at is null and expires_at > now();
+    if not found then return '{"error":"signed_out"}'; end if;
+    current_account := session.account;
+  end if;
+  select * into security from any_cloud.host_security where account = current_account;
 
-  if p_action = 'recover' then
+  if p_action in ('recover', 'recover_login') then
     if security.recovery_hash is null or security.recovery_hash is distinct from any_cloud.digest(p_data->>'recovery') then
       return '{"error":"recovery_denied"}';
     end if;
-    if coalesce(new_approval, '') !~ '^[a-f0-9]{64}$' or coalesce(new_recovery, '') !~ '^[a-f0-9]{64}$' then
+    if coalesce(new_approval, '') !~ '^[a-f0-9]{64}$' or coalesce(new_recovery, '') !~ '^[a-f0-9]{64}$'
+        or new_approval = new_recovery
+        or any_cloud.digest(new_recovery) in (security.recovery_hash, security.approval_hash)
+        or any_cloud.digest(new_approval) in (security.recovery_hash, security.approval_hash) then
       return '{"error":"invalid_request"}';
     end if;
     update any_cloud.host_security set epoch = epoch + 1,
       approval_hash = any_cloud.digest(new_approval), recovery_hash = any_cloud.digest(new_recovery)
-      where account = session.account returning * into security;
-    update any_cloud.devices set revoked_at = now() where account = session.account
-      and installation <> session.installation and revoked_at is null;
-    return jsonb_build_object('account', session.account, 'epoch', security.epoch);
+      where account = current_account returning * into security;
+    update any_cloud.devices set revoked_at = now() where account = current_account
+      and (p_action = 'recover_login' or installation <> session.installation) and revoked_at is null;
+    if p_action = 'recover_login' then
+      return any_cloud.login('supabase', recover_subject, (p_data->>'installation')::uuid, p_data->>'name')
+        || jsonb_build_object('epoch', security.epoch);
+    end if;
+    return jsonb_build_object('account', current_account, 'epoch', security.epoch);
   end if;
 
   if p_action <> 'bind' or coalesce(host_id, '') !~ '^host_[a-f0-9]{24}$'
@@ -68,7 +90,8 @@ begin
     return jsonb_build_object('account', session.account, 'epoch', security.epoch, 'bootstrap', coalesce(bootstrap, false));
   end if;
   if security.account is null then
-    if coalesce(new_approval, '') !~ '^[a-f0-9]{64}$' or coalesce(new_recovery, '') !~ '^[a-f0-9]{64}$' then
+    if coalesce(new_approval, '') !~ '^[a-f0-9]{64}$' or coalesce(new_recovery, '') !~ '^[a-f0-9]{64}$'
+        or new_approval = new_recovery then
       return '{"error":"invalid_request"}';
     end if;
     insert into any_cloud.host_security(account, approval_hash, recovery_hash)

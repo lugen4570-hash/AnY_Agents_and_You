@@ -46,6 +46,8 @@ def bind(approval):
         if code != 200:
             if result.get("error") == "approval_required":
                 return 403, {"error": "此账号已有受信任主机，请提供跨主机审批密钥"}
+            if result.get("error") == "channel_unavailable":
+                return 503, {"error": "当前云服务尚未开放跨主机登记"}
             return code, result
         _apply(url, result)
         output = status()
@@ -59,6 +61,8 @@ def recover(recovery, new_recovery, new_approval):
         url = cloud_account.endpoint()
         code, result = cloud_account.host_request("host_recover", {"recovery": recovery,
             "new_recovery": new_recovery, "new_approval": new_approval}, url, signed_in=True)
+        if result.get("error") == "recovery_denied":
+            return 403, {"error": "恢复密钥无效、已使用或不属于此账号"}
         if code == 200 and devices.cloud_host().get("account") == result.get("account"):
             _apply(url, result)
         return code, result

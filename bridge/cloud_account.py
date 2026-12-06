@@ -32,11 +32,13 @@ _ACTION_FIELDS = {
     "sms_bind": ("phone", "code", "consent"), "session": (), "devices": (),
     "rename": ("name",), "revoke": ("id",), "logout": (), "preferences": (),
     "sync": ("version", "preferences"), "pair_create": (),
+    "host_recovery_send": ("email", "consent"),
+    "host_recovery_login": ("email", "code", "consent", "recovery", "new_approval", "new_recovery"),
 }
 _PREFERENCES = {"theme": ("system", "light", "dark"), "language": ("auto", "zh-CN", "en")}
 _attempt: dict[str, Any] | None = None
 _OAUTH_ACTIONS = ("oauth_start", "oauth_poll", "oauth_cancel")
-_LOGIN_ACTIONS = ("qr_poll", "sms_verify", "email_verify", *_OAUTH_ACTIONS)
+_LOGIN_ACTIONS = ("qr_poll", "sms_verify", "email_verify", "host_recovery_login", *_OAUTH_ACTIONS)
 OAUTH_CALLBACK = "/cloud/oauth/callback/"
 _OFFICIAL_ENDPOINT = "https://vyqpldzqagrcmcebrlye.supabase.co/functions/v1/any-cloud"
 
@@ -287,7 +289,7 @@ def _relay(action: str, data: dict[str, Any], url: str) -> tuple[int, dict[str, 
                         or attempt["local_id"] != data.get("attempt") or "id" not in attempt):
                     return 200, {"status": "expired"}
                 payload.update(id=attempt["id"], key=attempt["key"])
-            if action in ("qr_create", "sms_verify", "sms_bind", "email_verify"):
+            if action in ("qr_create", "sms_verify", "sms_bind", "email_verify", "host_recovery_login"):
                 payload.update(installation=state["installation"], name=state["name"])
             if action == "email_verify" and old_token:
                 return 409, {"error": "already_signed_in"}
@@ -307,7 +309,7 @@ def _relay(action: str, data: dict[str, Any], url: str) -> tuple[int, dict[str, 
                     return 200, {"status": "expired"}
                 attempt.update(id=result.pop("id"), key=result.pop("key"))
                 result["attempt"] = attempt["local_id"]
-            if action in ("qr_poll", "sms_verify", "email_verify"):
+            if action in ("qr_poll", "sms_verify", "email_verify", "host_recovery_login"):
                 if action == "qr_poll" and (attempt is not _attempt or (old_token and not same_session)):
                     return 200, {"status": "expired"}
                 _finish_login(state, url, result)
