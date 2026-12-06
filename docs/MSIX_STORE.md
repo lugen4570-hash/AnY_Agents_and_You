@@ -6,7 +6,7 @@ AnY Windows 桌面端支持构建 Microsoft Store 专用 MSIX 包（内置 `AnYC
 
 - **Package/Identity/Name**：`FD3CD186.AnYagentsandyou`
 - **Package/Identity/Publisher**：`CN=24AE7AE8-0275-4797-AEB8-AFFD8B11DF9C`
-- **PublisherDisplayName**：`蔡康衍`
+- **PublisherDisplayName**：`蔡庚衍`
 - **DisplayName**：`AnY_agents and you`（须与 Partner Center 保留应用名称一致）
 - **Store ID**：`9NZST5K4R2LT`
 - **商店页链接**：`https://apps.microsoft.com/detail/9NZST5K4R2LT`
