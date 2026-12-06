@@ -50,6 +50,11 @@ jobs:
           python tests/test_cli_account.py
       - name: Verify fresh CLI bootstrap and any --help
         run: python packaging/smoke_cli_install.py
+      - name: Verify isolated Agent work in Docker
+        if: runner.os == 'Linux'
+        env:
+          ANY_TEST_GUEST_DOCKER: '1'
+        run: python tests/test_guest_container.py
       - name: Verify macOS terminal keyboard interaction
         if: runner.os == 'macOS'
         working-directory: tests
