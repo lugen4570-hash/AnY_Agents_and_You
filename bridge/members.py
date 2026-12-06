@@ -189,7 +189,7 @@ class Broker:
         r = R.rooms.get(task["room"])
         from . import execution
         return bool(r and not r.closed and access.allowed(r, task["member"], "read") and access.allowed(r, task["member"], "post")
-                    and (not task.get("dispatch_device") or r.device_can_dispatch(task["dispatch_device"]))
+                    and all(r.device_can_dispatch(device) for device in task.get("dispatch_devices", ()))
                     and (task.get("binding_version") is None or (execution.version(r, task["member"]) == task["binding_version"]
                          and execution.binding(r, task["member"])["phase"] == "ready"))
                     and r.job_tag(task["member"]) == task["epoch"] and current_digest(task["member"]) == task["digest"])
@@ -241,7 +241,7 @@ class Broker:
                                 "images": [str(p) for p in images or ()]}}
             context = getattr(room, "turn_dispatch", {}).get(pid)
             if context is not None:
-                task["dispatch_device"] = context.device
+                task["dispatch_devices"] = context.devices()
             if workspace is not None:
                 task["payload"]["workspace_binding"] = {"worker": workspace["worker"], "path": workspace["path"]}
             if scope:

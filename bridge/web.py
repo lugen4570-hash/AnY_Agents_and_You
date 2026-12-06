@@ -106,12 +106,16 @@ class Handler(BaseHTTPRequestHandler):
         if not tok:
             return False
         if hmac.compare_digest(tok.encode("utf-8"), RT_TOKEN.encode("utf-8")):
+            if not self._is_local_owner():
+                return False
             self._device_id = ""
+            self._personal_device = False
             return True
         device = devices.verify(tok)
         if not device:
             return False
         self._device_id = device["id"]
+        self._personal_device = device["personal"]
         return True
 
     def _cookies(self):
@@ -137,6 +141,17 @@ class Handler(BaseHTTPRequestHandler):
 
     def _is_host_owner(self):
         return self._is_local_owner() and not getattr(self, "_device_id", "")
+
+    def _can_manage_collaboration(self):
+        return self._is_host_owner() or bool(getattr(self, "_personal_device", False))
+
+    def _can_expand_trust(self, data):
+        return self._is_host_owner() or (self._can_manage_collaboration() and self._secure_device_channel()
+                                         and devices.verify_approval_key(data.get("approval_key")))
+
+    def _secure_device_channel(self):
+        return isinstance(self.connection, ssl.SSLSocket) or (
+            self.client_address[0] in ("127.0.0.1", "::1") and self._https())
 
     def _https(self):
         return isinstance(self.connection, ssl.SSLSocket) or (self.headers.get("X-Forwarded-Proto") or "").lower() == "https"
@@ -362,11 +377,19 @@ class Handler(BaseHTTPRequestHandler):
                  "standalone": bool(row.get("standalone")), "archived": bool(row.get("archived"))}
                 for row in R.rooms.listing()
             ]
-            return self._json(200, {"account": devices.account(), "devices": device_rows, "rooms": rooms})
+            for item in device_rows:
+                if item["personal"]:
+                    item["dispatch_rooms"] = [row["id"] for row in rooms
+                                              if devices.can_dispatch(item["id"], row["id"], False)]
+            return self._json(200, {"account": devices.account(), "devices": device_rows, "rooms": rooms,
+                                    "can_manage": self._can_manage_collaboration(),
+                                    "dispatch_frozen": devices.dispatch_frozen()})
         if path == "/api/devices/code/status":
             status = devices.code_status((q.get("id") or [""])[0])
             return self._json(200, status) if status is not None else self._json(404, {"error": "接入码不存在"})
         if path == "/api/invites":
+            if not self._can_manage_collaboration():
+                return self._json(403, {"error": "此设备无权管理邀请"})
             return self._json(200, {"invites": invites.listing(), "guests": invites.guest_listing()})
         if path == "/api/claims":
             return self._json(200, {"claims": guard.listing()})
@@ -404,6 +427,7 @@ class Handler(BaseHTTPRequestHandler):
                     member_rows[s["id"]] = st
             return self._json(200, dict(registry.catalog(), default_dir=common.default_workspace_dir(),
                                         local_workspace=self._is_host_owner(),
+                                        manage_collaboration=self._can_manage_collaboration(),
                                         macos_workspace_picker=sys.platform == "darwin" and self._is_host_owner(),
                                         owner_devices=devices.listing(getattr(self, "_device_id", "")),
                                         connections=connections.catalog(), members=member_rows,
@@ -497,9 +521,11 @@ class Handler(BaseHTTPRequestHandler):
                 return
             try:
                 result = devices.enroll(str(data.get("code") or ""), str(data.get("label") or ""),
-                                        str(data.get("client_id") or ""))
+                                        str(data.get("client_id") or ""), self._device_cookie())
             except devices.DeviceError as error:
                 return self._json(error.code, {"error": str(error)})
+            if result.get("pending"):
+                return self._json(202, result)
             return self._json(200, {"ok": True, "token": result["token"], "device": result["device"]},
                               {"Set-Cookie": self._device_cookie_header(result["token"], result["device"]["expires_at"])})
         if path == "/api/devices/restore":
@@ -509,8 +535,27 @@ class Handler(BaseHTTPRequestHandler):
             token = str(data.get("token") or "")
             device = devices.verify(token)
             if not device:
+                if devices.awaiting_approval(token):
+                    return self._json(409, {"error": "等待已有设备确认"})
                 return self._json(401, {"error": "设备凭证无效、已过期或已撤销，请让主机生成新链接。"})
             return self._json(200, {"ok": True}, {"Set-Cookie": self._device_cookie_header(token, device["expires_at"])})
+        if path == "/api/devices/recover":
+            if not self._secure_device_channel() and not self._is_local_owner():
+                return self._json(403, {"error": "恢复设备需要通过 HTTPS 或执行电脑本机访问"})
+            data = self._read_json()
+            if data is None:
+                return
+            try:
+                token, device, revoked = devices.recover(data.get("key"), data.get("label"))
+            except devices.DeviceError as error:
+                return self._json(error.code, {"error": str(error)})
+            for room in R.rooms.all():
+                for device_id in revoked:
+                    room.revoke_dispatch_device(device_id)
+            if self._is_local_owner():
+                return self._json(200, {"ok": True, "token": token, "device": device, "local": True})
+            return self._json(200, {"ok": True, "token": token, "device": device},
+                              {"Set-Cookie": self._device_cookie_header(token, device["expires_at"])})
         if path == "/api/invites/resolve-owner":
             if not self._from_browser():
                 return self._json(403, {"error": USER_ONLY_MSG})
@@ -530,6 +575,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(403, {"error": USER_ONLY_MSG})
             spec = data.get("spec")
             if not self._is_host_owner():
+                if not self._can_manage_collaboration():
+                    return self._json(403, {"error": "此设备无权管理外部联系人"})
                 driver = str(spec.get("driver") or "").strip().lower() if isinstance(spec, dict) else ""
                 if driver != "external":
                     return self._json(403, {"error": "远程设备只能添加外部接入（external）联系人；本地代理请在运行 AnY 的设备上添加。"})
@@ -549,6 +596,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(403, {"error": USER_ONLY_MSG})
             pid = str(data.get("id") or "")
             if not self._is_host_owner():
+                if not self._can_manage_collaboration():
+                    return self._json(403, {"error": "此设备无权管理外部联系人"})
                 cur = registry.get(pid)
                 if cur is not None and cur.get("driver") != "external":
                     return self._json(403, {"error": "不能从其他设备删除本地代理联系人。"})
@@ -595,8 +644,14 @@ class Handler(BaseHTTPRequestHandler):
         if data is None:
             return
         if path in {"/api/agents/config", "/api/agents/config/mcp", "/api/server/exit", "/api/server/stop", "/api/rooms/delete",
-                    "/api/devices/code", "/api/devices/link", "/api/devices/config", "/api/devices/revoke", "/api/discovery/trust"} and not self._is_host_owner():
+                    "/api/devices/management-keys", "/api/devices/resume", "/api/devices/link", "/api/devices/config", "/api/discovery/trust",
+                    "/api/discovery/connect", "/api/discovery/prepare", "/api/settings/connection",
+                    "/api/contacts/key", "/api/claims/release", "/api/claims/mine"} and not self._is_host_owner():
             return self._json(403, {"error": "请在运行 AnY 的电脑上进行此操作"})
+        if path in {"/api/invites", "/api/invites/revoke", "/api/guests/remove", "/api/devices/code", "/api/devices/approve",
+                    "/api/devices/revoke", "/api/devices/pause", "/api/projects/delete", "/api/rooms/move", "/api/rooms/archive",
+                    "/api/trash/restore", "/api/trash/purge"} and not self._can_manage_collaboration():
+            return self._json(403, {"error": "请使用有管理权限的个人设备"})
         if path == "/api/cloud/account":
             if not self._is_host_owner():
                 return self._json(403, {"error": "请在运行 AnY 的电脑上管理云账号"})
@@ -730,11 +785,35 @@ class Handler(BaseHTTPRequestHandler):
             threading.Thread(target=self.server.shutdown, daemon=True).start()
             return
         if path == "/api/devices/code":
+            personal = data.get("personal") is True
+            if not personal and not self._is_host_owner():
+                return self._json(403, {"error": "请在主机上生成受限接入码"})
             base = self._base_url(data.get("base")) or self._default_remote_base()
             result = devices.create_code(str(data.get("label") or ""),
-                                         default_dispatch=data.get("default_dispatch") is True)
+                                         default_dispatch=data.get("default_dispatch") is True,
+                                         personal=personal)
             return self._json(200, {"ok": True, "id": result["id"], "code": result["token"], "expires": result["expires"],
                                     "url": (base.rstrip("/") + "/enroll#code=" + quote(result["token"])) if base else ""})
+        if path == "/api/devices/approve":
+            if not self._can_expand_trust(data):
+                return self._json(403, {"error": "请在主机确认，或通过 HTTPS 提供审批密钥"})
+            try:
+                device = devices.approve_code(str(data.get("id") or ""), data.get("check"))
+            except devices.DeviceError as error:
+                return self._json(error.code, {"error": str(error)})
+            return self._json(200, {"ok": True, "device": device})
+        if path == "/api/devices/management-keys":
+            return self._json(200, devices.create_management_keys())
+        if path == "/api/devices/resume":
+            devices.set_dispatch_frozen(False)
+            return self._json(200, {"ok": True})
+        if path == "/api/devices/pause":
+            devices.set_dispatch_frozen(True)
+            ids = [row["id"] for row in devices.listing()]
+            for room in R.rooms.all():
+                for device_id in ids:
+                    room.revoke_dispatch_device(device_id)
+            return self._json(200, {"ok": True})
         if path == "/api/devices/link":
             base = self._base_url(data.get("base")) or self._default_remote_base()
             if not base:
@@ -768,16 +847,23 @@ class Handler(BaseHTTPRequestHandler):
                     device_id,
                     label=label if "label" in data else None,
                     default_dispatch=default_dispatch if "default_dispatch" in data else None,
+                    dispatch_rooms=dispatch_rooms, restrict=data.get("restrict") is True,
                 )
             except devices.DeviceError as error:
                 return self._json(error.code, {"error": str(error)})
             if dispatch_rooms is not None:
                 try:
-                    assigned = R.rooms.set_device_dispatch(device_id, dispatch_rooms)
+                    assigned = R.rooms.set_device_dispatch(device_id, () if updated["personal"] else dispatch_rooms)
+                    if updated["personal"]:
+                        assigned = [row["id"] for row in R.rooms.listing()
+                                    if devices.can_dispatch(device_id, row["id"], False)]
                 except OSError:
                     return self._json(500, {"error": "无法保存会话设备授权，请检查数据目录权限"})
             else:
                 assigned = list(R.rooms.device_dispatch_map().get(device_id, []))
+            for room in R.rooms.all():
+                if not room.device_can_dispatch(device_id):
+                    room.revoke_dispatch_device(device_id)
             return self._json(200, {"ok": True, "device": {**updated, "dispatch_rooms": assigned}})
         if path == "/api/devices/revoke":
             try:
@@ -792,8 +878,6 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/discovery/scan":
             return self._json(200, discovery.scan())
         if path == "/api/discovery/connect":
-            if str(data.get("via") or "") == "bridge" and not self._is_host_owner():
-                return self._json(403, {"error": "桥接 Harness 的配对要在运行 AnY 的电脑上完成"})
             ok, res = discovery.connect(str(data.get("id") or ""), data.get("via"), data.get("replace_key") is True)
             return self._json(200 if ok else 409, res)
         if path == "/api/discovery/trust":
@@ -970,8 +1054,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(403, {"error": "这台设备尚未获准在本会话派活，请在运行 AnY 的电脑上授权"})
         if device and act in {"execution", "tools", "handoff", "session/reset"}:
             return self._json(403, {"error": "请在运行 AnY 的电脑上管理执行环境"})
-        if device and act in {"members", "participants", "participants/compare", "invite"}:
-            return self._json(403, {"error": "请在运行 AnY 的电脑上管理本会话成员权限"})
+        if act in {"members", "participants", "participants/compare", "invite", "contact/revoke"} and not self._can_manage_collaboration():
+            return self._json(403, {"error": "请使用有管理权限的个人设备管理本会话成员"})
         if act in ('send', 'turn/retry', 'compact', 'wrapup', 'debate/start', 'debate/continue'):
             from . import updater
             if updater.status().get('state') == 'installing':
@@ -1005,6 +1089,24 @@ class Handler(BaseHTTPRequestHandler):
         data = self._read_json()
         if data is None:
             return
+        if act == "remote-workspace":
+            if not self._is_host_owner():
+                return self._json(403, {"error": "请在运行 AnY 的电脑上开放工作目录"})
+            if type(data.get("allow")) is not bool:
+                return self._json(400, {"error": "请选择是否允许远程干活"})
+            path = r.workdir()
+            devices.set_remote_workspace(path, data["allow"])
+            if not data["allow"]:
+                ids = [row["id"] for row in devices.listing() if row["personal"]]
+                for room in R.rooms.all():
+                    if not devices.remote_workspace_allowed(room.workdir()):
+                        for device_id in ids:
+                            room.revoke_dispatch_device(device_id)
+            return self._json(200, {"ok": True, "remote_workspace": data["allow"]})
+        if device and (act in {"undo", "compact"} or (act == "turn/retry" and data.get("action") == "undo")
+                       or (act == "turn/approval" and data.get("decision") == "allow")):
+            if not devices.dispatch_work_allowed((device,), r.workdir()):
+                return self._json(403, {"error": "请在执行电脑开放此工作目录的远程干活权限"})
         if act == "open":   # 页面打开了这场会议：记成"最近打开的"（外部程序不指定会议时发到这里）
             R.set_last(r.id)
             return self._json(200, {"ok": True})
@@ -1031,9 +1133,9 @@ class Handler(BaseHTTPRequestHandler):
         if act in ("debate/start", "debate/finish", "debate/continue"):
             try:
                 if act == "debate/start":
-                    state = debate.start(r, data)
+                    state = debate.start(r, data, device)
                 elif act == "debate/continue":
-                    state = debate.continue_debate(r, data)
+                    state = debate.continue_debate(r, data, device)
                 else:
                     state = debate.finish(r)
             except ValueError as error:
@@ -1067,7 +1169,7 @@ class Handler(BaseHTTPRequestHandler):
             if act.endswith("/preview"):
                 ok, msg, plan = r.retry_preview(message_id)
                 return self._json(200 if ok else 409, {"ok": ok, "error": msg, "plan": plan})
-            ok, msg = r.retry_turn(message_id, data.get("action"))
+            ok, msg = r.retry_turn(message_id, data.get("action"), device)
             return self._json(200 if ok else 409, {"ok": ok, "error": msg})
         if act == "turn/approval":
             approval_id, decision = data.get("id"), data.get("decision")
@@ -1123,7 +1225,7 @@ class Handler(BaseHTTPRequestHandler):
             ok, msg = r.set_handoff(str(data.get("ai", "")), bool(data.get("on")))
             return self._json(200 if ok else 409, {"ok": ok, "error": msg})
         if act == "wrapup":
-            ok, msg = r.request_wrapup()
+            ok, msg = r.request_wrapup(device)
             return self._json(200 if ok else 409, {"ok": ok, "error": msg})
         if act == "stop":
             who = str(data.get("ai") or "")
@@ -1134,8 +1236,6 @@ class Handler(BaseHTTPRequestHandler):
             ok, msg = r.set_participants(data.get("participants"))
             return self._json(200 if ok else 409, {"ok": ok, "error": msg, "participants": list(r.ais)})
         if act == "participants/compare":
-            if not self._is_host_owner():
-                return self._json(403, {"error": "请在运行 AnY 的电脑上管理会话成员"})
             expected, chosen = data.get("expected"), data.get("participants")
             if not all(isinstance(ids, list) and all(isinstance(pid, str) for pid in ids)
                        for ids in (expected, chosen)):
@@ -1185,8 +1285,6 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(500, {"error": "无法保存联系人授权"})
             return self._json(200, {"ok": True})
         if act == "contact/revoke":
-            if not self._is_host_owner():
-                return self._json(403, {"error": "请在运行 AnY 的电脑上撤销联系人授权"})
             try:
                 pid = str(data.get("contact") or "")
                 revoked = r.remove_external_human(pid) if access.human(pid) else r.revoke_agent(pid)

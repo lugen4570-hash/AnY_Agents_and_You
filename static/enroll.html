@@ -21,18 +21,23 @@ button:disabled{opacity:.5;cursor:not-allowed}#error{color:var(--err);min-height
 <main>
   <img src="/static/logo-collaboration.svg" width="42" height="42" alt="AnY">
   <h1>连接我的主机</h1>
-  <p>此链接包含主机签发的连接凭证。这台设备将以「我」的身份访问该主机的工作区，派活和审批权限由主机设置。</p>
+  <p>把这台设备连接到你的 AnY 主机。添加个人设备时，需要在主机上确认验证码。</p>
   <p id="address" class="hint"></p>
   <div id="name-field"><label for="name">设备名称</label>
   <input id="name" maxlength="40" autocomplete="off"></div>
+  <div id="recovery-field" hidden><label for="recovery-key">主机恢复密钥</label>
+  <input id="recovery-key" type="password" autocomplete="off" spellcheck="false"></div>
   <button id="join">连接主机</button>
   <button id="enter" hidden>直接进入 AnY</button>
+  <p id="pair-check" role="status" hidden></p>
   <p id="error" role="alert"></p>
+  <a id="recovery-link" href="/enroll?recover=1">丢失了已确认的设备？</a>
 </main>
 <script>
 const params = new URLSearchParams(location.hash.slice(1));
 const code = params.get('code') || '';
 const deviceLink = params.get('device') || '';
+const recovering = new URLSearchParams(location.search).has('recover');
 const el = id => document.getElementById(id);
 function defaultName() {
   const ua = navigator.userAgent;
@@ -51,7 +56,13 @@ function clientId() {
 el('name').value = defaultName();
 el('address').textContent = '目标主机：' + location.origin + '。以后请固定用这个地址打开。';
 el('name-field').hidden = Boolean(deviceLink);
-if (!code && !deviceLink) {
+if (recovering) {
+  document.querySelector('h1').textContent = '恢复主机访问';
+  el('recovery-field').hidden = false;
+  el('recovery-link').hidden = true;
+  el('join').textContent = '恢复并撤销旧设备';
+  el('address').textContent = '恢复会撤销这台主机的所有旧配对设备并暂停远程派活。';
+} else if (!code && !deviceLink) {
   el('join').disabled = true;
   el('error').textContent = '接入码无效，请让主机重新生成。';
 }
@@ -76,7 +87,7 @@ async function alreadyEnrolled() {
   return false;
 }
 (async () => {
-  if (!await alreadyEnrolled()) return;
+  if (recovering || !await alreadyEnrolled()) return;
   if (code) {
     el('error').textContent = '';
     el('address').textContent = '当前浏览器已经接入过，不需要新的接入码。';
@@ -93,9 +104,10 @@ el('join').onclick = async () => {
   el('join').disabled = true;
   el('error').textContent = '';
   try {
-    const payload = deviceLink ? {token: deviceLink}
+    const payload = recovering ? {key: el('recovery-key').value.trim(), label: el('name').value.trim()}
+      : deviceLink ? {token: deviceLink}
       : {code, label: el('name').value.trim() || defaultName(), client_id: clientId()};
-    const response = await fetch(deviceLink ? '/api/devices/restore' : '/api/devices/enroll', {
+    const response = await fetch(recovering ? '/api/devices/recover' : deviceLink ? '/api/devices/restore' : '/api/devices/enroll', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify(payload)
@@ -105,10 +117,28 @@ el('join').onclick = async () => {
       const data = await response.json();
       throw Error(data.error || '连接失败，请稍后重试。');
     }
-    const token = deviceLink || (await response.json()).token;
-    try { localStorage.setItem('any_owner_device_token', token); } catch (e) {}
+    const result = deviceLink ? {token: deviceLink} : await response.json();
+    const token = result.token;
+    if (result.pending) {
+      const notice = el('pair-check');
+      notice.hidden = false;
+      notice.textContent = '请在主机上输入此验证码　' + result.check;
+      while (Date.now() < result.expires * 1000) {
+        await new Promise(resolve => setTimeout(resolve, 2000));
+        let status;
+        try {
+          status = await fetch('/api/devices/restore', {method: 'POST',
+            headers: {'Content-Type': 'application/json'}, body: JSON.stringify({token})});
+        } catch (error) { continue; }
+        if (status.ok) break;
+        if (status.status === 401) throw Error('配对请求已失效，请让主机重新生成。');
+      }
+      if (Date.now() >= result.expires * 1000) throw Error('配对请求已过期，请让主机重新生成。');
+    }
+    if (!result.local) { try { localStorage.setItem('any_owner_device_token', token); } catch (e) {} }
     location.replace('/');
   } catch (error) {
+    el('pair-check').hidden = true;
     el('error').textContent = error.message;
     el('join').disabled = false;
   }

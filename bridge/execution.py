@@ -67,11 +67,16 @@ def remote(room: Any, pid: str) -> bool:
 
 
 def describe(room: Any, pid: str) -> dict[str, Any]:
-    from . import members, native_session
+    from . import devices, members, native_session
     row = binding(room, pid)
     result: dict[str, Any] = {key: row.get(key) for key in ("endpoint", "channel", "phase", "version", "worker", "target", "expires")}
     result["native_session"] = row["native_session"]
     result["handoff_supported"] = bool(native_session.provider(pid))
+    if row["endpoint"] == "cli":
+        identity = devices.host_identity()
+        logical_id = identity["owner_id"] + "/" + pid
+        result.update(identity, agent_id=logical_id,
+                      instance_id=logical_id + "/" + identity["device_id"])
     if row["channel"] == channels.DESKTOP:
         status = members.broker.status(pid, room.id)
         result.update(online=status["automatic"], label="桌面 · 待命在线" if status["automatic"] else "桌面 · 离线")

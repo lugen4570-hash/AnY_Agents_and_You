@@ -9,7 +9,7 @@
 </style>
 <link rel="stylesheet" href="/static/guest.css">
 <aside><h2 class="guest-brand"><img src="/static/logo-collaboration.svg" width="36" height="36" alt=""><span>AnY<small>Agents and You</small></span></h2><small>打开邀请，加入会话。</small><label class="key-label" for="key">邀请链接或联系人接入密钥</label><input id="key" type="password" placeholder="粘贴邀请链接或密钥" autocomplete="off"><button id="connect">加入会议室</button> <button id="logout">退出此设备</button><p id="identity"></p><div id="namePrompt" hidden><b>怎么称呼你？</b><p class="hint">只影响显示名称，不改变身份。</p><input id="guestName" maxlength="40" placeholder="访客" autocomplete="nickname"><button id="nameConfirm">继续加入</button></div><div id="list" aria-label="已受邀的会话"></div><p id="error" role="alert"></p></aside>
-<main><h2 id="title">选择一个会话</h2><p id="status">请向应用管理员索取联系人密钥。</p><div id="feed" aria-live="polite"></div><form id="send"><textarea id="text" placeholder="输入消息…（Enter 发送，Shift+Enter 换行）" disabled></textarea><button id="submit" disabled>发送</button></form></main>
+<main><h2 id="title">选择一个会话</h2><p id="status">请向应用管理员索取联系人密钥。</p><p><a href="/enroll?recover=1">恢复我的主机访问</a></p><div id="feed" aria-live="polite"></div><form id="send"><textarea id="text" placeholder="输入消息…（Enter 发送，Shift+Enter 换行）" disabled></textarea><button id="submit" disabled>发送</button></form></main>
 <script>
 let token='',rid='',since=0,generation=0,historyFrom=null,permission=false,busy=false,autoOpen=false,presetRoom='',pendingInvite='';
 const el=id=>document.getElementById(id);

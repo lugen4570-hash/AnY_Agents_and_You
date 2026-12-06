@@ -42,7 +42,7 @@ def _validate_participants(available, participants, allow_single):
         raise ValueError("请选择可在当前会话发言的 Agent，论道至少需要两位")
 
 
-def start(room, data):
+def start(room, data, device=""):
     topic = data.get("topic")
     if "min_rounds" in data or "max_rounds" in data:
         minimum, maximum = data.get("min_rounds", 0), data.get("max_rounds")
@@ -66,7 +66,8 @@ def start(room, data):
         room.meta["debate"] = {"topic": topic.strip(), "participants": list(participants), "moderator": moderator,
                                "min_rounds": minimum, "max_rounds": maximum, "completed_rounds": 0,
                                "phase_start_round": 0, "blind_first": bool(data.get("blind_first", True)),
-                               "feedback": "", "status": "running", "speaker": None, "finish_requested": False}
+                               "feedback": "", "status": "running", "speaker": None, "finish_requested": False,
+                               "device": device}
         room.save_meta()
         room.state["debate_active"] = True
         room.state["debate_cancelled"] = False
@@ -76,7 +77,7 @@ def start(room, data):
         return state
 
 
-def continue_debate(room, data):
+def continue_debate(room, data, device=""):
     feedback = data.get("feedback")
     if not isinstance(feedback, str) or not feedback.strip() or len(feedback.encode("utf-8")) > MAX_ANN:
         raise ValueError("请填写你的反馈或补充意见，长度不能超过 16 KB")
@@ -113,6 +114,7 @@ def continue_debate(room, data):
             "status": "running",
             "speaker": None,
             "finish_requested": False,
+            "device": device,
         }
         room.save_meta()
         room.state["debate_active"] = True
@@ -149,6 +151,9 @@ def _blind_turn_prompt(state, rounds):
 
 def run(room):
     state = room.meta["debate"]
+    device = state.get("device", "")
+    context = access.DispatchContext("你", "你", device) if device else None
+    dispatch = {"dispatch": context} if context else {}
     status = "failed"
     try:
         while True:
@@ -175,7 +180,7 @@ def run(room):
 
                 def _worker(ai, tag):
                     try:
-                        res = room.process_job(ai, tag, debate_prompt=turn, debate_defer=True)
+                        res = room.process_job(ai, tag, debate_prompt=turn, debate_defer=True, **dispatch)
                     except Exception as exc:
                         with results_lock:
                             errors.append(exc)
@@ -215,7 +220,7 @@ def run(room):
                             "如果没有新的补充或异议，可直接只回复 %s 跳过本轮发言（后续若再有异议仍可发言）。"
                             "如果已经可以给出最终回答，在末尾另起一行写 %s。需要查证可使用只读工具。"
                             % (rounds + 1, state["topic"], PASS, READY))
-                    reply = room.process_job(ai, tag, debate_prompt=turn)
+                    reply = room.process_job(ai, tag, debate_prompt=turn, **dispatch)
                     if not reply:
                         return
                     _, is_ready, is_skipped = parse_turn(reply)
@@ -239,7 +244,7 @@ def run(room):
                   % state["topic"])
         if state.get("feedback"):
             prompt += "\n请回应用户本次补充的意见：\n" + state["feedback"]
-        if room.process_job(ai, tag, debate_prompt=prompt, debate_summary=True):
+        if room.process_job(ai, tag, debate_prompt=prompt, debate_summary=True, **dispatch):
             status = "completed"
     except Exception as error:
         room.system_note("论道运行失败：%s" % error)

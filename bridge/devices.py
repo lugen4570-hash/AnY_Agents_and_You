@@ -26,6 +26,8 @@ def _path(name):
 
 def _save(name, data):
     os.makedirs(LOG_DIR, exist_ok=True)
+    if name == "devices.json":
+        data = {**_state(), **data}
     write_json(_path(name), data)
 
 
@@ -48,6 +50,11 @@ def _devices():
     return _rows("devices.json", "devices")
 
 
+def _state():
+    data = read_json(_path("devices.json"))
+    return data if isinstance(data, dict) else {}
+
+
 def _codes():
     return _rows("device_codes.json", "codes")
 
@@ -66,7 +73,8 @@ def public(row):
     return {"id": str(row.get("id") or ""), "label": str(row.get("label") or "我的设备"),
             "created": int(row.get("created") or 0), "last_seen": int(row.get("last_seen") or 0),
             "expires_at": _expires_at(row),
-            "default_dispatch": bool(row.get("default_dispatch"))}
+            "default_dispatch": bool(row.get("default_dispatch")),
+            "personal": row.get("personal") is True}
 
 
 def account():
@@ -80,7 +88,17 @@ def account():
         return dict(row)
 
 
-def create_code(label="新设备", ttl=CODE_TTL, default_dispatch=False):
+def host_identity():
+    with LOCK:
+        state = _state()
+        device_id = state.get("host_id")
+        if not device_id:
+            device_id = "host_" + secrets.token_hex(12)
+            _save("devices.json", {"host_id": device_id})
+        return {"owner_id": account()["id"], "device_id": device_id}
+
+
+def create_code(label="新设备", ttl=CODE_TTL, default_dispatch=False, *, personal=False):
     with LOCK:
         now = time.time()
         rows = [row for row in _codes() if not row.get("used") and float(row.get("expires") or 0) > now]
@@ -90,6 +108,8 @@ def create_code(label="新设备", ttl=CODE_TTL, default_dispatch=False):
         clean_label = _clean(label, "新设备")
         rows.append({"id": record_id, "hash": _digest(secret), "label": clean_label,
                      "default_dispatch": bool(default_dispatch),
+                     "personal": personal,
+                     "generation": _state().get("generation", 0),
                      "created": int(now), "expires": expires, "used": False})
         _save("device_codes.json", {"codes": rows})
         return {"id": record_id, "token": record_id + "." + secret, "expires": expires, "label": clean_label}
@@ -113,12 +133,12 @@ def create_link(label="我的设备", default_dispatch=False, *, ttl_seconds=DEV
         return {"token": token, "device": public(row)}
 
 
-def enroll(token, label="", client_id=""):
+def enroll(token, label="", client_id="", previous_token=""):
     record_id, _, secret = str(token or "").partition(".")
     with LOCK:
         rows = _codes()
         record = next((row for row in rows if row.get("id") == record_id), None)
-        if record is None or not secret:
+        if record is None or not secret or record.get("generation", 0) != _state().get("generation", 0):
             raise DeviceError(401, "接入码无效，请让主机重新生成")
         if record.get("used"):
             raise DeviceError(410, "接入码已经用过，请让主机重新生成")
@@ -126,16 +146,26 @@ def enroll(token, label="", client_id=""):
             raise DeviceError(410, "接入码已过期，请让主机重新生成")
         if not secrets.compare_digest(str(record.get("hash") or ""), _digest(secret)):
             raise DeviceError(401, "接入码无效，请让主机重新生成")
+        if record.get("personal"):
+            if record.get("pending"):
+                raise DeviceError(409, "接入码已有一台设备等待确认")
+            token = "dev_" + secrets.token_urlsafe(32)
+            check = f"{secrets.randbelow(1000000):06d}"
+            record["pending"] = {"id": "dev_" + secrets.token_hex(12),
+                                 "secret_hash": _digest(token),
+                                 "label": _clean(label or record.get("label"), "我的设备"),
+                                 "check": check}
+            _save("device_codes.json", {"codes": rows})
+            return {"pending": True, "token": token, "check": check, "expires": record["expires"]}
         device_token = "dev_" + secrets.token_urlsafe(32)
         now = int(time.time())
         cid = _clean(client_id, "", limit=64)
         current = _devices()
-        # 同一台设备（接入页存在浏览器里的 ID）重复接入：覆盖原记录换新密钥，不新增一行
         row = None
-        if cid:
-            row = next((r for r in current if r.get("client_id") == cid and not r.get("revoked")), None)
-            if row is None:
-                row = next((r for r in current if r.get("client_id") == cid), None)
+        if cid and previous_token:
+            previous_hash = _digest(previous_token)
+            row = next((r for r in current if r.get("client_id") == cid and not r.get("personal")
+                        and _active(r, now) and secrets.compare_digest(r["secret_hash"], previous_hash)), None)
         if row is None:
             row = {"id": "dev_" + secrets.token_hex(12), "label": _clean(label or record.get("label"), "我的设备"),
                    "secret_hash": _digest(device_token), "account_id": account()["id"],
@@ -161,7 +191,117 @@ def code_status(code_id):
         record = next((row for row in _codes() if row.get("id") == code_id), None)
         if record is None:
             return None
-        return {"used": bool(record.get("used")), "expired": float(record.get("expires") or 0) < time.time()}
+        expired = (float(record.get("expires") or 0) <= time.time()
+                   or record.get("generation", 0) != _state().get("generation", 0))
+        status = {"used": bool(record.get("used")), "expired": expired}
+        pending = record.get("pending")
+        if pending and not expired and not status["used"]:
+            status["pending"] = {"label": pending["label"]}
+        return status
+
+
+def approve_code(code_id, check):
+    with LOCK:
+        codes = _codes()
+        record = next((row for row in codes if row["id"] == code_id), None)
+        if (not record or not record.get("pending") or record.get("used") or record["expires"] <= time.time()
+                or record.get("generation", 0) != _state().get("generation", 0)):
+            raise DeviceError(409, "没有可确认的设备，请重新生成配对码")
+        pending = record["pending"]
+        if not isinstance(check, str) or not secrets.compare_digest(check.encode(), pending["check"].encode()):
+            raise DeviceError(400, "设备上的验证码不匹配")
+        now = int(time.time())
+        rows = _devices()
+        if any(row["id"] == pending["id"] for row in rows):
+            raise DeviceError(409, "此设备已确认")
+        row = {"id": pending["id"], "secret_hash": pending["secret_hash"], "label": pending["label"],
+               "personal": True, "default_dispatch": True, "account_id": account()["id"],
+               "created": now, "last_seen": 0, "expires_at": now + DEVICE_TTL, "revoked": False}
+        _save("devices.json", {"devices": [*rows, row]})
+        record["used"] = True
+        record.pop("pending")
+        _save("device_codes.json", {"codes": codes})
+        return public(row)
+
+
+def awaiting_approval(token):
+    digest = _digest(token)
+    with LOCK:
+        generation = _state().get("generation", 0)
+        return any(row.get("pending") and row["expires"] > time.time()
+                   and row.get("generation", 0) == generation
+                   and secrets.compare_digest(row["pending"]["secret_hash"], digest) for row in _codes())
+
+
+def create_management_keys():
+    with LOCK:
+        recovery = "any-recovery-" + secrets.token_urlsafe(32)
+        approval = "any-approval-" + secrets.token_urlsafe(32)
+        _save("devices.json", {"recovery_hash": _digest(recovery), "approval_hash": _digest(approval)})
+        return {"recovery": recovery, "approval": approval}
+
+
+def verify_approval_key(key):
+    with LOCK:
+        saved = _state().get("approval_hash") or ""
+        return bool(saved and secrets.compare_digest(saved, _digest(key)))
+
+
+def recover(key, label):
+    with LOCK:
+        state = _state()
+        saved = state.get("recovery_hash") or ""
+        if not saved or not secrets.compare_digest(saved, _digest(key)):
+            raise DeviceError(401, "恢复密钥无效或已使用")
+        rows = _devices()
+        revoked = [row["id"] for row in rows if not row.get("revoked")]
+        for row in rows:
+            row["revoked"] = True
+        token = "dev_" + secrets.token_urlsafe(32)
+        now = int(time.time())
+        row = {"id": "dev_" + secrets.token_hex(12), "secret_hash": _digest(token),
+               "label": _clean(label, "恢复设备"), "account_id": account()["id"], "personal": True,
+               "created": now, "last_seen": now, "expires_at": now + DEVICE_TTL, "default_dispatch": True}
+        _save("devices.json", {"devices": [*rows, row], "recovery_hash": None, "approval_hash": None,
+                               "generation": state.get("generation", 0) + 1, "dispatch_frozen": True})
+        return token, public(row), revoked
+
+
+def set_dispatch_frozen(frozen):
+    with LOCK:
+        _save("devices.json", {"dispatch_frozen": frozen})
+
+
+def dispatch_frozen():
+    with LOCK:
+        return _state().get("dispatch_frozen") is True
+
+
+def set_remote_workspace(path, allowed):
+    with LOCK:
+        workspaces = set(_state().get("remote_workspaces", ()))
+        canonical = os.path.normcase(os.path.realpath(path))
+        if allowed:
+            workspaces.add(canonical)
+        else:
+            workspaces.discard(canonical)
+        _save("devices.json", {"remote_workspaces": sorted(workspaces)})
+
+
+def remote_workspace_allowed(path):
+    with LOCK:
+        return os.path.normcase(os.path.realpath(path)) in _state().get("remote_workspaces", ())
+
+
+def dispatch_work_allowed(device_ids, path):
+    with LOCK:
+        required = set(device_ids)
+        if not required:
+            return True
+        if any(row["id"] in required and (row.get("personal") or row.get("requires_workspace_grant"))
+               for row in _devices()):
+            return remote_workspace_allowed(path)
+        return True
 
 
 def verify(token):
@@ -207,6 +347,21 @@ def active(device_id):
         return any(row.get("id") == device_id and _active(row, now) for row in _devices())
 
 
+def can_dispatch(device_id, room_id, explicitly_allowed):
+    with LOCK:
+        if dispatch_frozen():
+            return False
+        row = next((item for item in _devices() if item["id"] == device_id), None)
+        if row is None or not _active(row, time.time()):
+            return False
+        if row.get("personal") is True:
+            scope = row.get("dispatch_scope")
+            if scope is not None and room_id in scope:
+                return True
+            return bool(row.get("default_dispatch")) if scope is None else False
+        return explicitly_allowed
+
+
 def default_dispatch_ids():
     with LOCK:
         now = time.time()
@@ -214,7 +369,7 @@ def default_dispatch_ids():
                 if row.get("id") and _active(row, now) and row.get("default_dispatch")]
 
 
-def configure(device_id, *, label=None, default_dispatch=None):
+def configure(device_id, *, label=None, default_dispatch=None, dispatch_rooms=None, restrict=False):
     """Update a paired device's display label or default dispatch policy."""
     with LOCK:
         rows = _devices()
@@ -228,6 +383,14 @@ def configure(device_id, *, label=None, default_dispatch=None):
             row["label"] = cleaned
         if default_dispatch is not None:
             row["default_dispatch"] = bool(default_dispatch)
+        if row.get("personal") is True:
+            if restrict:
+                row["requires_workspace_grant"] = True
+                row["personal"] = False
+                row["default_dispatch"] = False
+                row.pop("dispatch_scope", None)
+            elif dispatch_rooms is not None:
+                row["dispatch_scope"] = None if row["default_dispatch"] else list(dispatch_rooms)
         _save("devices.json", {"devices": rows})
         return public(row)
 

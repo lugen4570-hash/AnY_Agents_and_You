@@ -105,7 +105,8 @@ class DeviceCredentials(unittest.TestCase):
             self.assertTrue(devices.listing()[0]["expired"])
             code = devices.create_code()
             renewed = devices.enroll(code["token"], client_id="old-phone")
-            self.assertEqual(renewed["device"]["id"], device_id)
+            self.assertNotEqual(renewed["device"]["id"], device_id)
+            self.assertFalse(renewed["device"]["default_dispatch"])
             self.assertEqual(renewed["device"]["expires_at"], deadline + 30 * 86400)
             self.assertIsNotNone(devices.verify(renewed["token"]))
 
@@ -145,7 +146,7 @@ class DeviceCredentials(unittest.TestCase):
 
     def test_reenroll_same_client_replaces_record(self):
         first = devices.enroll(devices.create_code("iPhone")["token"], "iPhone", "dc_same")
-        second = devices.enroll(devices.create_code("iPhone 新")["token"], "iPhone 新", "dc_same")
+        second = devices.enroll(devices.create_code("iPhone 新")["token"], "iPhone 新", "dc_same", first["token"])
         self.assertEqual(first["device"]["id"], second["device"]["id"])
         self.assertIsNone(devices.verify(first["token"]))            # 旧凭证立即换新
         self.assertIsNotNone(devices.verify(second["token"]))
@@ -154,12 +155,12 @@ class DeviceCredentials(unittest.TestCase):
         self.assertEqual(saved["devices"][0]["label"], "iPhone 新")
         self.assertEqual(devices.listing()[0]["label"], "iPhone 新")
 
-    def test_reenroll_same_client_revives_revoked_record(self):
+    def test_reenroll_same_client_does_not_revive_revoked_record(self):
         first = devices.enroll(devices.create_code("iPad")["token"], "iPad", "dc_pad")
         devices.revoke(first["device"]["id"])
-        second = devices.enroll(devices.create_code("iPad")["token"], "iPad", "dc_pad")
-        self.assertEqual(first["device"]["id"], second["device"]["id"])
-        self.assertEqual([d["id"] for d in devices.listing()], [first["device"]["id"]])
+        second = devices.enroll(devices.create_code("iPad")["token"], "iPad", "dc_pad", first["token"])
+        self.assertNotEqual(first["device"]["id"], second["device"]["id"])
+        self.assertEqual([d["id"] for d in devices.listing()], [second["device"]["id"]])
 
     def test_different_clients_are_separate_devices(self):
         devices.enroll(devices.create_code("iPhone")["token"], "iPhone", "dc_a")
@@ -261,15 +262,17 @@ class DeviceHTTP(unittest.TestCase):
             self.assertEqual(call("/api/devices/restore", {"token": token})[0], 401)
             self.assertNotIn(link["id"], devices.default_dispatch_ids())
 
-    def test_enroll_route_dedupes_by_client_id(self):
+    def test_enroll_route_requires_current_credential_to_reuse_device_identity(self):
         ids = []
+        cookie = ""
         for _ in range(2):
             status, body, _ = call("/api/devices/code", {"label": "iPhone", "base": "http://192.168.1.9:8766"}, token=web.RT_TOKEN)
             self.assertEqual(status, 200)
             code = body_json(body)["code"]
-            status, body, _ = call("/api/devices/enroll", {"code": code, "label": "iPhone", "client_id": "dc_http"})
+            status, body, _ = call("/api/devices/enroll", {"code": code, "label": "iPhone", "client_id": "dc_http"}, cookie=cookie)
             self.assertEqual(status, 200)
             ids.append(body_json(body)["device"]["id"])
+            cookie = "any_device=" + body_json(body)["token"]
         self.assertEqual(ids[0], ids[1])
 
     def test_code_and_device_routes(self):
@@ -411,7 +414,9 @@ class DeviceHTTP(unittest.TestCase):
         # 远程设备禁止恢复本机预设或安装本机宿主配置
         self.assertEqual(call("/api/agents/restore", {"id": "claude"}, token=token)[0], 403)
         self.assertEqual(call("/api/agents/install", {"host": "claude"}, token=token)[0], 403)
-        # 远程设备允许添加和删除 external 外部联系人
+        self.assertEqual(call("/api/agents/add", {"spec": {"id": "remote-ext", "driver": "external"}}, token=token)[0], 403)
+        token, _ = self.make_personal_device()
+        # 已确认的个人设备可以管理外部联系人。
         status, body, _ = call(
             "/api/agents/add",
             {"spec": {"id": "remote-ext", "label": "外部帮手", "driver": "external"}},
@@ -433,6 +438,50 @@ class DeviceHTTP(unittest.TestCase):
             403,
         )
         self.assertEqual(call("/api/agents/remove", {"id": "remote-ext"}, token=token)[0], 200)
+
+    def make_personal_device(self):
+        _, body, _ = call("/api/devices/code", {"personal": True}, token=web.RT_TOKEN)
+        issued = body_json(body)
+        status, body, headers = call("/api/devices/enroll", {"code": issued["code"]})
+        self.assertEqual(status, 202)
+        self.assertFalse(headers.get("Set-Cookie"))
+        pending = body_json(body)
+        self.assertEqual(call("/api/rooms", token=pending["token"])[0], 403)
+        self.assertEqual(call("/api/devices/restore", {"token": pending["token"]})[0], 409)
+        request = {"id": issued["id"], "check": pending["check"]}
+        self.assertEqual(call("/api/devices/approve", request, token=pending["token"])[0], 403)
+        status, body, _ = call("/api/devices/approve", request, token=web.RT_TOKEN)
+        self.assertEqual(status, 200, body)
+        self.assertEqual(call("/api/devices/approve", request, token=web.RT_TOKEN)[0], 409)
+        return pending["token"], body_json(body)["device"]
+
+    def test_personal_device_dispatch_governance_and_recovery(self):
+        legacy_token, legacy, _ = self.make_device()
+        room = web.R.rooms.create("Existing room")
+        mode = f"/api/r/{quote(room.id)}/mode"
+        token, phone = self.make_personal_device()
+        self.assertTrue(phone["personal"])
+        self.assertEqual(call(mode, {"mode": "work"}, token=legacy_token)[0], 403)
+        self.assertEqual(call(mode, {"mode": "work"}, token=token)[0], 200)
+        for path in ("/api/invites", "/api/invites/revoke", "/api/guests/remove", "/api/claims/release"):
+            self.assertEqual(call(path, {}, token=legacy_token)[0], 403)
+        self.assertEqual(call("/api/invites", {"room": room.id}, token=token)[0], 200)
+        self.assertEqual(call("/api/projects/new", {"name": "remote", "workdir": DATA}, token=token)[0], 403)
+        self.assertEqual(call("/api/devices/revoke", {"id": legacy["id"]}, token=token)[0], 200)
+        _, body, _ = call("/api/devices/management-keys", {}, token=web.RT_TOKEN)
+        keys = body_json(body)
+        _, body, _ = call("/api/devices/code", {"personal": True}, token=web.RT_TOKEN)
+        old_code = body_json(body)["code"]
+        status, body, _ = call("/api/devices/recover", {"key": keys["recovery"]})
+        self.assertEqual(status, 200)
+        recovered = body_json(body)["token"]
+        self.assertEqual(call("/api/rooms", token=token)[0], 403)
+        self.assertEqual(call("/api/devices/enroll", {"code": old_code})[0], 401)
+        self.assertEqual(call("/api/devices/recover", {"key": keys["recovery"]})[0], 401)
+        self.assertEqual(call(mode, {"mode": "work"}, token=recovered)[0], 403)
+        self.assertEqual(call("/api/devices/resume", {}, token=recovered)[0], 403)
+        self.assertEqual(call("/api/devices/resume", {}, token=web.RT_TOKEN)[0], 200)
+        self.assertEqual(call(mode, {"mode": "work"}, token=recovered)[0], 200)
 
     def test_configure_device_label_default_dispatch_and_rooms(self):
         token, device, _ = self.make_device("旧手机")

@@ -162,6 +162,18 @@ async function renderDeviceSetup(w) {
   custom.oninput = () => { w.base = custom.value.trim().replace(/\/+$/, ''); showHint(); };
   showHint();
   document.getElementById('connDeviceCreate').onclick = () => generateDeviceCode(w);
+  const createKeys = document.getElementById('connDeviceManagementKeys');
+  if (createKeys) createKeys.onclick = async () => {
+    if (!await connConfirm('生成新密钥会使旧恢复密钥和审批密钥失效。请单独保存新密钥。', {title:'生成管理密钥'})) return;
+    const [ok, keys] = await post('/api/devices/management-keys', {});
+    if (!ok) return wizardError(keys.error || '生成失败');
+    const box = document.getElementById('connDeviceKeys');
+    if (!box) return;
+    box.innerHTML = '<label>恢复密钥<input readonly></label><label>远程审批密钥<input readonly></label>';
+    const inputs = box.querySelectorAll('input');
+    inputs[0].value = keys.recovery;
+    inputs[1].value = keys.approval;
+  };
   try {
     const [ok, data] = await connectionGet('/api/devices');
     if (!ok) throw Error(data.error || '读取设备失败');
@@ -169,6 +181,26 @@ async function renderDeviceSetup(w) {
     w.account = data.account;
     w.devices = data.devices || [];
     w.rooms = data.rooms || [];
+    const pause = document.getElementById('connDevicePause');
+    if (pause && data.can_manage && !data.dispatch_frozen) {
+      pause.hidden = false;
+      pause.onclick = async () => {
+        if (!await connConfirm('暂停所有已连接设备的派活，并停止它们发起的任务？', {title:'暂停远程派活'})) return;
+        const [ok, result] = await post('/api/devices/pause', {});
+        if (!ok) return wizardError(result.error || '暂停失败');
+        renderConnectionWizard();
+      };
+    }
+    const resume = document.getElementById('connDeviceResume');
+    if (resume && data.dispatch_frozen) {
+      resume.hidden = false;
+      resume.onclick = async () => {
+        if (!await connConfirm('重新允许已确认的设备在这台电脑上派活？', {title:'恢复远程派活'})) return;
+        const [ok, result] = await post('/api/devices/resume', {});
+        if (!ok) return wizardError(result.error || '恢复失败');
+        resume.hidden = true;
+      };
+    }
     renderDeviceList(w);
   } catch (error) {
     const list = document.getElementById('connDeviceList');
@@ -190,18 +222,20 @@ function renderOwnerDevicesList(box, devices, rooms, options) {
   const opts = options || {};
   const list = Array.isArray(devices) ? devices : [];
   const local = deviceCanManageLocally();
+  const manage = local || (typeof agCat !== 'undefined' && agCat?.manage_collaboration === true);
   const roomHint = count => count ? '已授权 ' + count + ' 个会话派活' : '未授权已有会话派活';
   const badge = (text, accent) => '<span class="ext-badge' + (accent ? ' on' : '') + '">' + esc(text) + '</span>';
-  const banner = local ? '' : '<p class="hint connection-base-warning">当前在已连接设备上查看；修改设备配置或撤销设备请在运行 AnY 的电脑上进行。</p>';
+  const banner = local ? '' : '<p class="hint connection-base-warning">修改设备配置请在运行 AnY 的电脑上进行。</p>';
   box.innerHTML = banner + (list.map(device => {
     const grantedCount = Array.isArray(device.dispatch_rooms) ? device.dispatch_rooms.length : 0;
     const badges = [
       device.current ? badge('当前设备', true) : '',
+      device.personal ? badge('受信任个人设备', true) : '',
       badge(device.default_dispatch ? '新会话默认派活' : '新会话需授权', !!device.default_dispatch),
       badge(roomHint(grantedCount), grantedCount > 0),
     ].filter(Boolean).join('');
     const actions = '<button type="button" data-device-config="' + esc(device.id) + '">配置</button>'
-      + (device.current ? '' : '<button type="button" data-device-revoke="' + esc(device.id) + '"' + (local ? '' : ' disabled title="请在运行 AnY 的电脑上撤销设备"') + '>撤销</button>');
+      + (device.current ? '' : '<button type="button" data-device-revoke="' + esc(device.id) + '"' + (manage ? '' : ' disabled title="需要设备管理权限"') + '>撤销</button>');
     return '<div class="connection-device"><div class="connection-device-main"><div class="connection-device-title"><b>' + esc(device.label) + '</b><div class="connection-device-badges">' + badges + '</div></div><small>'
       + esc(deviceStatusText(device)) + '</small></div><div class="connection-device-actions">' + actions + '</div></div>';
   }).join('') || '<p class="hint">还没有接入其他设备。</p>');
@@ -244,8 +278,8 @@ function openOwnerDeviceConfig(device, rooms, options) {
     + '<p class="hint">' + esc(deviceStatusText(device)) + '</p>'
     + (local ? '' : '<p class="hint connection-base-warning">请在运行 AnY 的电脑上修改设备名称与派活权限。</p>')
     + '<div class="device-config-section"><label>设备名称<input id="devCfgLabel" maxlength="40" value="' + esc(device.label) + '"' + (local ? '' : ' disabled') + '></label>'
-    + '<label class="contact-pick"><input type="checkbox" id="devCfgDefaultDispatch"' + (device.default_dispatch ? ' checked' : '') + (local ? '' : ' disabled') + '><span>新建会话时默认允许这台设备派活和审批</span></label>'
-    + '<p class="hint">开启后，以后在本机新建的会话都会自动允许这台设备切换模式、@ 成员派活及确认工具审批。</p></div>'
+    + '<label class="contact-pick"><input type="checkbox" id="devCfgDefaultDispatch"' + (device.default_dispatch ? ' checked' : '') + (local ? '' : ' disabled') + '><span>' + (device.personal ? '允许在所有会话派活和审批' : '新建会话时默认允许这台设备派活和审批') + '</span></label>'
+    + (device.personal ? '<label class="contact-pick"><input type="checkbox" id="devCfgRestrict"' + (local ? '' : ' disabled') + '><span>取消此设备的管理权限</span></label>' : '') + '</div>'
     + '<div class="device-config-section"><div class="device-rooms-head"><h4>已有会话的派活权限</h4>'
     + (availableRooms.length && local ? '<button type="button" class="perm-bulk-btn" id="devCfgRoomsToggle"></button>' : '')
     + '</div><p class="hint">勾选这台设备可直接派活和审批的已有会话；未勾选的会话只可查看和发普通消息。</p>'
@@ -295,6 +329,7 @@ function openOwnerDeviceConfig(device, rooms, options) {
         id: device.id,
         label,
         default_dispatch: !!(defEl && defEl.checked),
+        ...(document.getElementById('devCfgRestrict')?.checked ? {restrict: true} : {}),
         dispatch_rooms: roomChecks().filter(input => input.checked).map(input => input.dataset.deviceRoom),
       });
       if (!ok) {
@@ -335,6 +370,7 @@ async function generateDeviceCode(w) {
   const nameInput = document.getElementById('connDeviceName');
   const baseSelect = document.getElementById('connDeviceBase');
   const duration = document.getElementById('connDeviceDuration').value;
+  const personal = document.getElementById('connDeviceType').value === 'personal';
   if (nameInput) w.form.deviceName = nameInput.value;
   if (baseSelect) w.base = baseSelect.value === '__custom__'
     ? document.getElementById('connDeviceCustomBase').value.trim().replace(/\/+$/, '') : baseSelect.value;
@@ -344,15 +380,22 @@ async function generateDeviceCode(w) {
   } catch (e) { wizardError('请填写完整的服务根地址，例如 https://example.ts.net'); return; }
   setConnectionBusy(w, true);
   try {
-    const [ok, data] = await post('/api/devices/link', {
+    const [ok, data] = await post(personal ? '/api/devices/code' : '/api/devices/link', {
       label: connectionDeviceName(w.form.deviceName), base: w.base,
+      personal,
       ttl_seconds: duration === 'never' ? null : Number(duration),
       default_dispatch: Boolean(document.getElementById('connDeviceDefaultDispatch')?.checked),
     });
     if (!ok) throw Error(data.error || '生成失败');
     const issue = connectionBaseWarning(w.base);
     const box = document.getElementById('connDeviceResult');
-    box.innerHTML = '<div class="connection-evidence success"><b>✓ 个人设备链接已生成</b>'
+    box.innerHTML = personal ? '<p id="connDeviceLinkStatus">用新设备扫码，然后在本页输入新设备显示的验证码。</p>'
+      + '<div id="connDeviceApproval" hidden><label>新设备上的六位验证码<input id="connDeviceCheck" inputmode="numeric" maxlength="6"></label>'
+      + (deviceCanManageLocally() ? '' : '<label>远程审批密钥<input id="connDeviceApprovalKey" type="password" autocomplete="off"></label>')
+      + '<button id="connDeviceApprove" class="pri">确认添加个人设备</button></div>'
+      + '<div class="connection-link-row"><input id="connDeviceUrl" readonly aria-label="设备接入链接"><button id="connDeviceCopy">复制接入链接</button></div>'
+      + (issue ? '<p class="hint connection-base-warning">' + esc(issue) + '</p>' : '<div id="connQr" class="connection-qr" aria-label="设备接入二维码"></div>')
+      : '<div class="connection-evidence success"><b>✓ 设备链接已生成</b>'
       + (data.expires_at === null ? '<p>此链接永不过期，可重复使用，也可随时撤销。</p>'
         : '<p>有效期至 ' + esc(new Date(data.expires_at * 1000).toLocaleString()) + '。到期前可重复使用，也可随时撤销。</p>')
       + '<p id="connDeviceLinkStatus">请复制并妥善保存。持有链接的人可使用你的身份。</p></div>'
@@ -369,11 +412,42 @@ async function generateDeviceCode(w) {
     };
     if (!issue) renderConnectionQrUrl('connQr', data.url || '');
     clearInterval(w.timer);
-    w.timer = setInterval(() => pollDeviceEnrollment(w, data.id), 2000);
+    w.timer = setInterval(() => personal ? pollPersonalEnrollment(w, data.id) : pollDeviceEnrollment(w, data.id), 2000);
+    if (personal) document.getElementById('connDeviceApprove').onclick = async event => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      const [approved, result] = await post('/api/devices/approve', {
+        id: data.id, check: document.getElementById('connDeviceCheck').value.trim(),
+        approval_key: document.getElementById('connDeviceApprovalKey')?.value.trim(),
+      });
+      if (!wizardCurrent(w)) return;
+      button.disabled = false;
+      if (!approved) return wizardError(result.error || '确认失败');
+      await pollPersonalEnrollment(w, data.id);
+    };
   } catch (error) {
     wizardError(error.message);
   } finally {
     if (wizardCurrent(w)) setConnectionBusy(w, false);
+  }
+}
+async function pollPersonalEnrollment(w, id) {
+  if (!wizardCurrent(w) || w.type !== 'mydevice' || w.step !== 2) { clearInterval(w.timer); return; }
+  const [ok, status] = await connectionGet('/api/devices/code/status?id=' + encodeURIComponent(id));
+  if (!wizardCurrent(w)) return;
+  const approval = document.getElementById('connDeviceApproval');
+  const message = document.getElementById('connDeviceLinkStatus');
+  if (!ok || !approval || !message) return;
+  approval.hidden = !status.pending;
+  if (status.used || status.expired) {
+    clearInterval(w.timer);
+    message.textContent = status.used ? '个人设备已确认，可直接进入 AnY。' : '配对码已过期，请重新生成。';
+    if (status.used) {
+      const [loaded, listing] = await connectionGet('/api/devices');
+      if (loaded && wizardCurrent(w)) { w.devices = listing.devices; w.rooms = listing.rooms; renderDeviceList(w); }
+    }
+  } else if (status.pending) {
+    message.textContent = status.pending.label + ' 正在等待确认。';
   }
 }
 async function pollDeviceEnrollment(w, id) {
@@ -642,15 +716,19 @@ function renderConnectionSetup(w) {
     : w.legacyDirect ? '旧版 API 直连（已停用）' : CONNECTION_TYPES[w.type][0];
   let content = '<h3>' + title + '</h3>';
   if (w.type === 'mydevice') {
-    content += '<p class="hint">这台主机签发连接凭证。持有链接的人可以你的身份访问这台主机，请只在自己的设备上打开。</p>'
+    content += '<p class="hint">确认添加后，个人设备可以派活和管理房间。首次开放目录和工具仍由执行电脑确认。</p>'
       + '<label>设备名称<input id="connDeviceName" maxlength="40" placeholder="例如：我的 iPhone" value="' + esc(w.form.deviceName || '') + '"></label>'
       + '<label>接入地址<select id="connDeviceBase"></select></label><input id="connDeviceCustomBase" type="url" placeholder="https://example.ts.net" aria-label="自定义接入地址" hidden>'
       + '<p class="hint" id="connDeviceBaseHint"></p>'
-      + '<label>链接有效期<select id="connDeviceDuration">' + DEVICE_LINK_DURATIONS.map(([value, label]) =>
+      + '<label>接入方式<select id="connDeviceType"><option value="personal">确认添加个人设备</option>'
+      + (deviceCanManageLocally() ? '<option value="link">生成受限设备链接</option>' : '') + '</select></label>'
+      + '<label>设备链接有效期<select id="connDeviceDuration">' + DEVICE_LINK_DURATIONS.map(([value, label]) =>
         '<option value="' + value + '"' + (value === '2592000' ? ' selected' : '') + '>' + label + '</option>').join('') + '</select></label>'
-      + '<label class="contact-pick"><input type="checkbox" id="connDeviceDefaultDispatch"><span>新建会话时默认允许这台设备派活和审批</span></label>'
-      + '<button id="connDeviceCreate" class="pri">生成主机连接链接</button>'
+      + '<button id="connDeviceCreate" class="pri">生成接入码或链接</button>'
       + '<div id="connDeviceResult"></div>'
+      + '<button type="button" id="connDevicePause" hidden>暂停远程派活</button>'
+      + (deviceCanManageLocally() ? '<button type="button" id="connDeviceManagementKeys">生成恢复与审批密钥</button><div id="connDeviceKeys"></div><button type="button" id="connDeviceResume" hidden>恢复远程派活</button>' : '')
+      + '<p><a href="/enroll?recover=1">恢复主机访问</a></p>'
       + '<h4>已连接本机的设备</h4><div id="connDeviceList">正在读取…</div>';
   } else if (w.type === 'user') {
     w.target = w.target || ((ROOMS.find(r => !r.archived) || {}).id || '__new__');
