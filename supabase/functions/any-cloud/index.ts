@@ -212,6 +212,11 @@ async function handle(req: Request) {
       oauth: supabaseAuth ? oauthProviders : [], pairing: Boolean(supabaseAuth && pairPage),
       test: !official, consent_version: consentVersion });
   }
+  if (["host_bind", "host_poll", "host_recover"].includes(action)) {
+    if (!supabaseAuth || mobile || (action !== "host_poll" && !token)) return json({ error: "signed_out" }, 401);
+    const result = await rpc("any_cloud_host_security", { p_action: action.slice(5), p_token: token, p_data: data });
+    return json(result, result.error === "signed_out" ? 401 : result.error ? 403 : 200);
+  }
   if (action === "pair_create" && supabaseAuth && pairPage) {
     if (!token) return json({ error: "signed_out" }, 401);
     const pairing = secret();

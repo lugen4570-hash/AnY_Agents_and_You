@@ -220,6 +220,23 @@ def _finish_login(state: dict[str, Any], url: str, result: dict[str, Any]) -> No
         result["signed_in"] = True
 
 
+def host_request(action, payload, url, *, signed_in):
+    if not url or url != endpoint():
+        return 409, {"error": "云端地址与该主机的登记不一致"}
+    token = ""
+    if signed_in:
+        with _LOCK:
+            state = _state()
+            if state.get("endpoint") == url:
+                token = str(state.get("token") or "")
+        if not token:
+            return 401, {"error": "请先登录云账号"}
+    try:
+        return _call(url, {**payload, "action": action}, token)
+    except (OSError, ValueError, URLError):
+        return 503, {"error": "无法连接云端主机服务"}
+
+
 def handle(data: dict[str, Any], *, callback_port: int = 0) -> tuple[int, dict[str, Any]]:
     action = data.get("action")
     if not isinstance(action, str) or action not in _ACTION_FIELDS:

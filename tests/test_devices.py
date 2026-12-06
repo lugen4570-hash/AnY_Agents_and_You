@@ -59,6 +59,43 @@ def injected_token(html):
 
 
 class DeviceCredentials(unittest.TestCase):
+    def test_agent_handover_preserves_identity_and_requires_target_host(self):
+        with tempfile.TemporaryDirectory() as source, tempfile.TemporaryDirectory() as target:
+            with patch.object(devices, "LOG_DIR", target):
+                host = devices.host_identity()["device_id"]
+            with patch.object(devices, "LOG_DIR", source):
+                original = devices.logical_agent("agent-a")
+                transfer = devices.transfer_agent("agent-a", host)
+                self.assertTrue(devices.logical_agent("agent-a")["retired"])
+                with self.assertRaises(devices.DeviceError):
+                    devices.accept_agent("agent-b", transfer)
+            with patch.object(devices, "LOG_DIR", target):
+                installed = devices.accept_agent("agent-b", transfer)
+                self.assertEqual(installed["agent_id"], original["agent_id"])
+                self.assertEqual(installed["owner_id"], original["owner_id"])
+                self.assertNotEqual(installed["device_id"], original["device_id"])
+                self.assertFalse(devices.remote_workspace_allowed(target))
+                with self.assertRaises(devices.DeviceError):
+                    devices.accept_agent("agent-c", transfer)
+
+    def test_cloud_recovery_epoch_revokes_host_credentials_and_freezes_dispatch(self):
+        with tempfile.TemporaryDirectory() as host, patch.object(devices, "LOG_DIR", host):
+            link = devices.create_link()
+            worker = devices.create_worker_device("executor", ["agent-a"])
+            url = "https://cloud.example"
+            devices.stage_cloud_host(url, "poll-key", "setup-approval", "setup-recovery")
+            devices.update_cloud_epoch(url, "test-account", 3)
+            self.assertIsNotNone(devices.verify(link["token"]))
+            self.assertIsNotNone(devices.verify_worker(worker["token"], "agent-a"))
+            self.assertEqual(devices.update_cloud_epoch(url, "test-account", 4),
+                             ([link["device"]["id"]], {"agent-a"}))
+            self.assertIsNone(devices.verify(link["token"]))
+            self.assertIsNone(devices.verify_worker(worker["token"], "agent-a"))
+            self.assertTrue(devices.dispatch_frozen())
+            self.assertEqual(devices.update_cloud_epoch(url, "test-account", 4), ([], set()))
+            with self.assertRaises(devices.DeviceError):
+                devices.update_cloud_epoch(url, "other-account", 5)
+
     def setUp(self):
         for name in ("account.json", "devices.json", "device_codes.json"):
             try:

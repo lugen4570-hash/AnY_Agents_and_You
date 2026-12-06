@@ -4,7 +4,7 @@
 import { strict as assert } from 'node:assert';
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdtemp, mkdir, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { createServer as createTCPServer } from 'node:net';
 import { resolve } from 'node:path';
@@ -65,6 +65,7 @@ const queries = {
   any_cloud_login: ['p_provider', 'p_subject', 'p_install', 'p_label'],
   any_cloud_device: ['p_action', 'p_token', 'p_data'],
   any_cloud_device_pair: ['p_action', 'p_token', 'p_data'],
+  any_cloud_host_security: ['p_action', 'p_token', 'p_data'],
   any_cloud_qr: ['p_action', 'p_data'],
   any_cloud_sms_reserve: ['p_phone'],
 };
@@ -73,9 +74,10 @@ try {
   await db.exec(await readFile('supabase/migrations/202611240001_any_cloud.sql', 'utf8'));
   await db.exec(await readFile('supabase/migrations/20261130131514_any_cloud_supabase_identity.sql', 'utf8'));
   await db.exec(await readFile('supabase/migrations/20261202000100_any_cloud_device_pairing.sql', 'utf8'));
+  await db.exec(await readFile('supabase/migrations/20261206044136_any_cloud_host_recovery.sql', 'utf8'));
   for (const role of ['anon', 'authenticated']) {
     for (const fn of ['public.any_cloud_device(text,text,jsonb)', 'public.any_cloud_login(text,text,uuid,text)',
-      'public.any_cloud_device_pair(text,text,jsonb)']) {
+      'public.any_cloud_device_pair(text,text,jsonb)', 'public.any_cloud_host_security(text,text,jsonb)']) {
       assert.equal((await db.query('select has_function_privilege($1, $2, \'execute\') as allowed', [role, fn])).rows[0].allowed, false);
     }
   }
@@ -458,11 +460,55 @@ runpy.run_path('roundtable.py', run_name='__main__')
   assert.deepEqual(await third.call('preferences'), { version: 0, preferences: {} });
   console.log('Supabase Auth E2E passed: email success/wrong/expired, three linked OAuth providers, cancellation, PKCE mismatch, invalid/replayed callbacks, device revocation and local access');
 
+  const cloudHostSubject = randomUUID();
+  async function signedInHost(name, subject = cloudHostSubject) {
+    const host = await client(name);
+    const installation = randomUUID();
+    const result = await db.query("select public.any_cloud_login('supabase', $1, $2, $3) as value",
+      [subject, installation, name]);
+    const { token } = result.rows[0].value;
+    await writeFile(resolve(host.dataDir, 'cloud-account.json'), JSON.stringify({ installation, name, token, endpoint: edge }));
+    return host;
+  }
+  async function hostCall(host, path, data) {
+    const headers = { 'Content-Type': 'application/json', 'X-RT-Token': host.token };
+    return await (await fetch(host.base + '/api/devices' + path,
+      { headers, ...(data === undefined ? {} : { method: 'POST', body: JSON.stringify(data) }) })).json();
+  }
+  const hostA = await signedInHost('recovery-host-a');
+  const hostB = await signedInHost('recovery-host-b');
+  const foreignHost = await signedInHost('recovery-unrelated', randomUUID());
+  const hostSecurity = await hostCall(hostA, '/cloud/bind', {});
+  assert.ok(hostSecurity.linked && hostSecurity.approval && hostSecurity.recovery);
+  assert.ok((await hostCall(hostB, '/cloud/bind', {})).error);
+  assert.ok((await hostCall(hostB, '/cloud/bind', { approval: hostSecurity.approval })).linked);
+  assert.ok((await hostCall(foreignHost, '/cloud/recover', { recovery: hostSecurity.recovery })).error);
+  const oldLink = await hostCall(hostB, '/link', { base: hostB.base });
+  const oldToken = new URLSearchParams(new URL(oldLink.url).hash.slice(1)).get('device');
+  assert.ok(oldToken);
+  const reset = await hostCall(hostA, '/cloud/recover', {
+    recovery: hostSecurity.recovery, new_approval: createHash('sha256').update(randomUUID()).digest('hex'),
+    new_recovery: createHash('sha256').update(randomUUID()).digest('hex'),
+  });
+  assert.equal(reset.epoch, 1);
+  let hostBState;
+  for (let attempt = 0; attempt < 25; attempt++) {
+    hostBState = await hostCall(hostB, '');
+    if (hostBState.cloud_host.epoch === 1) break;
+    await delay(300);
+  }
+  assert.equal(hostBState.cloud_host.epoch, 1);
+  assert.equal(hostBState.dispatch_frozen, true);
+  assert.equal((await fetch(hostB.base + '/api/rooms', { headers: { 'X-RT-Token': oldToken } })).status, 403);
+  assert.equal((await hostB.call('session')).error, 'signed_out');
+  console.log('Host recovery E2E passed: separate approval, account isolation, cross-host revocation and local freeze');
+
   const cliBackend = await client('terminal');
   function any(...args) {
     const terminal = spawn(process.env.ANY_CLOUD_TEST_PYTHON || 'python', [
       '-m', 'bridge.cli', '--port', new URL(cliBackend.base).port, ...args,
-    ], { env: { ...process.env, PYTHONIOENCODING: 'utf-8' } });
+    ], { env: { ...process.env, PYTHONIOENCODING: 'utf-8', ROUNDTABLE_LOG_DIR: cliBackend.dataDir,
+      ANY_TEST_CLOUD_URL: edge, ANY_TEST_CLOUD_KEY: testKey, ROUNDTABLE_NO_BROWSER: '1' } });
     const output = [], errors = [];
     terminal.stdout.on('data', chunk => output.push(chunk));
     terminal.stderr.on('data', chunk => errors.push(chunk));
@@ -470,7 +516,7 @@ runpy.run_path('roundtable.py', run_name='__main__')
     return new Promise((resolve, reject) => {
       terminal.on('error', reject);
       terminal.on('close', code => {
-        if (code) reject(Error(Buffer.concat(errors).toString()));
+        if (code) reject(Error(args.join(' ') + ': ' + Buffer.concat(errors).toString()));
         else resolve(Buffer.concat(output).toString());
       });
     });
@@ -483,9 +529,9 @@ runpy.run_path('roundtable.py', run_name='__main__')
   assert.match(await terminalLogin, /已登录 AnY 云账号/);
   assert.equal((await cliBackend.call('session')).account, cloudAccount);
   await any('account', 'rename', '终端测试设备');
-  assert.ok(JSON.parse(await any('account', 'devices')).devices.some(row => row.current && row.name === '终端测试设备'));
+  assert.ok(JSON.parse(await any('account', 'devices', '--json')).devices.some(row => row.current && row.name === '终端测试设备'));
   assert.ok((await first.call('devices')).devices.some(row => !row.current && row.name === '终端测试设备'));
-  assert.equal(new URL(JSON.parse(await any('account', 'pair')).url).pathname, '/pair-device.html');
+  assert.equal(new URL(JSON.parse(await any('account', 'pair', '--json')).url).pathname, '/pair-device.html');
   await any('logout');
   assert.equal((await cliBackend.call('session')).error, 'signed_out');
   assert.equal((await first.call('session')).account, cloudAccount);

@@ -41,7 +41,7 @@ def configure(pid, image):
     devices.set_discussion_image(pid, image)
 
 
-def discuss(runner, question, cancelled):
+def discuss(runner, question, cancelled, *, work=False):
     if not runner or cancelled():
         return ""
     prefix = [runner["docker"], "--context", "default"]
@@ -49,7 +49,10 @@ def discuss(runner, question, cancelled):
     command = [*prefix, "run", "--rm", "--name", name, "--pull", "never", "--network", "none",
                "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges=true",
                "--user", "65534:65534", "--pids-limit", "96", "--memory", "2g", "--cpus", "1.5",
-               "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=64m", "--log-driver", "none", "-i", runner["image"]]
+               "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,mode=1777,size=64m", "--log-driver", "none", "-i"]
+    if work:
+        command += ["--workdir", "/tmp", "--env", "ANY_TASK_MODE=work"]
+    command.append(runner["image"])
     output = bytearray()
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as process:
         def read_reply():

@@ -4,7 +4,7 @@ const wsConfirm=(m,o)=>typeof uiConfirm==='function'?uiConfirm(m,o):Promise.reso
 async function postWithDeviceApproval(path,body){
   const result=await post(path,body);
   if(!result[1]?.approval_required||typeof uiPrompt!=='function')return result;
-  const approval=await uiPrompt('输入在主机设备设置中生成的审批密钥。',{title:'确认外部 Agent 干活权限',inputType:'password'});
+  const approval=await uiPrompt('输入在主机设备设置中生成的审批密钥。',{title:'确认隔离干活权限',inputType:'password'});
   if(!approval)return [false,{error:'未提交审批密钥'}];
   return post(path,{...body,approval_key:approval.trim()});
 }
@@ -415,11 +415,22 @@ async function openAgents(){
   const hint=canManage?'外部用户点名提问时，用户的调用权限与模型的共享设置都要开启。实际读写和命令范围由执行端限制。':'请使用有管理权限的个人设备管理本会话成员。';
   const footer=canManage?'<button id="mClose">取消</button><button id="mSave" class="pri">保存成员和权限</button>':'<button id="mClose">关闭</button>';
   const revoked=(S?.revoked_tasks||[]).slice(-8).map(row=>'<p class="hint">@'+esc(row.member)+' · '+esc(row.reason)+'</p>').join('');
+  const workRequests=canManage?(S?.guest_work_requests||[]):[];
+  const workApprovals=workRequests.length?'<h4>待审批的隔离干活</h4>'+workRequests.map(request=>'<div class="connection-device"><div><b>@'+esc(request.user)+' → @'+esc(request.agent)+'</b><p>'+esc(request.task)+'</p></div><button data-guest-work="'+esc(request.id)+'">审批</button><button data-guest-reject="'+esc(request.id)+'">拒绝</button></div>').join(''):'';
   const workspaceAccess=local?'<p><button type="button" id="mRemoteWorkspace">'+(S?.remote_workspace?'关闭当前目录的远程干活':'开放当前目录给个人设备干活')+'</button></p>':'';
-  showModal((canBack?'<div class="connection-heading"><button type="button" class="modal-back" id="mHeaderBack">← 返回</button><h3>会话成员与权限</h3><button type="button" id="mHeaderClose" aria-label="关闭">×</button></div>':'<h3>会话成员与权限</h3>')+'<p class="hint">'+hint+'</p>'+revoked+workspaceAccess+devicePermissions+bulkBar+'<div id="memberRows">'+memberList.map(rowHtml).join('')+'</div><div class="btns">'+footer+'</div>');
+  showModal((canBack?'<div class="connection-heading"><button type="button" class="modal-back" id="mHeaderBack">← 返回</button><h3>会话成员与权限</h3><button type="button" id="mHeaderClose" aria-label="关闭">×</button></div>':'<h3>会话成员与权限</h3>')+'<p class="hint">'+hint+'</p>'+revoked+workApprovals+workspaceAccess+devicePermissions+bulkBar+'<div id="memberRows">'+memberList.map(rowHtml).join('')+'</div><div class="btns">'+footer+'</div>');
   if(canBack&&document.getElementById('mHeaderBack'))document.getElementById('mHeaderBack').onclick=()=>popModalBack();
   if(document.getElementById('mHeaderClose'))document.getElementById('mHeaderClose').onclick=hideModal;
   document.getElementById('mClose').onclick=()=>canBack?popModalBack():hideModal();
+  mbox.querySelectorAll('[data-guest-work], [data-guest-reject]').forEach(button=>button.onclick=async()=>{
+    const allow=!!button.dataset.guestWork;
+    const reference=allow?await uiPrompt('只输入本次允许提供的文本资料，可留空。结果需要另行分享。',{title:'批准隔离干活',multiline:true}):'';
+    if(reference==null)return;
+    const [ok,result]=await postWithDeviceApproval('/api/r/'+encodeURIComponent(rid)+'/guest/work/decision',
+      {id:button.dataset.guestWork||button.dataset.guestReject,allow,reference});
+    if(!ok)return wsAlert(result.error||'审批失败',{title:'审批失败'});
+    await loadState();if(RID===rid)openAgents();
+  });
   const workspaceButton=document.getElementById('mRemoteWorkspace');
   if(workspaceButton)workspaceButton.onclick=async()=>{
     const allow=!S?.remote_workspace;
@@ -509,12 +520,32 @@ function openContactPolicy(id){
       +contactPolicyChoices('handoff_targets','只允许转派给下列 Agent',others,policy.handoff_targets)
       +(!contact.http_protocol?'<h4>工作区</h4><p class="hint">'+esc(S.members?.[id]?.workdir||S.workdir||'')+'。如果当前执行端无法强制落实所选限制，任务会被拦下。</p><label><input type="checkbox" id="policyWorkspace"'+(policy.workspace?' checked':'')+'>为此工作区单独授权</label><div class="perm-grid">'+[['read','读取'],['write','写入'],['exec','执行命令']].map(([key,label])=>'<label><input type="checkbox" data-policy-workspace="'+key+'"'+(policy.workspace?.[key]?' checked':'')+'>'+label+'</label>').join('')+'</div>':'');
   const runnerSettings=human?'':'<h4>隔离讨论执行端</h4><label>本机 Docker 镜像 ID<input id="guestRunnerImage" value="'+esc(agCat?.guest_runners?.[id]||'')+'" placeholder="sha256:…"></label><div class="btns"><button type="button" id="guestRunnerSave">保存执行端</button><button type="button" id="guestRunnerRevoke">停止本会话的外部讨论</button></div>';
+  const transferSettings=!human&&contact.cli_available?'<details><summary>将 Agent 交接到另一台电脑</summary><label>目标执行 ID<input id="agentTransferTarget" placeholder="host_…"></label><button type="button" id="agentTransferStart">停用本机实例并生成交接数据</button><label>交接数据<textarea id="agentTransferData" rows="3" spellcheck="false"></textarea></label><button type="button" id="agentTransferAccept">在本机接收</button></details>':'';
   const revoke='<button id="contactPolicyRevoke" type="button">立即撤权</button>';
   const goBack=()=>typeof hasModalBack==='function'&&hasModalBack()?popModalBack():openAgents();
-  showModal('<div class="connection-heading"><button type="button" class="modal-back" id="contactPolicyTopBack">← 返回</button><h3>'+esc(contact.label||id)+'</h3><button type="button" id="contactPolicyClose" aria-label="关闭">×</button></div>'+checks+runnerSettings+'<div class="btns">'+revoke+'<button id="contactPolicyBack">返回</button><button class="pri" id="contactPolicySave">保存授权</button></div>');
+  showModal('<div class="connection-heading"><button type="button" class="modal-back" id="contactPolicyTopBack">← 返回</button><h3>'+esc(contact.label||id)+'</h3><button type="button" id="contactPolicyClose" aria-label="关闭">×</button></div>'+checks+runnerSettings+transferSettings+'<div class="btns">'+revoke+'<button id="contactPolicyBack">返回</button><button class="pri" id="contactPolicySave">保存授权</button></div>');
   document.getElementById('contactPolicyClose').onclick=hideModal;
   document.getElementById('contactPolicyTopBack').onclick=goBack;
   document.getElementById('contactPolicyBack').onclick=goBack;
+  const startTransfer=document.getElementById('agentTransferStart');
+  if(startTransfer)startTransfer.onclick=async()=>{
+    const target=document.getElementById('agentTransferTarget').value.trim();
+    if(!await wsConfirm('交接后现有会话会停止使用此电脑上的实例。继续？',{title:'交接 Agent'}))return;
+    const [ok,result]=await post('/api/agents/transfer',{id,target});
+    if(!ok)return wsAlert(result.error||'交接失败',{title:'交接失败'});
+    const field=document.getElementById('agentTransferData');
+    if(field){field.value=JSON.stringify(result.transfer);field.select();}
+  };
+  const acceptTransfer=document.getElementById('agentTransferAccept');
+  if(acceptTransfer)acceptTransfer.onclick=async()=>{
+    let transfer;
+    try{transfer=JSON.parse(document.getElementById('agentTransferData').value);}
+    catch(error){return wsAlert('请粘贴来源电脑生成的交接数据。',{title:'交接数据无效'});}
+    if(!await wsConfirm('确认接收来源电脑上的 Agent 身份？',{title:'接收 Agent'}))return;
+    const [ok,result]=await post('/api/agents/accept-transfer',{id,transfer});
+    if(!ok)return wsAlert(result.error||'接收失败',{title:'接收失败'});
+    await loadState();await goBack();
+  };
   const saveRunner=document.getElementById('guestRunnerSave');
   if(saveRunner)saveRunner.onclick=async()=>{
     const image=document.getElementById('guestRunnerImage').value.trim();

@@ -27,6 +27,7 @@ class DispatchContext:
     trace: tuple[str, ...] = ()
     retry_device: str = ""
     principal_id: str = ""
+    guest_work: str = ""
 
     @classmethod
     def from_speaker(cls, speaker: str, device: str = "", ceiling: str = "discuss") -> DispatchContext:
@@ -54,7 +55,7 @@ class DispatchContext:
     @classmethod
     def restore(cls, raw: dict[str, Any]) -> DispatchContext:
         return cls(raw["root"], raw["caller"], raw["device"], raw["ceiling"], tuple(raw["trace"]),
-                   raw.get("retry_device", ""), raw.get("principal_id", ""))
+                   raw.get("retry_device", ""), raw.get("principal_id", ""), raw.get("guest_work", ""))
 
 
 def human(pid: str) -> bool:
@@ -87,10 +88,14 @@ def guest_call_error(room: Any, caller: str, target: str) -> str:
 
 
 def can_dispatch(room: Any, context: DispatchContext, target: str) -> str:
+    from . import execution
+
     if any(not room.device_can_dispatch(device) for device in context.devices()):
         return "发起设备尚未获准在本会话派活，或其授权已收回"
     if human(target) or not allowed(room, target, "read") or not allowed(room, target, "post"):
         return "目标 Agent 未加入会话或没有回复权限"
+    if execution.local(room, target) and devices.logical_agent(target).get("retired"):
+        return "此 Agent 已交接到其他电脑，请显式选择新的执行实例"
     owner = context.is_owner()
     if not owner:
         if not human(context.root):
@@ -216,7 +221,8 @@ def joined_at(room: Any, pid: str) -> int:
 
 def visible_message(room: Any, pid: str, message: dict[str, Any]) -> bool:
     hidden = message.get("not_for")
-    if message.get("quiet") or hidden == pid or (isinstance(hidden, list) and pid in hidden):
+    if (message.get("quiet") or message.get("origin") in ("guest-work-request", "guest-work-result")
+            or hidden == pid or (isinstance(hidden, list) and pid in hidden)):
         return False
     if not human(pid):
         return message.get("origin") not in ("shared-result", "guest-discussion")

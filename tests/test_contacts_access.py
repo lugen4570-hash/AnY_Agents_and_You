@@ -410,6 +410,44 @@ class Contacts(unittest.TestCase):
             self.assertNotIn("late discussion answer", [message["text"] for message in room.messages])
             native.assert_not_called()
 
+    def test_guest_work_has_single_approval_and_separate_result_sharing(self):
+        from bridge import devices, guest_runner
+        room = self.other
+        finished = threading.Event()
+
+        def isolated(_runner, prompt, cancelled, *, work):
+            self.assertTrue(work)
+            self.assertFalse(cancelled())
+            self.assertIn("approved snippet", prompt)
+            self.assertNotIn("private owner file", prompt)
+            finished.set()
+            return "candidate patch"
+
+        devices.set_remote_workspace(room.workdir(), True)
+        self.addCleanup(devices.set_remote_workspace, room.workdir(), False)
+        with (patch.object(guest_runner, "configured", return_value={"image": "test", "docker": "test"}),
+              patch.object(guest_runner, "discuss", side_effect=isolated) as runner):
+            ok, message = room.set_members(["alice", "bot"], {"alice": {"trigger": True}, "bot": {"work": True}}, {"bot": True})
+            self.assertTrue(ok, message)
+            room.add_message("你", "private owner file")
+            status, result = call("/api/external/work/request", {"room": room.id, "agent": "bot", "task": "prepare a patch"}, self.key)
+            self.assertEqual(status, 202)
+            runner.assert_not_called()
+            prefix = "/api/r/" + quote(room.id)
+            decision = {"id": result["request"], "allow": True, "reference": "approved snippet"}
+            self.assertEqual(call(prefix + "/guest/work/decision", decision, key=self.key)[0], 403)
+            self.assertEqual(call(prefix + "/guest/work/decision", decision, owner=True)[0], 200)
+            self.assertTrue(finished.wait(5))
+            with room.turn_ready:
+                self.assertTrue(room.turn_ready.wait_for(lambda: not room.busy_for("bot"), 5))
+            self.assertEqual(call(prefix + "/guest/work/decision", decision, owner=True)[0], 409)
+            _, messages = call("/api/external/messages?room=" + quote(room.id), key=self.key)
+            self.assertNotIn("candidate patch", [msg["text"] for msg in messages["messages"]])
+            candidate = next(msg for msg in room.messages if msg.get("origin") == "guest-work-result")
+            self.assertEqual(call(prefix + "/contact/share", {"id": candidate["id"], "recipients": ["alice"]}, owner=True)[0], 200)
+            _, messages = call("/api/external/messages?room=" + quote(room.id), key=self.key)
+            self.assertIn("candidate patch", [msg["text"] for msg in messages["messages"]])
+
     def test_share_publishes_only_selected_parts_to_selected_user(self):
         registry.save_agent({"id": "ben", "kind": "user", "driver": "external", "enabled": True})
         try:

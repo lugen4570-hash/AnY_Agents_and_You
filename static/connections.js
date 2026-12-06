@@ -181,6 +181,9 @@ async function renderDeviceSetup(w) {
     w.account = data.account;
     w.devices = data.devices || [];
     w.rooms = data.rooms || [];
+    const host = document.getElementById('connHostIdentity');
+    if (host && data.host?.device_id) host.textContent = data.host.device_id;
+    bindCloudHostControls(w, data.cloud_host);
     renderWorkerDevices(w, data.workers || []);
     const pause = document.getElementById('connDevicePause');
     if (pause && data.can_manage && !data.dispatch_frozen) {
@@ -207,6 +210,41 @@ async function renderDeviceSetup(w) {
     const list = document.getElementById('connDeviceList');
     if (wizardCurrent(w) && list) list.textContent = error.message;
   }
+}
+function bindCloudHostControls(w, state) {
+  const info = document.getElementById('connCloudHostStatus');
+  if (!info) return;
+  info.textContent = state?.linked ? (state.online ? '已登记，恢复状态已同步' : '已登记，正在等待云端验证') : '此主机尚未登记';
+  const bind = document.getElementById('connCloudHostBind');
+  bind.disabled = !!state?.linked;
+  bind.onclick = async () => {
+    const approval = document.getElementById('connCloudHostApproval').value.trim();
+    const [ok,result] = await post('/api/devices/cloud/bind', {approval});
+    if (!ok) return wizardError(result.error || '登记失败');
+    if (!wizardCurrent(w)) return;
+    info.textContent = '已登记，恢复状态已同步';
+    bind.disabled = true;
+    if (result.recovery) {
+      document.getElementById('connCloudHostNewRecovery').value = result.recovery;
+      document.getElementById('connCloudHostNewApproval').value = result.approval;
+    }
+  };
+  const generate = document.getElementById('connCloudHostGenerate');
+  generate.onclick = () => {
+    const makeKey = () => Array.from(crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2, '0')).join('');
+    document.getElementById('connCloudHostNewRecovery').value = makeKey();
+    document.getElementById('connCloudHostNewApproval').value = makeKey();
+  };
+  document.getElementById('connCloudHostRecover').onclick = async () => {
+    const recovery = document.getElementById('connCloudHostRecovery').value.trim();
+    const new_recovery = document.getElementById('connCloudHostNewRecovery').value;
+    const new_approval = document.getElementById('connCloudHostNewApproval').value;
+    if (!recovery || !new_recovery || !new_approval) return wizardError('请输入旧恢复密钥，并生成和保存新密钥。');
+    if (!await connConfirm('确认已保存新密钥，并撤销其他设备和冻结各已登记主机的远程派活？', {title:'云账号恢复',danger:true})) return;
+    const [ok,result] = await post('/api/devices/cloud/recover', {recovery,new_recovery,new_approval});
+    if (!ok) return wizardError(result.error || '恢复失败');
+    if (wizardCurrent(w)) info.textContent = '已恢复。各主机同步后会冻结远程派活，须分别在本机恢复。';
+  };
 }
 function renderWorkerDevices(w, workers) {
   const box = document.getElementById('connWorkerDevices');
@@ -769,7 +807,8 @@ function renderConnectionSetup(w) {
       + '<button type="button" id="connDevicePause" hidden>暂停远程派活</button>'
       + (deviceCanManageLocally() ? '<button type="button" id="connDeviceManagementKeys">生成恢复与审批密钥</button><div id="connDeviceKeys"></div><button type="button" id="connDeviceResume" hidden>恢复远程派活</button>' : '')
       + '<p><a href="/enroll?recover=1">恢复主机访问</a></p>'
-      + (deviceCanManageLocally() ? '<h4>执行设备与 Agent</h4><div id="connWorkerDevices"></div>' : '')
+      + (deviceCanManageLocally() ? '<details><summary>云账号主机登记与恢复</summary><p id="connCloudHostStatus" role="status"></p><label>已有主机的审批密钥<input type="password" id="connCloudHostApproval" autocomplete="off"></label><button type="button" id="connCloudHostBind">登记此主机</button><label>旧云端恢复密钥<input type="password" id="connCloudHostRecovery" autocomplete="off"></label><label>新恢复密钥<input id="connCloudHostNewRecovery" readonly></label><label>新审批密钥<input id="connCloudHostNewApproval" readonly></label><div class="btns"><button type="button" id="connCloudHostGenerate">生成新密钥</button><button type="button" id="connCloudHostRecover">执行云账号恢复</button></div></details>' : '')
+      + (deviceCanManageLocally() ? '<h4>执行设备与 Agent</h4><p class="hint">本机执行 ID <code id="connHostIdentity"></code></p><div id="connWorkerDevices"></div>' : '')
       + '<h4>已连接本机的设备</h4><div id="connDeviceList">正在读取…</div>';
   } else if (w.type === 'user') {
     w.target = w.target || ((ROOMS.find(r => !r.archived) || {}).id || '__new__');

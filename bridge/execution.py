@@ -73,10 +73,9 @@ def describe(room: Any, pid: str) -> dict[str, Any]:
     result["native_session"] = row["native_session"]
     result["handoff_supported"] = bool(native_session.provider(pid))
     if row["endpoint"] == "cli":
-        identity = devices.host_identity()
-        logical_id = identity["owner_id"] + "/" + pid
-        result.update(identity, agent_id=logical_id,
-                      instance_id=logical_id + "/" + identity["device_id"])
+        identity = devices.logical_agent(pid)
+        result.update({key: identity[key] for key in ("owner_id", "device_id", "agent_id", "retired")},
+                      instance_id=identity["agent_id"] + "/" + identity["device_id"])
     elif row["endpoint"] == "member" and (device := devices.worker_binding(pid)):
         result.update(device_id=device["id"], instance_id=device["id"] + "/" + pid)
     if row["channel"] == channels.DESKTOP:

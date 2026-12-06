@@ -195,7 +195,7 @@ def md_local_path(target):
 
 
 def _hidden_from(m, ai):
-    if m.get("origin") in ("shared-result", "guest-discussion"):
+    if m.get("origin") in ("shared-result", "guest-discussion", "guest-work-result"):
         return True
     nf = m.get("not_for")
     if isinstance(nf, (list, tuple, set)):
@@ -236,6 +236,7 @@ class Room:
         self.pending: list[tuple[str, str, int | None, access.DispatchContext]] = []
         self.turn_sources: dict[str, int | None] = {}
         self.turn_dispatch: dict[str, access.DispatchContext] = {}
+        self.guest_work_requests = {}
         self.interrupting: set[str] = set()
         self.turn_ready = threading.Condition(self.lock)
         self.state: dict[str, Any] = {
@@ -527,6 +528,11 @@ class Room:
                     not isinstance(pid, str) or not access.human(pid) or not access.allowed(self, pid)
                     for pid in recipients):
                 raise ValueError("请选择有权查看本会话的外部成员")
+            if original.get("origin") == "guest-work-result" and (
+                    any(pid not in original.get("shared_with", ()) or access.guest_call_error(self, pid, original["speaker"])
+                        for pid in recipients) or not access.permissions(self, original["speaker"])["work"]
+                    or not devices.remote_workspace_allowed(self.workdir())):
+                raise ValueError("隔离干活的结果仅可分享给仍有授权的请求人")
             raw = original.get("attachments") or []
             if not isinstance(selection, list) or any(type(i) is not int or not 0 <= i < len(raw) for i in selection):
                 raise ValueError("附件选择无效")
@@ -1132,6 +1138,9 @@ class Room:
             previous = copy.deepcopy(self.meta)
             self.meta.setdefault("guest_discussion", {}).pop(pid, None)
             self.meta.setdefault("guest_runner_grants", {}).pop(pid, None)
+            for request in self.guest_work_requests.values():
+                if request["agent"] == pid:
+                    request["state"] = "revoked"
             policy = self.meta.get("agent_policies", {}).get(pid, {})
             if "accept_users" in policy:
                 policy["accept_users"] = []
@@ -1869,6 +1878,90 @@ class Room:
     def device_can_dispatch(self, device_id):
         return devices.can_dispatch(device_id, self.id, device_id in self.meta.get("dispatch_devices", []))
 
+    def request_guest_work(self, user, agent, task):
+        import secrets
+
+        with self.lock:
+            if self.closed or is_archived(self.meta["status"]) or not access.human(user):
+                raise ValueError("此会话当前无法请求隔离干活")
+            if error := access.can_dispatch(self, access.DispatchContext.from_speaker(user), agent):
+                raise ValueError(error)
+            runner = access.guest_model(agent)
+            if not runner or not self._guest_workspace_allows_work(agent):
+                raise ValueError("此执行端尚未开放隔离干活")
+            now = time.time()
+            self.guest_work_requests = {key: value for key, value in self.guest_work_requests.items()
+                                        if value["expires"] > now and value["state"] != "finished"}
+            if len(self.guest_work_requests) >= 50 or any(value["user"] == user and value["state"] == "pending"
+                                                        for value in self.guest_work_requests.values()):
+                raise ValueError("已有待审批请求，请稍后再试")
+            request_id = secrets.token_hex(16)
+            self.guest_work_requests[request_id] = {"id": request_id, "user": user, "agent": agent, "task": task,
+                "image": runner["image"], "workspace": self.workdir(),
+                "expires": now + 600, "state": "pending"}
+            self.add_message("系统", "隔离干活申请 %s · @%s 申请调用 @%s" % (request_id, user, agent), quiet=True)
+            return request_id
+
+    def _guest_workspace_allows_work(self, agent):
+        scoped = access.workspace_cap(self, agent)
+        return (devices.remote_workspace_allowed(self.workdir()) and access.permissions(self, agent)["work"]
+                and (scoped is None or (scoped["write"] and scoped["exec"])))
+
+    def _guest_work_active(self, request, state):
+        if not request or request["state"] != state or request["expires"] <= time.time():
+            return False
+        ai, user = request["agent"], request["user"]
+        runner = access.guest_model(ai)
+        return bool(runner and request["image"] == runner["image"] and self.workdir() == request["workspace"]
+                    and self._guest_workspace_allows_work(ai)
+                    and (not request.get("approval_device") or self.device_can_dispatch(request["approval_device"]))
+                    and not access.can_dispatch(self, access.DispatchContext.from_speaker(user), ai))
+
+    def decide_guest_work(self, request_id, allow, device, reference):
+        with self.lock:
+            request = self.guest_work_requests.get(request_id)
+            if not self._guest_work_active(request, "pending"):
+                raise ValueError("请求已失效、撤回或执行权限已变更")
+            if allow and device and not self.device_can_dispatch(device):
+                raise ValueError("此审批设备没有本会话的派活权限")
+            scoped = access.workspace_cap(self, request["agent"])
+            if allow and reference and scoped is not None and not scoped["read"]:
+                raise ValueError("此工作区未授予读取资料权限")
+            request["state"] = "queued" if allow else "finished"
+            self.add_message("系统", "隔离干活申请 %s · %s %s" % (request_id, device or "本机所有者", "批准" if allow else "拒绝"), quiet=True)
+            if allow:
+                request["reference"] = reference
+                request["approval_device"] = device
+                user = request["user"]
+                context = access.DispatchContext(user, user, principal_id=user, guest_work=request_id)
+                self.enqueue(request["agent"], user=True, dispatch=context)
+
+    def _run_guest_work(self, ai, context):
+        from . import guest_runner
+
+        def cancelled():
+            with self.lock:
+                return self.closed or ai in self.state["stopped"] or not self._guest_work_active(request, "running")
+
+        with self.lock:
+            request = self.guest_work_requests.get(context.guest_work)
+            if not self._guest_work_active(request, "queued") or request["agent"] != ai or request["user"] != context.root:
+                return
+            request["state"] = "running"
+            payload = "隔离工作请求：\n" + request["task"] + "\n\n所有者批准提供的资料：\n" + request["reference"]
+            runner = access.guest_model(ai)
+        try:
+            result = guest_runner.discuss(runner, payload, cancelled, work=True)
+        except OSError:
+            result = ""
+        with self.lock:
+            if not cancelled() and result:
+                self.add_message(ai, result, origin="guest-work-result", shared_with=[request["user"]])
+            elif not cancelled():
+                self.add_message("系统", "隔离干活申请 %s 未生成可审核的结果" % context.guest_work, quiet=True)
+            if request["state"] == "running":
+                request["state"] = "finished"
+
     def _guest_discussion(self, ai, source, context):
         from . import guest_runner
 
@@ -1933,6 +2026,9 @@ class Room:
                 self.turn_dispatch[ai] = context
                 self.live[ai] = {"text": "", "time": "", "since": time.time()}
             try:
+                if context.guest_work:
+                    self._run_guest_work(ai, context)
+                    return
                 if not context.is_owner():
                     self._guest_discussion(ai, source, context)
                     return
@@ -2457,6 +2553,9 @@ class Room:
                     "members": {a: dict(broker.status(a, self.id if execution.binding(self, a)["endpoint"] == "desktop" else None), transport="desktop" if execution.binding(self, a)["endpoint"] == "desktop" else "member") if execution.remote(self, a) and (registry.get(a) or {}).get("kind") != "user" else {"automatic": (registry.get(a) or {}).get("kind") != "user", "transport": "human" if (registry.get(a) or {}).get("kind") == "user" else "http" if (registry.get(a) or {}).get("driver") == "http" else "local"} for a in self.ais},
                     "project": self.meta.get("project", ""), "permissions": {a: access.permissions(self, a) for a in self.ais},
                     "guest_discussion": dict(self.meta.get("guest_discussion", {})),
+                    "guest_work_requests": [{key: req[key] for key in ("id", "user", "agent", "task", "expires")}
+                                            for req in self.guest_work_requests.values()
+                                            if req["state"] == "pending" and req["expires"] > time.time()],
                     "dispatch_devices": list(self.meta.get("dispatch_devices", [])),
                     "remote_workspace": devices.remote_workspace_allowed(self.workdir()),
                     "revoked_tasks": broker.cancellation_status(self.id),

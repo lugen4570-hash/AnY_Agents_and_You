@@ -170,6 +170,14 @@ def _add_device_commands(commands):
     runner = actions.add_parser("guest-runner", help="设置隔离讨论镜像，传空字符串停用")
     runner.add_argument("id")
     runner.add_argument("image")
+    transfer = actions.add_parser("agent-transfer", help="停用本机执行实例并输出目标电脑的 Agent 交接数据")
+    transfer.add_argument("id")
+    transfer.add_argument("target")
+    accept = actions.add_parser("agent-accept", help="在目标电脑接收 Agent 交接数据")
+    accept.add_argument("id")
+    accept.add_argument("file", help="交接 JSON 文件，使用 - 从标准输入读取")
+    actions.add_parser("cloud-bind", help="把本机加入已登录云账号的受信任主机")
+    actions.add_parser("cloud-recover", help="经云账号撤销所有旧主机访问凭证")
 
 
 def _run_device(client, args):
@@ -181,6 +189,31 @@ def _run_device(client, args):
         return client.call(room_path(args.room, "remote/workspace"), {"allow": args.decision == "allow"})
     if args.device_action == "guest-runner":
         return client.call("/api/agents/guest-runner", {"id": args.id, "image": args.image})
+    if args.device_action == "agent-transfer":
+        return client.call("/api/agents/transfer", {"id": args.id, "target": args.target})
+    if args.device_action == "agent-accept":
+        from pathlib import Path
+        try:
+            data = json.loads(sys.stdin.read() if args.file == "-" else Path(args.file).read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError) as error:
+            raise CliError("无法读取 Agent 交接文件") from error
+        if not isinstance(data, dict):
+            raise CliError("无效的 Agent 交接数据")
+        return client.call("/api/agents/accept-transfer", {"id": args.id, "transfer": data.get("transfer", data)})
+    if args.device_action in ("cloud-bind", "cloud-recover"):
+        from getpass import getpass
+        from secrets import token_hex
+
+        if args.device_action == "cloud-bind":
+            approval = getpass("已有受信任主机时输入审批密钥，首次登记直接回车：")
+            return client.call("/api/devices/cloud/bind", {"approval": approval})
+        recovery = getpass("云端恢复密钥：")
+        payload = {"recovery": recovery, "new_recovery": token_hex(32), "new_approval": token_hex(32)}
+        print("请先保存新恢复密钥和新审批密钥：", file=sys.stderr)
+        print(payload["new_recovery"], payload["new_approval"], sep="\n", file=sys.stderr)
+        if input("输入 YES 确认恢复并撤销其他设备：").strip() != "YES":
+            raise CliError("未确认恢复")
+        return client.call("/api/devices/cloud/recover", payload)
     return client.call("/api/devices" + args.endpoint, {key: getattr(args, key) for key in args.fields})
 
 

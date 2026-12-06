@@ -12,6 +12,7 @@ CODE_TTL = 600
 DEVICE_TTL = 30 * 24 * 60 * 60
 DEVICE_LINK_TTLS = {300, 900, 3600, 86400, 604800, 1209600, DEVICE_TTL, 5184000, 7776000}
 ONLINE_WRITE_INTERVAL = 30
+_cloud_last_seen = 0.0
 
 
 class DeviceError(Exception):
@@ -98,6 +99,64 @@ def host_identity():
         return {"owner_id": account()["id"], "device_id": device_id}
 
 
+def logical_agent(pid):
+    with LOCK:
+        identity = _state().get("agent_identities", {}).get(pid)
+        host = host_identity()
+        return {**host, **(identity or {"agent_id": host["owner_id"] + "/" + pid, "retired": False})}
+
+
+def transfer_agent(pid, target):
+    import re
+
+    if not isinstance(target, str) or not re.fullmatch(r"host_[0-9a-f]{24}", target):
+        raise DeviceError(400, "请输入目标执行电脑的主机 ID")
+    with LOCK:
+        identity = logical_agent(pid)
+        cloud = cloud_host().get("account")
+        if cloud and not cloud_host_current():
+            raise DeviceError(409, "请先同步来源电脑的云账号状态")
+        if target == identity["device_id"]:
+            raise DeviceError(400, "目标必须是另一台执行电脑")
+        if identity.get("retired") and identity.get("target") != target:
+            raise DeviceError(409, "交接已绑定到另一台执行电脑")
+        record = {"agent_id": identity["agent_id"], "owner_id": identity["owner_id"],
+                  "target": target, "retired": True}
+        identities = dict(_state().get("agent_identities", {}))
+        identities[pid] = record
+        _save("devices.json", {"agent_identities": identities})
+        return {"version": 1, "agent_id": record["agent_id"], "owner_id": record["owner_id"],
+                "target": target, "cloud_account": cloud}
+
+
+def accept_agent(pid, handover):
+    import re
+
+    if not isinstance(handover, dict) or handover.get("version") != 1:
+        raise DeviceError(400, "无效的 Agent 交接数据")
+    owner = handover.get("owner_id")
+    logical = handover.get("agent_id")
+    if (not isinstance(owner, str) or not re.fullmatch(r"acct_[0-9a-f]{24}", owner)
+            or not isinstance(logical, str) or not re.fullmatch(re.escape(owner) + r"/[a-z][a-z0-9_-]{0,23}", logical)):
+        raise DeviceError(400, "Agent 所有者或逻辑 ID 无效")
+    with LOCK:
+        cloud = cloud_host().get("account")
+        if (cloud or handover.get("cloud_account")) and (
+                cloud != handover.get("cloud_account") or not cloud_host_current()):
+            raise DeviceError(403, "交接两端需要同步同一个云账号")
+        if handover.get("target") != host_identity()["device_id"]:
+            raise DeviceError(409, "交接数据指定了另一台执行电脑")
+        identities = dict(_state().get("agent_identities", {}))
+        existing = identities.get(pid)
+        if existing and not existing.get("retired") and existing.get("agent_id") == logical:
+            return logical_agent(pid)
+        if existing or any(row.get("agent_id") == logical for row in identities.values()):
+            raise DeviceError(409, "此 Agent 身份已被设置，请选择尚未绑定身份的新联系人")
+        identities[pid] = {"agent_id": logical, "owner_id": owner, "retired": False}
+        _save("devices.json", {"agent_identities": identities})
+        return logical_agent(pid)
+
+
 def create_worker_device(label, agents):
     with LOCK:
         state = _state()
@@ -139,6 +198,8 @@ def verify_worker(token, agent):
     if not token.startswith("worker_"):
         return None
     with LOCK:
+        if not cloud_host_current():
+            return None
         digest = _digest(token)
         for row in _state().get("workers", []):
             if not row.get("revoked") and agent in row["agents"] and secrets.compare_digest(row["secret_hash"], digest):
@@ -150,6 +211,8 @@ def worker_digest(agent):
     with LOCK:
         rows = [row for row in _state().get("workers", []) if agent in row["agents"]]
         if rows:
+            if not cloud_host_current():
+                return ""
             return next((row["secret_hash"] for row in reversed(rows) if not row.get("revoked")), "")
         return None
 
@@ -376,6 +439,59 @@ def dispatch_frozen():
         return _state().get("dispatch_frozen") is True
 
 
+def cloud_host():
+    with LOCK:
+        return dict(_state().get("cloud_host", {}))
+
+
+def stage_cloud_host(url, key, approval, recovery):
+    with LOCK:
+        _save("devices.json", {"cloud_host": {"url": url, "key": key, "pending": True,
+                                              "setup_approval": approval, "setup_recovery": recovery}})
+
+
+def update_cloud_epoch(url, account_id, epoch):
+    global _cloud_last_seen
+    with LOCK:
+        state = _state()
+        host = dict(state.get("cloud_host", {}))
+        if host.get("url") != url or (host.get("account") and host["account"] != account_id):
+            raise DeviceError(409, "云端恢复状态与本机登记不一致")
+        before = host.get("epoch", epoch)
+        if epoch < before:
+            raise DeviceError(409, "云端恢复版本不一致")
+        if host.get("pending") or epoch > before:
+            host.update(account=account_id, epoch=epoch, pending=False)
+            host.pop("setup_approval", None)
+            host.pop("setup_recovery", None)
+            changes = {"cloud_host": host}
+            revoked = []
+            agents = set()
+            if epoch > before:
+                rows = _devices()
+                workers = state.get("workers", [])
+                for row in rows:
+                    if not row.get("revoked"):
+                        revoked.append(row["id"])
+                        row["revoked"] = True
+                for worker in workers:
+                    if not worker.get("revoked"):
+                        agents.update(worker["agents"])
+                        worker["revoked"] = True
+                changes.update(devices=rows, workers=workers, generation=state.get("generation", 0) + 1,
+                               dispatch_frozen=True, recovery_hash=None, approval_hash=None)
+            _save("devices.json", changes)
+        else:
+            revoked, agents = [], set()
+        _cloud_last_seen = time.monotonic()
+        return revoked, agents
+
+
+def cloud_host_current():
+    host = cloud_host()
+    return not host or host.get("pending") or (bool(_cloud_last_seen) and time.monotonic() - _cloud_last_seen <= 25)
+
+
 def set_remote_workspace(path, allowed):
     with LOCK:
         workspaces = set(_state().get("remote_workspaces", ()))
@@ -409,6 +525,8 @@ def verify(token):
         return None
     digest = _digest(text)
     with LOCK:
+        if not cloud_host_current():
+            return None
         rows = _devices()
         now = int(time.time())
         row = None
@@ -448,7 +566,7 @@ def active(device_id):
 
 def can_dispatch(device_id, room_id, explicitly_allowed):
     with LOCK:
-        if dispatch_frozen():
+        if dispatch_frozen() or not cloud_host_current():
             return False
         row = next((item for item in _devices() if item["id"] == device_id), None)
         if row is None or row.get("read_only") or not _active(row, time.time()):

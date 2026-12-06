@@ -380,6 +380,7 @@ class Handler(BaseHTTPRequestHandler):
                     row["project"] = projects.legacy_id(row["workdir"])
             return self._json(200, {"trash": rows})
         if path == "/api/devices":
+            from . import cloud_host
             dispatch_map = R.rooms.device_dispatch_map()
             device_rows = devices.listing(getattr(self, "_device_id", ""))
             for item in device_rows:
@@ -394,7 +395,7 @@ class Handler(BaseHTTPRequestHandler):
                     item["dispatch_rooms"] = [row["id"] for row in rooms
                                               if devices.can_dispatch(item["id"], row["id"], False)]
             return self._json(200, {"account": devices.account(), "devices": device_rows, "rooms": rooms,
-                                    "workers": devices.worker_devices(),
+                                    "workers": devices.worker_devices(), "host": devices.host_identity(), "cloud_host": cloud_host.status(),
                                     "can_manage": self._can_manage_collaboration(),
                                     "dispatch_frozen": devices.dispatch_frozen()})
         if path == "/api/devices/code/status":
@@ -489,6 +490,22 @@ class Handler(BaseHTTPRequestHandler):
             return self._guard(path[len("/api/guard/"):])
         if path == "/api/post":
             return self._external_post()
+        if path == "/api/external/work/request":
+            data = self._read_json()
+            if data is None:
+                return
+            requester = access.identify(self._bearer())
+            r = R.rooms.get(str(data.get("room") or ""))
+            if not requester or not access.human(requester) or not r or not access.allowed(r, requester, "trigger"):
+                return self._json(403, {"error": "没有此会话的干活申请权限"})
+            agent, task = data.get("agent"), data.get("task")
+            if not isinstance(agent, str) or not isinstance(task, str) or not task.strip() or len(task.encode()) > 8192:
+                return self._json(400, {"error": "请选择 Agent 并输入不超过 8 KB 的请求"})
+            try:
+                request_id = r.request_guest_work(requester, agent, task.strip())
+            except ValueError as error:
+                return self._json(409, {"error": str(error)})
+            return self._json(202, {"ok": True, "request": request_id})
         if path == "/api/external/recall":
             return self._external_post(recall=True)
         if path.startswith("/api/external/member/"):
@@ -666,7 +683,8 @@ class Handler(BaseHTTPRequestHandler):
         if path in {"/api/agents/config", "/api/agents/config/mcp", "/api/server/exit", "/api/server/stop", "/api/rooms/delete",
                     "/api/devices/management-keys", "/api/devices/resume", "/api/devices/link", "/api/devices/config", "/api/discovery/trust",
                     "/api/devices/workers/create", "/api/devices/workers/revoke",
-                    "/api/agents/guest-runner",
+                    "/api/agents/guest-runner", "/api/agents/transfer", "/api/agents/accept-transfer",
+                    "/api/devices/cloud/bind", "/api/devices/cloud/recover",
                     "/api/discovery/connect", "/api/discovery/prepare", "/api/settings/connection",
                     "/api/contacts/key", "/api/claims/release", "/api/claims/mine"} and not self._is_host_owner():
             return self._json(403, {"error": "请在运行 AnY 的电脑上进行此操作"})
@@ -710,6 +728,24 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 return self._json(500, {"error": "无法保存隔离讨论设置"})
             return self._json(200, {"ok": True})
+        if path in {"/api/agents/transfer", "/api/agents/accept-transfer"}:
+            from contextlib import ExitStack
+            pid = str(data.get("id") or "")
+            spec = registry.get(pid) or {}
+            if not spec.get("cli_available") or spec.get("kind") == "user":
+                return self._json(400, {"error": "请选择本机已安装的 CLI Agent"})
+            with R.rooms.lock, ExitStack() as locks:
+                for room in sorted(R.rooms.loaded.values(), key=lambda item: item.id):
+                    locks.enter_context(room.lock)
+                    if pid in room.ais and (room.busy_for(pid) or room.meta.get("handed_off", {}).get(pid)
+                                            or not execution.local(room, pid)):
+                        return self._json(409, {"error": "请先等此 Agent 空闲，并收回其他执行端"})
+                try:
+                    if path.endswith("/accept-transfer"):
+                        return self._json(200, {"ok": True, "identity": devices.accept_agent(pid, data.get("transfer"))})
+                    return self._json(200, {"ok": True, "transfer": devices.transfer_agent(pid, data.get("target"))})
+                except devices.DeviceError as error:
+                    return self._json(error.code, {"error": str(error)})
         if path == "/api/agents/config/mcp":
             try:
                 result = agent_settings.install_mcp(str(data.get("id") or ""), data.get("replace_key") is True,
@@ -842,6 +878,16 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"ok": True, "device": device})
         if path == "/api/devices/management-keys":
             return self._json(200, devices.create_management_keys())
+        if path in {"/api/devices/cloud/bind", "/api/devices/cloud/recover"}:
+            from . import cloud_host
+            try:
+                if path.endswith("/bind"):
+                    code, result = cloud_host.bind(data.get("approval"))
+                else:
+                    code, result = cloud_host.recover(data.get("recovery"), data.get("new_recovery"), data.get("new_approval"))
+            except devices.DeviceError as error:
+                return self._json(error.code, {"error": str(error)})
+            return self._json(code, result)
         if path == "/api/devices/workers/create":
             agents = data.get("agents")
             if not isinstance(agents, list) or not agents or len(agents) > 32 or not all(isinstance(pid, str) for pid in agents):
@@ -1368,6 +1414,21 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 return self._json(500, {"error": "无法保存本会话的撤权设置"})
             return self._json(200 if revoked else 404, {"ok": revoked, "error": "" if revoked else "找不到该 Agent"})
+        if act == "guest/work/decision":
+            if not self._can_manage_collaboration():
+                return self._json(403, {"error": "该设备没有审批权限"})
+            allow = data.get("allow")
+            reference = data.get("reference", "")
+            if type(allow) is not bool or not isinstance(reference, str) or len(reference.encode()) > 7000:
+                return self._json(400, {"error": "请选择是否批准，提供的资料不能超过 7 KB"})
+            if allow and not self._can_expand_trust(data):
+                return self._json(403, {"approval_required": self._secure_device_channel(),
+                                        "error": "请在执行电脑确认，或通过 HTTPS 提供审批密钥"})
+            try:
+                r.decide_guest_work(str(data.get("id") or ""), allow, device, reference)
+            except ValueError as error:
+                return self._json(409, {"error": str(error)})
+            return self._json(200, {"ok": True})
         if act == "contact/share":
             if not self._is_host_owner():
                 return self._json(403, {"error": "请在运行 AnY 的电脑上确认外发"})
@@ -1852,9 +1913,11 @@ def _serve_core(srv, url, *, headless):
                 extra.owner_lifecycle = srv.owner_lifecycle
     agents.start_reaper()
     discovery.ensure_scanned(async_scan=True)
-    from . import detached_jobs
+    from . import cloud_host, detached_jobs
     detached_jobs.reset_shutdown()
     threading.Thread(target=detached_jobs.recover_all, args=(R.rooms,), daemon=True, name="detached-recover").start()
+    cloud_stop = threading.Event()
+    threading.Thread(target=cloud_host.monitor, args=(cloud_stop,), daemon=True, name="cloud-host-security").start()
     print("会议室已启动：" + url)
     if lan_url:
         print("同一局域网（同一个 WiFi）可扫码或打开：" + lan_url)
@@ -1870,6 +1933,7 @@ def _serve_core(srv, url, *, headless):
         if headless:
             _stop_runtime()
     finally:
+        cloud_stop.set()
         srv.server_close()
         for extra in (lan_srv, ts_srv):
             if extra is not None:

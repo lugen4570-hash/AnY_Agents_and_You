@@ -9,7 +9,7 @@
 </style>
 <link rel="stylesheet" href="/static/guest.css">
 <aside><h2 class="guest-brand"><img src="/static/logo-collaboration.svg" width="36" height="36" alt=""><span>AnY<small>Agents and You</small></span></h2><small>打开邀请，加入会话。</small><label class="key-label" for="key">邀请链接或联系人接入密钥</label><input id="key" type="password" placeholder="粘贴邀请链接或密钥" autocomplete="off"><button id="connect">加入会议室</button> <button id="logout">退出此设备</button><p id="identity"></p><div id="namePrompt" hidden><b>怎么称呼你？</b><p class="hint">只影响显示名称，不改变身份。</p><input id="guestName" maxlength="40" placeholder="访客" autocomplete="nickname"><button id="nameConfirm">继续加入</button></div><div id="list" aria-label="已受邀的会话"></div><p id="error" role="alert"></p></aside>
-<main><h2 id="title">选择一个会话</h2><p id="status">请向应用管理员索取联系人密钥。</p><p><a href="/enroll?recover=1">恢复我的主机访问</a></p><div id="feed" aria-live="polite"></div><form id="send"><textarea id="text" placeholder="输入消息…（Enter 发送，Shift+Enter 换行）" disabled></textarea><button id="submit" disabled>发送</button></form></main>
+<main><h2 id="title">选择一个会话</h2><p id="status">请向应用管理员索取联系人密钥。</p><p><a href="/enroll?recover=1">恢复我的主机访问</a></p><div id="feed" aria-live="polite"></div><label><input id="requestWork" type="checkbox" style="width:auto">申请隔离干活（需要指定一个 @Agent）</label><form id="send"><textarea id="text" placeholder="输入消息…（Enter 发送，Shift+Enter 换行）" disabled></textarea><button id="submit" disabled>发送</button></form></main>
 <script>
 let token='',rid='',since=0,generation=0,historyFrom=null,permission=false,busy=false,autoOpen=false,presetRoom='',pendingInvite='';
 const el=id=>document.getElementById(id);
@@ -207,7 +207,22 @@ el('text').onkeydown=e=>{
     else if(!el('submit').disabled&&el('send').onsubmit)el('send').onsubmit({preventDefault(){}});
   }
 };
-el('send').onsubmit=async e=>{e.preventDefault();const text=el('text').value.trim(),room=rid,gen=generation;if(!text||!permission)return;el('submit').disabled=true;try{const result=await request('/api/post',{room,text});if(gen===generation){el('text').value='';if(/@\S+/.test(text)&&!(result.dispatch_errors||[]).length)waitingReplyUntil=Date.now()+45000;await poll();el('error').textContent=(result.dispatch_errors||[]).map(item=>'@'+item.agent+' · '+item.reason).join('。')}}catch(e){el('error').textContent=e.message}finally{el('submit').disabled=!permission}};
+el('send').onsubmit=async e=>{
+  e.preventDefault();const text=el('text').value.trim(),room=rid,gen=generation;if(!text||!permission)return;
+  el('submit').disabled=true;
+  try{
+    if(el('requestWork').checked){
+      const targets=[...text.matchAll(/@([a-z][a-z0-9_-]{0,23})(?![a-z0-9_-])/g)];
+      if(targets.length!==1)throw Error('请在请求里写一个 @AgentID。');
+      await request('/api/external/work/request',{room,agent:targets[0][1],task:text});
+      if(gen===generation){el('text').value='';el('requestWork').checked=false;el('error').textContent='申请已提交，等待 Agent 所有人审批。';}
+      return;
+    }
+    const result=await request('/api/post',{room,text});
+    if(gen===generation){el('text').value='';if(/@\S+/.test(text)&&!(result.dispatch_errors||[]).length)waitingReplyUntil=Date.now()+45000;
+      await poll();el('error').textContent=(result.dispatch_errors||[]).map(item=>'@'+item.agent+' · '+item.reason).join('。');}
+  }catch(e){el('error').textContent=e.message}finally{el('submit').disabled=!permission;}
+};
 setInterval(poll,1500);setInterval(refresh,5000);
 setInterval(()=>{if(token)request('/api/external/hello',{client:'AnY 游客'}).catch(e=>{if(e.status===401){clear();el('list').replaceChildren();el('identity').textContent='';el('error').textContent='身份暂时无法验证或已被撤销，请检查连接或联系管理员。'}})},20000);
   // A remembered own-device credential can restore the HttpOnly cookie after
