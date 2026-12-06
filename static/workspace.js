@@ -1,6 +1,13 @@
 // Desktop bridge abstraction shared across browser, pywebview and Tauri 2 shells.
 const wsAlert=(m,o)=>typeof uiAlert==='function'?uiAlert(m,o):(alert(m),Promise.resolve());
 const wsConfirm=(m,o)=>typeof uiConfirm==='function'?uiConfirm(m,o):Promise.resolve(confirm(m));
+async function postWithDeviceApproval(path,body){
+  const result=await post(path,body);
+  if(!result[1]?.approval_required||typeof uiPrompt!=='function')return result;
+  const approval=await uiPrompt('输入在主机设备设置中生成的审批密钥。',{title:'确认外部 Agent 干活权限',inputType:'password'});
+  if(!approval)return [false,{error:'未提交审批密钥'}];
+  return post(path,{...body,approval_key:approval.trim()});
+}
 function createAnYDesktop(win){
   const target=win||(typeof window!=='undefined'?window:globalThis);
   const tauriInvoke=()=>{const t=target&&target.__TAURI_INTERNALS__;return t&&typeof t.invoke==='function'?t.invoke.bind(t):null;};
@@ -346,7 +353,7 @@ async function openNew(first,projectId){
     const body={title:document.getElementById('nTitle').value,announcement:document.getElementById('nAnn').value,project:pid,...(pid?{workspace:workspaceChoice?.value}:(wd?{workdir:wd}:{})),...readMemberPermissions(rows)};
     projectChoice.disabled=true;if(workspaceChoice)workspaceChoice.disabled=true;if(workdirInput)workdirInput.disabled=true;
     button.disabled=true;button.textContent='正在创建…';
-    try{const [ok,j]=await post('/api/rooms/new',body);if(!ok)return await wsAlert(j.error||'创建失败',{title:'创建失败'});if(document.getElementById('nOk')===button){hideModal();switchRoom(j.id)}pollRooms()}
+    try{const [ok,j]=await postWithDeviceApproval('/api/rooms/new',body);if(!ok)return await wsAlert(j.error||'创建失败',{title:'创建失败'});if(document.getElementById('nOk')===button){hideModal();switchRoom(j.id)}pollRooms()}
     finally{projectChoice.disabled=false;if(workspaceChoice&&pid)workspaceChoice.disabled=false;if(workdirInput)workdirInput.disabled=false;button.disabled=false;button.textContent='创建会话'}
   };
   document.getElementById('nTitle').focus();
@@ -356,7 +363,7 @@ function memberPermissionRow(a,selected,p,shared,editable=false){
   const memberStatus=(typeof agCat!=='undefined'&&agCat&&agCat.members&&agCat.members[a.id])||{};
   const externalConnected=Boolean(memberStatus.automatic||memberStatus.standby);
   const groups=human?HUMAN_ROOM_PERM_GROUPS:(external?PERM_GROUPS.filter(g=>g.id!=='work'):PERM_GROUPS);
-  const sharing=shared!==undefined&&a.http_protocol?'<label><input type="checkbox" data-guest-discussion'+(shared?' checked':'')+'><span>接受外部成员提问<small class="perm-sub">仅用可见对话，不读取电脑文件</small></span></label>':'';
+  const sharing=shared!==undefined&&agCat?.guest_runners?.[a.id]?'<label><input type="checkbox" data-guest-discussion'+(shared?' checked':'')+'><span>接受外部成员提问<small class="perm-sub">仅接收请求正文，在独立执行环境中回复</small></span></label>':'';
   const edit=editable?'<button type="button" data-contact-policy="'+esc(a.id)+'">'+(human?'调用与历史':'共享与工作区')+'</button>':'';
   const roleTag=human?'成员':(external?(externalConnected?'会外已连接':'会外接入 · 需先连接'):'AI 助手');
   const externalNote=external&&!externalConnected?'<p class="hint member-ext-note"'+(!selected?' hidden':'')+'>此成员在外部应用中运行，需先通过 MCP 或成员连接端建立连接，@ 它后才会自动回复。</p>':'';
@@ -401,7 +408,7 @@ async function openAgents(){
   const local=catalog?.local_workspace!==false;
   const canManage=local||catalog?.manage_collaboration===true;
   const rowHtml=a=>memberPermissionRow(a,ids.includes(a.id),perms[a.id]||a.default_permissions||{},
-    local&&!S?.agent_policies?.[a.id]?.accept_users?!!S?.guest_discussion?.[a.id]:undefined,local&&ids.includes(a.id));
+    canManage&&!S?.agent_policies?.[a.id]?.accept_users?!!S?.guest_discussion?.[a.id]:undefined,local&&ids.includes(a.id));
   const devices=local?(catalog?.owner_devices||[]).filter(device=>!device.personal):[];
   const devicePermissions=devices.length?'<h4>允许派活的配对设备</h4><p class="hint">勾选后，这台设备可在本会话派活和审批。</p><div class="perm-grid">'+devices.map(d=>'<label><input type="checkbox" data-dispatch-device="'+esc(d.id)+'"'+(S?.dispatch_devices?.includes(d.id)?' checked':'')+'>'+esc(d.label||d.id)+'</label>').join('')+'</div>':'';
   const bulkBar=canManage?'<div class="perm-bulk-bar"><button type="button" class="perm-bulk-btn" id="mMembersAll"></button><div class="perm-bulk-perms">'+PERM_GROUPS.map(g=>'<button type="button" class="perm-bulk-btn" data-perm-all="'+g.id+'"></button>').join('')+'</div></div>':'';
@@ -417,7 +424,7 @@ async function openAgents(){
   if(workspaceButton)workspaceButton.onclick=async()=>{
     const allow=!S?.remote_workspace;
     if(allow&&!await wsConfirm('允许已确认的个人设备在此目录派发写文件和运行命令的任务？',{title:'开放远程干活'}))return;
-    const [ok,result]=await post('/api/r/'+encodeURIComponent(rid)+'/remote-workspace',{allow});
+    const [ok,result]=await post('/api/r/'+encodeURIComponent(rid)+'/remote/workspace',{allow});
     if(!ok)return wsAlert(result.error||'保存失败',{title:'保存失败'});
     await loadState();
     if(RID===rid){workspaceButton.textContent=allow?'关闭当前目录的远程干活':'开放当前目录给个人设备干活';}
@@ -469,9 +476,16 @@ async function openAgents(){
   });
   syncBulk();
   document.getElementById('mSave').onclick=async()=>{
-    const body=readMemberPermissions(rows,local);
+    const body=readMemberPermissions(rows,!!mbox.querySelector('[data-guest-discussion]'));
+    if(body.guest_discussion){
+      for(const id of body.participants){
+        const existing=S?.guest_discussion?.[id];
+        const input=rows.find(row=>row.dataset.member===id)?.querySelector('[data-guest-discussion]');
+        if(existing&&!input&&agCat?.guest_runners?.[id])body.guest_discussion[id]=true;
+      }
+    }
     if(local)body.dispatch_devices=[...mbox.querySelectorAll('[data-dispatch-device]:checked')].map(input=>input.dataset.dispatchDevice);
-    const [ok,j]=await post('/api/r/'+encodeURIComponent(rid)+'/members',body);
+    const [ok,j]=await postWithDeviceApproval('/api/r/'+encodeURIComponent(rid)+'/members',body);
     if(!ok)return await wsAlert(j.error||'保存失败',{title:'保存失败'});await loadState();if(canBack)popModalBack();else hideModal();
   };
 }
@@ -488,18 +502,32 @@ function openContactPolicy(id){
   const human=contact.kind==='user',policy=(human?S.user_policies?.[id]:S.agent_policies?.[id])||{};
   const checks=human
     ? '<label>历史消息<select id="contactHistory"><option value="since_join">从加入时开始</option><option value="all_room"'+(policy.history_scope==='all_room'?' selected':'')+'>允许看本房可公开的历史</option></select></label>'
-      +contactPolicyChoices('call_agents','只允许调用下列 Agent',others.filter(a=>a.http_protocol),policy.call_agents)
-    : (contact.http_protocol?contactPolicyChoices('accept_users','只接受下列外部成员提问',humans,policy.accept_users):'')
+      +contactPolicyChoices('call_agents','只允许调用下列 Agent',others.filter(a=>agCat?.guest_runners?.[a.id]),policy.call_agents)
+    : (agCat?.guest_runners?.[id]?contactPolicyChoices('accept_users','只接受下列外部成员提问',humans,policy.accept_users):'')
       +'<label><input type="checkbox" id="policyHandoff"'+(policy.accept_handoff!==false?' checked':'')+'>接收其他 Agent 转派</label>'
       +contactPolicyChoices('accept_agents','只接收这些 Agent 的转派',others,policy.accept_agents)
       +contactPolicyChoices('handoff_targets','只允许转派给下列 Agent',others,policy.handoff_targets)
       +(!contact.http_protocol?'<h4>工作区</h4><p class="hint">'+esc(S.members?.[id]?.workdir||S.workdir||'')+'。如果当前执行端无法强制落实所选限制，任务会被拦下。</p><label><input type="checkbox" id="policyWorkspace"'+(policy.workspace?' checked':'')+'>为此工作区单独授权</label><div class="perm-grid">'+[['read','读取'],['write','写入'],['exec','执行命令']].map(([key,label])=>'<label><input type="checkbox" data-policy-workspace="'+key+'"'+(policy.workspace?.[key]?' checked':'')+'>'+label+'</label>').join('')+'</div>':'');
+  const runnerSettings=human?'':'<h4>隔离讨论执行端</h4><label>本机 Docker 镜像 ID<input id="guestRunnerImage" value="'+esc(agCat?.guest_runners?.[id]||'')+'" placeholder="sha256:…"></label><div class="btns"><button type="button" id="guestRunnerSave">保存执行端</button><button type="button" id="guestRunnerRevoke">停止本会话的外部讨论</button></div>';
   const revoke='<button id="contactPolicyRevoke" type="button">立即撤权</button>';
   const goBack=()=>typeof hasModalBack==='function'&&hasModalBack()?popModalBack():openAgents();
-  showModal('<div class="connection-heading"><button type="button" class="modal-back" id="contactPolicyTopBack">← 返回</button><h3>'+esc(contact.label||id)+'</h3><button type="button" id="contactPolicyClose" aria-label="关闭">×</button></div>'+checks+'<div class="btns">'+revoke+'<button id="contactPolicyBack">返回</button><button class="pri" id="contactPolicySave">保存授权</button></div>');
+  showModal('<div class="connection-heading"><button type="button" class="modal-back" id="contactPolicyTopBack">← 返回</button><h3>'+esc(contact.label||id)+'</h3><button type="button" id="contactPolicyClose" aria-label="关闭">×</button></div>'+checks+runnerSettings+'<div class="btns">'+revoke+'<button id="contactPolicyBack">返回</button><button class="pri" id="contactPolicySave">保存授权</button></div>');
   document.getElementById('contactPolicyClose').onclick=hideModal;
   document.getElementById('contactPolicyTopBack').onclick=goBack;
   document.getElementById('contactPolicyBack').onclick=goBack;
+  const saveRunner=document.getElementById('guestRunnerSave');
+  if(saveRunner)saveRunner.onclick=async()=>{
+    const image=document.getElementById('guestRunnerImage').value.trim();
+    const [ok,result]=await post('/api/agents/guest-runner',{id,image});
+    if(!ok)return wsAlert(result.error||'保存失败',{title:'保存失败'});
+    await refreshContacts();await loadState();openContactPolicy(id);
+  };
+  const revokeRunner=document.getElementById('guestRunnerRevoke');
+  if(revokeRunner)revokeRunner.onclick=async()=>{
+    const [ok,result]=await post('/api/r/'+encodeURIComponent(rid)+'/guest/discussion/revoke',{id});
+    if(!ok)return wsAlert(result.error||'撤权失败',{title:'撤权失败'});
+    await loadState();await goBack();
+  };
   const revokeButton=document.getElementById('contactPolicyRevoke');
   if(revokeButton)revokeButton.onclick=async()=>{
     const prompt=human?'撤销此用户在本会话的权限？':'撤销此 Agent 在本会话的权限，并停止它正在执行的任务？';

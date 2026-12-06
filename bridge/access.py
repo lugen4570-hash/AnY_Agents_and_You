@@ -8,7 +8,7 @@ import threading
 from dataclasses import asdict, dataclass, replace
 from typing import Any, cast
 
-from . import registry
+from . import devices, registry
 from .common import LOG_DIR, in_dir, read_json, write_json
 
 LOCK = threading.RLock()
@@ -26,6 +26,18 @@ class DispatchContext:
     ceiling: str = "discuss"
     trace: tuple[str, ...] = ()
     retry_device: str = ""
+    principal_id: str = ""
+
+    @classmethod
+    def from_speaker(cls, speaker: str, device: str = "", ceiling: str = "discuss") -> DispatchContext:
+        if speaker == "你":
+            return cls(speaker, speaker, device, ceiling, principal_id=devices.account()["id"])
+        return cls(speaker, speaker, device, "discuss", principal_id=speaker)
+
+    def is_owner(self) -> bool:
+        if self.principal_id:
+            return self.root == "你" and self.principal_id == devices.account()["id"]
+        return self.root == "你"  # Preserved for persisted tasks issued before principal IDs.
 
     def devices(self) -> tuple[str, ...]:
         return tuple(device for device in (self.device, self.retry_device) if device)
@@ -42,7 +54,7 @@ class DispatchContext:
     @classmethod
     def restore(cls, raw: dict[str, Any]) -> DispatchContext:
         return cls(raw["root"], raw["caller"], raw["device"], raw["ceiling"], tuple(raw["trace"]),
-                   raw.get("retry_device", ""))
+                   raw.get("retry_device", ""), raw.get("principal_id", ""))
 
 
 def human(pid: str) -> bool:
@@ -50,8 +62,8 @@ def human(pid: str) -> bool:
 
 
 def guest_model(pid: str) -> dict[str, Any] | None:
-    """能证明外部讨论不接触屋主私有上下文的联系人；当前没有剩余类型满足。"""
-    return None
+    from . import guest_runner
+    return guest_runner.configured(pid)
 
 
 def guest_call_error(room: Any, caller: str, target: str) -> str:
@@ -66,8 +78,11 @@ def guest_call_error(room: Any, caller: str, target: str) -> str:
         return "此 Agent 尚未开放外部成员讨论"
     from . import execution
     bound = execution.binding(room, target)
-    if guest_model(target) is None or bound["endpoint"] != "http" or bound["phase"] != "ready":
+    runner = guest_model(target)
+    if runner is None or bound["phase"] != "ready":
         return "此执行端暂不支持隔离的外部讨论"
+    if room.meta.get("guest_runner_grants", {}).get(target) != runner["image"]:
+        return "隔离执行实例已变更，请让 Agent 所有人重新确认共享"
     return ""
 
 
@@ -76,7 +91,8 @@ def can_dispatch(room: Any, context: DispatchContext, target: str) -> str:
         return "发起设备尚未获准在本会话派活，或其授权已收回"
     if human(target) or not allowed(room, target, "read") or not allowed(room, target, "post"):
         return "目标 Agent 未加入会话或没有回复权限"
-    if context.root != "你":
+    owner = context.is_owner()
+    if not owner:
         if not human(context.root):
             return "找不到授权本次任务的发起人"
         targets = room.meta.get("user_policies", {}).get(context.root, {}).get("call_agents")
@@ -95,11 +111,11 @@ def can_dispatch(room: Any, context: DispatchContext, target: str) -> str:
             return "来源 Agent 的转派范围没有包含目标"
         destination = policies.get(target, {})
         accepted_agents = destination.get("accept_agents")
-        if not destination.get("accept_handoff", context.root == "你") or (
+        if not destination.get("accept_handoff", owner) or (
                 accepted_agents is not None and context.caller not in accepted_agents):
             return "目标 Agent 未接受转派"
     cap = workspace_cap(room, target)
-    if cap is not None and guest_model(target) is None and not all(cap.values()):
+    if cap is not None and owner and not all(cap.values()):
         grant = room.meta["agent_policies"][target]["workspace"]
         if all(grant.get(action) for action in WORKSPACE_ACTIONS):
             return "授权的执行设备未连接或工作目录已变更"
@@ -134,7 +150,7 @@ def workspace_path_allowed(room: Any, target: str, action: str, path: str) -> bo
 
 
 def effective_mode(room: Any, context: DispatchContext, target: str, requested: str) -> str:
-    if context.root != "你" or context.ceiling != "work" or requested != "work":
+    if not context.is_owner() or context.ceiling != "work" or requested != "work":
         return "discuss"
     return cast(str, room.member_mode(target, "work"))
 
@@ -248,6 +264,8 @@ def credential(pid: str, revoke: bool = False) -> str:
         raise ValueError("联系人不存在或未启用")
     path = os.path.join(LOG_DIR, "contact_keys.json")
     with LOCK:
+        if not revoke and devices.worker_binding(pid):
+            raise ValueError("此 Agent 已绑定执行设备，请先撤销该设备")
         keys = read_json(path) or {}
         token = "" if revoke else secrets.token_urlsafe(32)
         keys.pop(pid, None)
@@ -255,6 +273,8 @@ def credential(pid: str, revoke: bool = False) -> str:
             keys[pid] = hashlib.sha256(token.encode()).hexdigest()
         os.makedirs(LOG_DIR, exist_ok=True)
         write_json(path, keys)
+        if token:
+            devices.release_worker_binding(pid)
         from . import connections
         connections.forget(pid)
     return token
@@ -269,7 +289,7 @@ def identify(token: str) -> str | None:
         for pid, saved in keys.items():
             if secrets.compare_digest(saved, digest):
                 spec = registry.get(pid)
-                return str(pid) if spec and spec["enabled"] else None
+                return str(pid) if spec and spec["enabled"] and devices.worker_digest(str(pid)) is None else None
     return None
 
 

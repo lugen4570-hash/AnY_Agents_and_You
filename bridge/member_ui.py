@@ -7,7 +7,7 @@ import threading
 from typing import Any
 
 from . import pal
-from .member import Client, LocalExecutor, configure_state
+from .member import Client, LocalExecutor, configure_state, parse_mounts, prepare_device, run_device
 
 
 def main():
@@ -33,6 +33,7 @@ def main():
         default_ws = Path.home()
     directory = tk.StringVar(value=str(default_ws))
     agent = tk.StringVar()
+    mounts = tk.StringVar()
     allow_work = tk.BooleanVar(value=False)
     controls: list[Any] = []
 
@@ -45,6 +46,7 @@ def main():
 
     field("AnY 服务地址（使用可达的 HTTPS 或私有网络地址）", server)
     field("此成员的接入密钥（在 AnY 桌面端「接入」中生成）", key, "•")
+    field("执行设备挂载（仅设备凭证使用，格式 联系人ID=本机AgentID，用逗号分隔）", mounts)
     def import_connection():
         path = filedialog.askopenfilename(title="导入 AnY 连接配置", filetypes=[("JSON", "*.json")])
         if path:
@@ -113,12 +115,21 @@ def main():
         if current["thread"] and current["thread"].is_alive():
             return
         try:
-            client = Client(server.get().strip(), key.get(), workdir=directory.get(), allow_work=allow_work.get(), emit=events.put)
-            executor = LocalExecutor(client, agent.get(), directory.get(), state)
+            if key.get().strip().startswith("worker_"):
+                mapping = parse_mounts(mounts.get().split(","))
+                runners, tool_server = prepare_device(server.get().strip(), key.get(), directory.get(),
+                                                     allow_work.get(), state, mapping, events.put)
+                clients = [client for client, _ in runners]
+                run_connection = lambda: run_device(runners, tool_server)
+            else:
+                client = Client(server.get().strip(), key.get(), workdir=directory.get(), allow_work=allow_work.get(), emit=events.put)
+                executor = LocalExecutor(client, agent.get(), directory.get(), state)
+                clients = [client]
+                run_connection = lambda: client.run(executor)
         except Exception as e:
             messagebox.showerror("无法连接", str(e))
             return
-        current["client"] = client
+        current["clients"] = clients
         for item in controls:
             item.configure(state="disabled")
         connect.configure(state="disabled")
@@ -127,7 +138,7 @@ def main():
 
         def run():
             try:
-                client.run(executor)
+                run_connection()
             except Exception:
                 events.put("连接端发生错误，请检查配置与网络后重新连接。")
             finally:
@@ -137,8 +148,9 @@ def main():
         current["thread"].start()
 
     def halt():
-        if current["client"]:
-            current["client"].stop()
+        if current.get("clients"):
+            for client in current["clients"]:
+                client.stop()
             state_label.set("正在停止成员连接和当前任务…")
 
     connect = ttk.Button(buttons, text="连接并开启自动响应", command=start)

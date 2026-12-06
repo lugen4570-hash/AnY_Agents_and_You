@@ -368,6 +368,48 @@ class Contacts(unittest.TestCase):
         self.assertIn("历史开放讨论的回复", visible)
         self.assertNotIn("本机 Agent 的私有输出", visible)
 
+    def test_guest_discussion_uses_only_the_request_and_discards_revoked_output(self):
+        from bridge import guest_runner
+        room = self.other
+        submitted = threading.Event()
+        finish = threading.Event()
+        observed = []
+
+        def isolated(_runner, question, cancelled):
+            observed.append(question)
+            submitted.set()
+            if "second" in question:
+                finish.wait(5)
+                observed.append(cancelled())
+                return "late discussion answer"
+            room.add_message("系统", "test worker answered", quiet=True)
+            return "guest discussion answer"
+
+        with (patch.object(guest_runner, "configured", return_value={"image": "test", "docker": "test"}),
+              patch.object(guest_runner, "discuss", side_effect=isolated), patch.object(R, "ai_caller") as native):
+            self.assertTrue(room.set_members(["alice", "bot"], {"alice": {"trigger": True}}, {"bot": True})[0])
+            room.add_message("你", "unrelated host context")
+            room.add_message("bot", "private native session output")
+            status, result = call("/api/post", {"room": room.id, "text": "@bot first question"}, self.key)
+            self.assertEqual((status, result["dispatch_errors"]), (200, []))
+            self.assertTrue(submitted.wait(5))
+            with room.turn_ready:
+                self.assertTrue(room.turn_ready.wait_for(lambda: not room.busy_for("bot"), 5))
+            self.assertEqual(observed, ["@bot first question"])
+            _, messages = call("/api/external/messages?room=" + quote(room.id), key=self.key)
+            self.assertIn("guest discussion answer", [message["text"] for message in messages["messages"]])
+            submitted.clear()
+            self.assertEqual(call("/api/post", {"room": room.id, "text": "@bot second question"}, self.key)[0], 200)
+            self.assertTrue(submitted.wait(5))
+            endpoint = "/api/r/" + quote(room.id) + "/guest/discussion/revoke"
+            self.assertEqual(call(endpoint, {"id": "bot"}, owner=True)[0], 200)
+            finish.set()
+            with room.turn_ready:
+                self.assertTrue(room.turn_ready.wait_for(lambda: not room.busy_for("bot"), 5))
+            self.assertTrue(observed[-1])
+            self.assertNotIn("late discussion answer", [message["text"] for message in room.messages])
+            native.assert_not_called()
+
     def test_share_publishes_only_selected_parts_to_selected_user(self):
         registry.save_agent({"id": "ben", "kind": "user", "driver": "external", "enabled": True})
         try:

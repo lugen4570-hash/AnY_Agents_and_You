@@ -467,6 +467,17 @@ class DeviceHTTP(unittest.TestCase):
             self.assertEqual(call(path, {}, token=legacy_token)[0], 403)
         self.assertEqual(call("/api/invites", {"room": room.id}, token=token)[0], 200)
         self.assertEqual(call("/api/projects/new", {"name": "remote", "workdir": DATA}, token=token)[0], 403)
+        workspace = f"/api/r/{quote(room.id)}/remote/workspace"
+        self.assertFalse(devices.dispatch_work_allowed((phone["id"],), room.workdir()))
+        self.assertEqual(call(workspace, {"allow": True}, token=token)[0], 403)
+        self.assertEqual(call(workspace, {"allow": True}, token=web.RT_TOKEN)[0], 200)
+        self.assertTrue(devices.dispatch_work_allowed((phone["id"],), room.workdir()))
+        self.assertEqual(call(workspace, {"allow": False}, token=web.RT_TOKEN)[0], 200)
+        self.assertFalse(devices.dispatch_work_allowed((phone["id"],), room.workdir()))
+        self.assertEqual(call("/api/devices/config", {"id": phone["id"], "read_only": True}, token=web.RT_TOKEN)[0], 200)
+        self.assertEqual(call("/api/rooms", token=token)[0], 200)
+        self.assertEqual(call(f"/api/r/{quote(room.id)}/send", {"text": "read-only"}, token=token)[0], 403)
+        self.assertEqual(call("/api/devices/config", {"id": phone["id"], "read_only": False}, token=web.RT_TOKEN)[0], 200)
         self.assertEqual(call("/api/devices/revoke", {"id": legacy["id"]}, token=token)[0], 200)
         _, body, _ = call("/api/devices/management-keys", {}, token=web.RT_TOKEN)
         keys = body_json(body)
@@ -482,6 +493,52 @@ class DeviceHTTP(unittest.TestCase):
         self.assertEqual(call("/api/devices/resume", {}, token=recovered)[0], 403)
         self.assertEqual(call("/api/devices/resume", {}, token=web.RT_TOKEN)[0], 200)
         self.assertEqual(call(mode, {"mode": "work"}, token=recovered)[0], 200)
+
+    def test_execution_device_credential_mounts_only_its_assigned_agents(self):
+        for pid in ("mount-a", "mount-b", "mount-other"):
+            self.assertTrue(registry.save_agent({"id": pid, "driver": "external", "enabled": True})[0])
+            self.addCleanup(registry.remove_agent, pid)
+        from bridge import access
+        old_key = access.credential("mount-a")
+        payload = {"label": "Laptop", "agents": ["mount-a", "mount-b"]}
+        status, body, _ = call("/api/devices/workers/create", payload, token=web.RT_TOKEN)
+        self.assertEqual(status, 200, body)
+        device = body_json(body)
+        self.assertIsNone(access.identify(old_key))
+        self.assertEqual(call("/api/rooms", token=device["token"])[0], 403)
+        prefix = "/api/external/member/"
+        headers = {"Authorization": "Bearer " + device["token"]}
+        instances = []
+        for pid in ("mount-a", "mount-b"):
+            status, body, _ = call(prefix + "connect", {"member": pid, "worker": pid, "allow_work": False}, headers=headers)
+            self.assertEqual(status, 200, body)
+            instance = body_json(body)["execution_instance"]
+            self.assertTrue(instance.startswith(device["id"] + "_"))
+            instances.append(instance)
+        self.assertNotEqual(*instances)
+        self.assertEqual(call(prefix + "connect", {"member": "mount-other", "worker": "other"}, headers=headers)[0], 401)
+        self.assertEqual(call("/api/devices/workers/revoke", {"id": device["id"]}, token=web.RT_TOKEN)[0], 200)
+        self.assertEqual(call(prefix + "receive", {"member": "mount-a", "worker": "mount-a", "timeout": 0}, headers=headers)[0], 401)
+        self.assertIsNone(access.identify(old_key))
+        replacement = access.credential("mount-a")
+        self.assertEqual(access.identify(replacement), "mount-a")
+        self.assertIsNone(access.identify(old_key))
+
+    def test_trusted_phone_can_confirm_over_secure_channel_with_separate_key(self):
+        phone, _ = self.make_personal_device()
+        _, body, _ = call("/api/devices/management-keys", {}, token=web.RT_TOKEN)
+        keys = body_json(body)
+        _, body, _ = call("/api/devices/code", {"personal": True}, token=phone)
+        issued = body_json(body)
+        _, body, _ = call("/api/devices/enroll", {"code": issued["code"]})
+        pending = body_json(body)
+        approve = {"id": issued["id"], "check": pending["check"]}
+        https_proxy = {"X-Forwarded-For": "192.0.2.17", "X-Forwarded-Proto": "https"}
+        self.assertEqual(call("/api/devices/approve", approve, token=phone, headers=https_proxy)[0], 403)
+        approve["approval_key"] = keys["approval"]
+        self.assertEqual(call("/api/devices/approve", approve, token=phone)[0], 403)
+        self.assertEqual(call("/api/devices/approve", approve, token=phone, headers=https_proxy)[0], 200)
+        self.assertEqual(call("/api/rooms", token=pending["token"])[0], 200)
 
     def test_configure_device_label_default_dispatch_and_rooms(self):
         token, device, _ = self.make_device("旧手机")

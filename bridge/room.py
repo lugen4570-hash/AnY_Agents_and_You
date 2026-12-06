@@ -994,6 +994,14 @@ class Room:
             }
             shared = self.meta.get("guest_discussion", {}) if guest_discussion is None else guest_discussion
             self.meta["guest_discussion"] = {pid: True for pid in want if shared.get(pid) and access.guest_model(pid)}
+            grants = self.meta.setdefault("guest_runner_grants", {})
+            if guest_discussion is not None:
+                for pid in want:
+                    runner = access.guest_model(pid) if shared.get(pid) else None
+                    if runner:
+                        grants[pid] = runner["image"]
+                    elif pid not in self.meta.get("agent_policies", {}) or "accept_users" not in self.meta["agent_policies"][pid]:
+                        grants.pop(pid, None)
             if dispatch_devices is not None:
                 self.meta["dispatch_devices"] = list(dispatch_devices)
             self.meta["tools"] = {a: self.meta["tools"].get(a) or agents.default_tools(a) for a in AIS}
@@ -1117,6 +1125,32 @@ class Room:
         self.add_message("系统", "已撤销 @%s 的本会话授权" % pid)
         return True
 
+    def revoke_guest_discussion(self, pid):
+        with self.lock:
+            if pid not in self.ais or access.human(pid):
+                return False
+            previous = copy.deepcopy(self.meta)
+            self.meta.setdefault("guest_discussion", {}).pop(pid, None)
+            self.meta.setdefault("guest_runner_grants", {}).pop(pid, None)
+            policy = self.meta.get("agent_policies", {}).get(pid, {})
+            if "accept_users" in policy:
+                policy["accept_users"] = []
+            try:
+                self.save_meta()
+            except OSError:
+                self.meta = previous
+                raise
+
+            def keep(job):
+                return job[0] != pid or not access.human(job[3].root)
+
+            self.pending[:] = [job for job in self.pending if keep(job)]
+            self._retain_queued_replies(keep)
+            context = self.turn_dispatch.get(pid)
+            if context and access.human(context.root):
+                self.state["stopped"].add(pid)
+            return True
+
     def revoke_dispatch_device(self, device_id):
         with self.turn_ready:
             running = [ai for ai, context in self.turn_dispatch.items() if device_id in context.devices()]
@@ -1151,13 +1185,20 @@ class Room:
         if not allowed:
             self.revoke_dispatch_device(device_id)
 
-    def set_contact_policies(self, users, agent_policies):
+    def set_contact_policies(self, users, agent_policies, confirm_agent=""):
         with self.lock:
             if self.closed or self.busy_for():
                 raise ValueError("请先结束正在执行的任务，再调整共享权限")
             users, agent_policies = access.normalize_policies(self, users, agent_policies)
             previous = copy.deepcopy(self.meta)
             self.meta.update(user_policies=users, agent_policies=agent_policies)
+            grants = self.meta.setdefault("guest_runner_grants", {})
+            for pid, policy in agent_policies.items():
+                if pid != confirm_agent and policy.get("accept_users") == previous.get("agent_policies", {}).get(pid, {}).get("accept_users"):
+                    continue
+                runner = access.guest_model(pid) if policy.get("accept_users") else None
+                if runner:
+                    grants[pid] = runner["image"]
             try:
                 self.save_meta()
             except OSError:
@@ -1171,7 +1212,7 @@ class Room:
             users = copy.deepcopy(self.meta.get("user_policies", {}))
             agents = copy.deepcopy(self.meta.get("agent_policies", {}))
             (users if access.human(pid) else agents)[pid] = policy
-            self.set_contact_policies(users, agents)
+            self.set_contact_policies(users, agents, "" if access.human(pid) else pid)
 
     def reset_session(self, ai):
         with self.lock:
@@ -1639,8 +1680,7 @@ class Room:
         else:
             return None
         root = post.get("speaker", "你")
-        return access.DispatchContext(root, root, post.get("dispatch_device", ""),
-                                      (ceiling or self.mode()) if root == "你" else "discuss")
+        return access.DispatchContext.from_speaker(root, post.get("dispatch_device", ""), ceiling or self.mode())
 
     def enqueue(self, ai, user=False, source=None, dispatch=None):
         """排上一个 AI 的回复。已排上还没开始的不重复排（它开始时才取增量，自然会看到新消息）。
@@ -1829,6 +1869,34 @@ class Room:
     def device_can_dispatch(self, device_id):
         return devices.can_dispatch(device_id, self.id, device_id in self.meta.get("dispatch_devices", []))
 
+    def _guest_discussion(self, ai, source, context):
+        from . import guest_runner
+
+        def cancelled():
+            with self.lock:
+                return (self.closed or self.turn_recalled(ai) or ai in self.state["stopped"]
+                        or bool(access.can_dispatch(self, context, ai))
+                        or access.guest_model(ai) != runner)
+
+        with self.lock:
+            runner = access.guest_model(ai)
+            if (type(source) is not int or not 0 <= source < len(self.messages)
+                    or self.messages[source]["speaker"] != context.root or cancelled()):
+                return
+            question = str(self.messages[source]["text"])
+        try:
+            reply = guest_runner.discuss(runner, question, cancelled)
+        except OSError:
+            reply = ""
+        with self.lock:
+            if cancelled():
+                return
+            if reply:
+                self.add_message(ai, reply, origin="guest-discussion", source=source)
+            else:
+                self.add_message(ai, "隔离讨论未收到回复。请联系 Agent 所有人检查执行端。",
+                                 origin="guest-discussion", source=source)
+
     def process_job(self, ai, tag, user=False, *, debate_prompt=None, debate_summary=False, debate_defer=False, job=None, source=None, dispatch=None):
         """叫一次 AI。整个过程持有这个 AI 自己的锁（同一个 AI 永远串行）；增量在拿到锁之后才取快照。"""
         with self.ai_lock(ai):
@@ -1858,13 +1926,16 @@ class Room:
                     self.system_note("@%s：请在执行电脑确认开放此工作目录的远程干活权限" % ai)
                     return
                 context = context.limited(mode)
-                if not user and not debate_prompt and self.meta.get(ai + "_session") and not self.delta_for(ai)[0]:
+                if context.is_owner() and not user and not debate_prompt and self.meta.get(ai + "_session") and not self.delta_for(ai)[0]:
                     return   # AI 之间的对话排到它时，该看的它已经看过了，不白叫
                 self.state["running"].append(ai)
                 self.turn_sources[ai] = source
                 self.turn_dispatch[ai] = context
                 self.live[ai] = {"text": "", "time": "", "since": time.time()}
             try:
+                if not context.is_owner():
+                    self._guest_discussion(ai, source, context)
+                    return
                 if forced and mode == "work":
                     self.live[ai]["forced_work"] = True
                 wd = self.workdir()
@@ -1996,13 +2067,14 @@ class Room:
                 if pre is not None:
                     self.record_step(ai, pre, edits, t0, time.time())
             finally:
-                with self.lock:
+                with self.turn_ready:
                     if ai in self.state["running"]:
                         self.state["running"].remove(ai)
                     self.turn_sources.pop(ai, None)
                     self.turn_dispatch.pop(ai, None)
                     self.state["stopped"].discard(ai)
                     self.live.pop(ai, None)
+                    self.turn_ready.notify_all()
                 guard.release_turn((self.id, ai))
 
     # ---------- 压缩 ----------
@@ -2010,7 +2082,7 @@ class Room:
         spec = registry.get(ai) or {}
         if spec.get("kind") == "user":
             return False, "%s 是人工联系人，不用压" % ai
-        if error := access.can_dispatch(self, access.DispatchContext("你", "你"), ai):
+        if error := access.can_dispatch(self, access.DispatchContext.from_speaker("你"), ai):
             return False, error
         bound = execution.binding(self, ai)
         if bound["endpoint"] == "desktop" or bound["phase"] != "ready":
@@ -2214,7 +2286,7 @@ class Room:
             others = [a for a in self.ais if a != target]
             not_for = others[0] if len(others) == 1 else (others if others else None)
             self.add_message("系统", self.wrapup_text(target), not_for=not_for)
-            self.enqueue(target, user=True, dispatch=access.DispatchContext("你", "你", device, "work"))
+            self.enqueue(target, user=True, dispatch=access.DispatchContext.from_speaker("你", device, "work"))
         return True, ""
 
     # ---------- 停 ----------
@@ -2289,7 +2361,7 @@ class Room:
         """返回 (ok, 错误或提示)。"""
         if ai not in self.ais:
             return False, "未知 AI"
-        if on and (error := access.can_dispatch(self, access.DispatchContext("你", "你"), ai)):
+        if on and (error := access.can_dispatch(self, access.DispatchContext.from_speaker("你"), ai)):
             return False, error
         with self.lock:
             if on == self.meta["handed_off"][ai]:
@@ -2849,7 +2921,7 @@ def remove_contact(pid):
                     continue
                 new = copy.deepcopy(old)
                 new["participants"] = [member for member in old["participants"] if member != pid]
-                for key in ("permissions", "execution", "instruction_seen"):
+                for key in ("permissions", "execution", "instruction_seen", "guest_discussion", "agent_policies", "user_policies"):
                     if isinstance(new.get(key), dict):
                         new[key].pop(pid, None)
                 updates.append((path, old, new, loaded))
@@ -2864,6 +2936,7 @@ def remove_contact(pid):
             for path, old, new, loaded in updates:
                 write_json(path, new)
                 written.append((path, old))
+            devices.forget_agent_binding(pid)
             ok, message = registry.remove_agent(pid)
             if not ok:
                 for path, old in reversed(written):

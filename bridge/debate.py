@@ -152,7 +152,7 @@ def _blind_turn_prompt(state, rounds):
 def run(room):
     state = room.meta["debate"]
     device = state.get("device", "")
-    context = access.DispatchContext("你", "你", device) if device else None
+    context = access.DispatchContext.from_speaker("你", device) if device else None
     dispatch = {"dispatch": context} if context else {}
     status = "failed"
     try:

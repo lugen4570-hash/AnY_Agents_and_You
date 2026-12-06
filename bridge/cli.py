@@ -137,12 +137,65 @@ def _run_cli_update(*, check_only: bool, as_json: bool) -> int:
     return 1 if result["state"] == "error" else 0
 
 
+def _add_device_commands(commands):
+    device = commands.add_parser("device", help="管理这台 AnY 主机的配对设备和执行权限")
+    actions = device.add_subparsers(dest="device_action", required=True)
+    actions.add_parser("list", help="列出主机连接与执行设备").set_defaults(endpoint="", fields=())
+    pair = actions.add_parser("pair", help="生成一次性个人设备配对链接")
+    pair.add_argument("base", help="新设备可以访问的 AnY 地址")
+    pair.add_argument("--label", default="个人设备")
+    pair.set_defaults(endpoint="/code", fields=("base", "label", "personal"), personal=True)
+    status = actions.add_parser("pair-status", help="查询配对请求状态")
+    status.add_argument("id")
+    approve = actions.add_parser("approve", help="确认新设备显示的六位验证码")
+    approve.add_argument("id")
+    approve.add_argument("check")
+    approve.set_defaults(endpoint="/approve", fields=("id", "check"))
+    revoke = actions.add_parser("revoke", help="撤销已配对设备")
+    revoke.add_argument("id")
+    revoke.set_defaults(endpoint="/revoke", fields=("id",))
+    actions.add_parser("pause", help="暂停远程派活").set_defaults(endpoint="/pause", fields=())
+    actions.add_parser("resume", help="在执行电脑恢复远程派活").set_defaults(endpoint="/resume", fields=())
+    actions.add_parser("management-keys", help="生成或轮换审批和恢复密钥").set_defaults(endpoint="/management-keys", fields=())
+    workspace = actions.add_parser("workspace", help="开放或收回指定会话工作目录的远程干活权限")
+    workspace.add_argument("room")
+    workspace.add_argument("decision", choices=("allow", "deny"))
+    worker = actions.add_parser("worker-create", help="为多个外部 Agent 生成同一份执行设备凭证")
+    worker.add_argument("label")
+    worker.add_argument("agents", nargs="+")
+    worker.set_defaults(endpoint="/workers/create", fields=("label", "agents"))
+    worker_revoke = actions.add_parser("worker-revoke", help="撤销执行设备及其挂载的 Agent")
+    worker_revoke.add_argument("id")
+    worker_revoke.set_defaults(endpoint="/workers/revoke", fields=("id",))
+    runner = actions.add_parser("guest-runner", help="设置隔离讨论镜像，传空字符串停用")
+    runner.add_argument("id")
+    runner.add_argument("image")
+
+
+def _run_device(client, args):
+    if args.device_action == "list":
+        return client.call("/api/devices")
+    if args.device_action == "pair-status":
+        return client.call("/api/devices/code/status?id=" + quote(args.id, safe=""))
+    if args.device_action == "workspace":
+        return client.call(room_path(args.room, "remote/workspace"), {"allow": args.decision == "allow"})
+    if args.device_action == "guest-runner":
+        return client.call("/api/agents/guest-runner", {"id": args.id, "image": args.image})
+    return client.call("/api/devices" + args.endpoint, {key: getattr(args, key) for key in args.fields})
+
+
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] == "member":
+        from .member import main as run_member
+        return run_member(argv[1:] or ["--help"])
     parser = argparse.ArgumentParser(prog="any", description="AnY 终端客户端")
     parser.add_argument("--version", action="version", version=f"AnY CLI {CLI_VERSION}")
     parser.add_argument("--port", type=port_number, default=os.environ.get("ROUNDTABLE_PORT", "8765"),
                         help="本机后台端口（默认 8765 或 ROUNDTABLE_PORT）")
     commands = parser.add_subparsers(dest="command")
+    _add_device_commands(commands)
+    commands.add_parser("member", help="连接到远程 AnY 主机，可使用 --mount 挂载多个 Agent")
     meeting = commands.add_parser("open", help="打开终端界面，可指定会话")
     meeting.add_argument("room", nargs="?", help="会话 ID")
     commands.add_parser("serve", help="从源码启动后台，不打开网页")
@@ -192,7 +245,9 @@ def main(argv=None):
             from .cli_account import run_account
 
             return run_account(client, args)
-        if args.command == "rooms":
+        if args.command == "device":
+            result = _run_device(client, args)
+        elif args.command == "rooms":
             result = client.call("/api/rooms")
         elif args.command == "messages":
             if args.since < 0:

@@ -40,6 +40,17 @@ python3 -m bridge.member --server https://你的会议室地址 --agent codex --
 
 Windows：先设置 `$env:AI_BRIDGE_TOKEN`，然后使用 `AIBridge.exe member ...` 或 `python -m bridge.member ...`。密钥不放到命令行参数中。
 
+### 一台执行设备挂载多个 Agent
+
+在主机端「个人设置 → 接入新设备 → 执行设备与 Agent」选择已建好的外部 Agent 联系人，生成执行设备凭证。连接端窗口使用这份凭证，在「执行设备挂载」填写 `会议联系人ID=本机AgentID`，多个映射用逗号分隔。CLI 使用同一份 `AI_BRIDGE_TOKEN`，可重复指定 `--mount`。
+
+```bash
+python -m bridge.member --server https://你的会议室地址 --workdir /你的项目 \
+  --mount remote-codex=codex --mount remote-claude=claude
+```
+
+所有挂载使用连接端选定的本机目录。执行电脑仍需自行开启「允许在本机干活」或指定 `--allow-work`。在主机端撤销设备会统一停用这份凭证及其全部挂载。
+
 ## 边界
 
 - 网络需要能访问会议室服务；可以继续使用 Tailscale。没有自动打洞、中继或免组网功能，不会开放本机执行端的入站端口。

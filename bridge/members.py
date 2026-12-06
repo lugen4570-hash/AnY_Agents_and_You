@@ -14,7 +14,7 @@ import threading
 import time
 from typing import Any, Collection
 
-from . import access, conn_settings, registry
+from . import access, conn_settings, devices, registry
 from .common import LOG_DIR, read_json, write_json, timeout_for
 
 WORKER_TTL = 60   # 仅作默认值；实际按 conn_settings 的 offline_after（可按联系人设置）
@@ -45,9 +45,29 @@ def fingerprint(key: str) -> str:
 
 
 def current_digest(pid: str) -> str | None:
+    assigned = devices.worker_digest(pid)
+    if assigned is not None:
+        return assigned or None
     with access.LOCK:
         val = (read_json(os.path.join(LOG_DIR, "contact_keys.json")) or {}).get(pid)
         return str(val) if isinstance(val, str) else None
+
+
+def authenticated_member(key: str, data: dict[str, Any]) -> str | None:
+    if key.startswith("worker_"):
+        pid = str(data.get("member") or "")
+        spec = registry.get(pid)
+        if (spec and spec["enabled"] and spec["driver"] == "external" and spec["kind"] != "user"
+                and not data.get("room") and data.get("transport") in (None, "connector")
+                and devices.verify_worker(key, pid)):
+            return pid
+        return None
+    return access.identify(key)
+
+
+def _key_is_current(pid: str, key: str) -> bool:
+    digest = current_digest(pid)
+    return bool(digest and secrets.compare_digest(digest, fingerprint(key)))
 
 
 class Broker:
@@ -163,6 +183,7 @@ class Broker:
                 raise MemberError(str(error), 409) from error
         cfg = conn_settings.member_config(pid)
         return {"ok": True, "member": pid, "protocol": 1, "heartbeat_interval": cfg["heartbeat_interval"],
+                "execution_instance": worker,
                 "settings": cfg, "settings_rev": cfg["rev"], **registration}
 
     def status(self, pid: str, room: str | None = None) -> dict[str, Any]:
@@ -301,7 +322,7 @@ class Broker:
         scope = str(data.get("room") or "")
         worker_id = str(data.get("worker") or "")
         while True:
-            if access.identify(key) != pid:
+            if not _key_is_current(pid, key):
                 raise MemberError("接入密钥已失效", 401)
             with self.condition:
                 if pid in self.standby_stopped:
@@ -578,8 +599,16 @@ broker = Broker()
 
 
 def handle(pid: str, key: str, action: str, data: dict[str, Any]) -> dict[str, Any]:
-    if access.identify(key) != pid:
+    if not _key_is_current(pid, key):
         raise MemberError("接入密钥无效", 401)
+    if key.startswith("worker_"):
+        device = devices.verify_worker(key, pid)
+        if not device or data.get("room") or action in {"standby", "release"}:
+            raise MemberError("设备凭证仅允许领取已绑定成员的任务", 403)
+        worker = str(data.get("worker") or "")
+        if not ID.fullmatch(worker) or len(worker) > 40:
+            raise MemberError("设备执行实例标识无效", 400)
+        data = dict(data, worker=device["id"] + "_" + worker, device=device["label"], transport="connector")
     if action == "connect":
         return broker.register(pid, key, data)
     if action == "receive":

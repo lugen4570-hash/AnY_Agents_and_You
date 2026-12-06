@@ -74,7 +74,7 @@ def public(row):
             "created": int(row.get("created") or 0), "last_seen": int(row.get("last_seen") or 0),
             "expires_at": _expires_at(row),
             "default_dispatch": bool(row.get("default_dispatch")),
-            "personal": row.get("personal") is True}
+            "personal": row.get("personal") is True, "read_only": row.get("read_only") is True}
 
 
 def account():
@@ -96,6 +96,101 @@ def host_identity():
             device_id = "host_" + secrets.token_hex(12)
             _save("devices.json", {"host_id": device_id})
         return {"owner_id": account()["id"], "device_id": device_id}
+
+
+def create_worker_device(label, agents):
+    with LOCK:
+        state = _state()
+        rows = list(state.get("workers", []))
+        if any(not row.get("revoked") and set(agents).intersection(row["agents"]) for row in rows):
+            raise DeviceError(409, "至少一个 Agent 已绑定执行设备，请先撤销原绑定")
+        token = "worker_" + secrets.token_urlsafe(32)
+        row = {"id": "worker_" + secrets.token_hex(12), "label": _clean(label, "执行设备"),
+               "secret_hash": _digest(token), "agents": list(agents), "revoked": False}
+        _save("devices.json", {"workers": [*rows, row]})
+        return {**_public_worker(row), "token": token}
+
+
+def _public_worker(row):
+    return {key: row[key] for key in ("id", "label", "agents")}
+
+
+def worker_devices():
+    with LOCK:
+        return [_public_worker(row) for row in _state().get("workers", []) if not row.get("revoked")]
+
+
+def discussion_image(pid):
+    with LOCK:
+        return _state().get("discussion_images", {}).get(pid, "")
+
+
+def set_discussion_image(pid, image):
+    with LOCK:
+        images = dict(_state().get("discussion_images", {}))
+        if image:
+            images[pid] = image
+        else:
+            images.pop(pid, None)
+        _save("devices.json", {"discussion_images": images})
+
+
+def verify_worker(token, agent):
+    if not token.startswith("worker_"):
+        return None
+    with LOCK:
+        digest = _digest(token)
+        for row in _state().get("workers", []):
+            if not row.get("revoked") and agent in row["agents"] and secrets.compare_digest(row["secret_hash"], digest):
+                return _public_worker(row)
+    return None
+
+
+def worker_digest(agent):
+    with LOCK:
+        rows = [row for row in _state().get("workers", []) if agent in row["agents"]]
+        if rows:
+            return next((row["secret_hash"] for row in reversed(rows) if not row.get("revoked")), "")
+        return None
+
+
+def worker_binding(agent):
+    with LOCK:
+        return next((_public_worker(row) for row in _state().get("workers", [])
+                     if not row.get("revoked") and agent in row["agents"]), None)
+
+
+def release_worker_binding(agent):
+    with LOCK:
+        rows = _state().get("workers", [])
+        if any(not row.get("revoked") and agent in row["agents"] for row in rows):
+            raise ValueError("此 Agent 已绑定执行设备，请先撤销该设备")
+        if any(agent in row["agents"] for row in rows):
+            detached = [{**row, "agents": [pid for pid in row["agents"] if pid != agent]} for row in rows]
+            _save("devices.json", {"workers": [row for row in detached if row["agents"]]})
+
+
+def revoke_worker_device(device_id):
+    with LOCK:
+        rows = _state().get("workers", [])
+        row = next((row for row in rows if row["id"] == device_id and not row.get("revoked")), None)
+        if row is None:
+            raise DeviceError(404, "找不到执行设备")
+        row["revoked"] = True
+        _save("devices.json", {"workers": rows})
+        return row["agents"]
+
+
+def forget_agent_binding(pid):
+    with LOCK:
+        state = _state()
+        rows = state.get("workers", [])
+        updated = [{**row, "agents": [agent for agent in row["agents"] if agent != pid]} for row in rows]
+        images = dict(state.get("discussion_images", {}))
+        old_image = images.pop(pid, None)
+        if updated != rows or old_image is not None:
+            _save("devices.json", {"workers": [row for row in updated if row["agents"]],
+                                   "discussion_images": images})
 
 
 def create_code(label="新设备", ttl=CODE_TTL, default_dispatch=False, *, personal=False):
@@ -262,9 +357,13 @@ def recover(key, label):
         row = {"id": "dev_" + secrets.token_hex(12), "secret_hash": _digest(token),
                "label": _clean(label, "恢复设备"), "account_id": account()["id"], "personal": True,
                "created": now, "last_seen": now, "expires_at": now + DEVICE_TTL, "default_dispatch": True}
-        _save("devices.json", {"devices": [*rows, row], "recovery_hash": None, "approval_hash": None,
+        workers = state.get("workers", [])
+        revoked_agents = {pid for worker in workers if not worker.get("revoked") for pid in worker["agents"]}
+        for worker in workers:
+            worker["revoked"] = True
+        _save("devices.json", {"devices": [*rows, row], "workers": workers, "recovery_hash": None, "approval_hash": None,
                                "generation": state.get("generation", 0) + 1, "dispatch_frozen": True})
-        return token, public(row), revoked
+        return token, public(row), revoked, revoked_agents
 
 
 def set_dispatch_frozen(frozen):
@@ -352,7 +451,7 @@ def can_dispatch(device_id, room_id, explicitly_allowed):
         if dispatch_frozen():
             return False
         row = next((item for item in _devices() if item["id"] == device_id), None)
-        if row is None or not _active(row, time.time()):
+        if row is None or row.get("read_only") or not _active(row, time.time()):
             return False
         if row.get("personal") is True:
             scope = row.get("dispatch_scope")
@@ -366,10 +465,10 @@ def default_dispatch_ids():
     with LOCK:
         now = time.time()
         return [str(row.get("id") or "") for row in _devices()
-                if row.get("id") and _active(row, now) and row.get("default_dispatch")]
+                if row.get("id") and _active(row, now) and row.get("default_dispatch") and not row.get("read_only")]
 
 
-def configure(device_id, *, label=None, default_dispatch=None, dispatch_rooms=None, restrict=False):
+def configure(device_id, *, label=None, default_dispatch=None, dispatch_rooms=None, restrict=False, read_only=None):
     """Update a paired device's display label or default dispatch policy."""
     with LOCK:
         rows = _devices()
@@ -383,6 +482,8 @@ def configure(device_id, *, label=None, default_dispatch=None, dispatch_rooms=No
             row["label"] = cleaned
         if default_dispatch is not None:
             row["default_dispatch"] = bool(default_dispatch)
+        if read_only is not None:
+            row["read_only"] = read_only
         if row.get("personal") is True:
             if restrict:
                 row["requires_workspace_grant"] = True

@@ -54,6 +54,15 @@ class CojamCliTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)["messages"], [])
 
+    def test_device_pair_command_uses_host_confirmation(self):
+        result = self.command("device", "pair", "https://host.example")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        code = json.loads(result.stdout)
+        self.assertIn("https://host.example/enroll#code=", code["url"])
+        result = self.command("device", "pair-status", code["id"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), {"used": False, "expired": False})
+
     @unittest.skipUnless(importlib.util.find_spec("textual"), "install the cli extra to test the terminal UI")
     def test_backend_start_failure_does_not_open_terminal(self):
         with (patch("bridge.cli_autostart.ensure_backend", side_effect=CliError("后台启动失败")),

@@ -52,7 +52,7 @@ def connection_problem(error):
 
 
 class Client:
-    def __init__(self, server, key, worker=None, device=None, workdir="", allow_work=False, emit=print):
+    def __init__(self, server, key, worker=None, device=None, workdir="", allow_work=False, emit=print, member=""):
         url = urllib.parse.urlsplit(server)
         if url.scheme not in ("http", "https") or not url.hostname or url.username or url.password or url.query or url.fragment or url.path not in ("", "/"):
             raise ValueError("请填写会议室根地址，例如 https://bridge.example.com")
@@ -60,6 +60,8 @@ class Client:
             raise ValueError("请填写成员接入密钥")
         self.server, self.key = server.rstrip("/"), key.strip()
         self.worker, self.device = worker or uuid.uuid4().hex, device or socket.gethostname()
+        self.member = member
+        self.execution_instance = self.worker
         self.workdir, self.allow_work, self.emit = workdir, allow_work, emit
         self.stop_event = threading.Event()
         self.active = None
@@ -82,6 +84,8 @@ class Client:
 
     def request(self, action, body=None, timeout=30):
         body = dict(body or {}, worker=self.worker)
+        if self.key.startswith("worker_"):
+            body["member"] = self.member
         req = urllib.request.Request(self.server + "/api/external/member/" + action,
                                      data=json.dumps(body).encode(), headers={"Content-Type":"application/json", "Authorization":"Bearer " + self.key})
         try:
@@ -122,6 +126,7 @@ class Client:
                     if not connected:
                         info = self.request("connect", {"device":self.device, "workdir":self.workdir, "allow_work":self.allow_work})
                         self.member = info["member"]
+                        self.execution_instance = info.get("execution_instance", self.worker)
                         self._sync_settings(info)
                         connected = True
                         backoff = 2
@@ -156,7 +161,7 @@ class Client:
         if task["member"] != self.member or task.get("protocol") != 1:
             raise ConnectionError("任务身份或成员协议不匹配")
         workspace = task.get("workspace_binding")
-        if workspace and (workspace.get("worker") != self.worker or not workspace.get("path")
+        if workspace and (workspace.get("worker") != self.execution_instance or not workspace.get("path")
                           or os.path.normcase(os.path.realpath(workspace["path"])) != os.path.normcase(os.path.realpath(self.workdir))):
             self.task_request("reply", task, ok=False, text="执行设备或工作目录已变更，请重新授权工作区", session="")
             return
@@ -238,7 +243,7 @@ def configure_state(directory):
 
 
 class LocalExecutor:
-    def __init__(self, client, agent, workdir, state_dir):
+    def __init__(self, client, agent, workdir, state_dir, tool_server=None):
         # Model subprocesses inherit the environment. Remove the room credential
         # after the connector captures it; only local scoped tool keys are used.
         os.environ.pop("AI_BRIDGE_TOKEN", None)
@@ -255,7 +260,7 @@ class LocalExecutor:
         self.RoomClass = _member_room_class()
         self.receipt_store = Receipts(str(self.root / "receipts"))
         # Persistent worker ID allows recovery of a lost response after a process restart.
-        identity = hashlib.sha256((client.server + client.key + agent + self.workdir).encode()).hexdigest()
+        identity = hashlib.sha256((client.server + client.key + client.member + agent + self.workdir).encode()).hexdigest()
         from .common import read_json, write_json
         identity_path = str(self.root / (identity + ".json"))
         saved = read_json(identity_path) or {}
@@ -270,9 +275,12 @@ class LocalExecutor:
         except OSError:
             self.exclusive.close()
             raise ValueError("已有同一配置的成员连接端在运行，请先关闭它")
-        self.server = web.ExclusiveServer(("127.0.0.1", 0), web.Handler)
-        agents.PORT = self.server.server_address[1]
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.server = tool_server
+        self.owns_server = tool_server is None
+        if self.owns_server:
+            self.server = web.ExclusiveServer(("127.0.0.1", 0), web.Handler)
+            agents.PORT = self.server.server_address[1]
+            threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
     def _room(self, task):
         from . import room as R
@@ -340,9 +348,62 @@ class LocalExecutor:
         self.cancel()
         for r in self.rooms.values():
             r.close()
-        self.server.shutdown()
-        self.server.server_close()
+        if self.owns_server:
+            self.server.shutdown()
+            self.server.server_close()
         self.exclusive.close()
+
+
+def parse_mounts(values):
+    mounts = {}
+    for value in values:
+        member, sep, agent = value.partition("=")
+        member, agent = member.strip(), agent.strip()
+        if not sep or not member or not agent or member in mounts:
+            raise ValueError("挂载格式为 会议联系人ID=本机AgentID，且联系人不能重复")
+        mounts[member] = agent
+    return mounts
+
+
+def prepare_device(server, key, directory, allow_work, root, mounts, emit=print):
+    if not key.strip().startswith("worker_"):
+        raise ValueError("挂载多个 Agent 需要执行设备凭证")
+    runners = []
+    tool_server = None
+    try:
+        for member, agent in mounts.items():
+            client = Client(server, key, workdir=directory, allow_work=allow_work, emit=emit, member=member)
+            executor = LocalExecutor(client, agent, directory, root, tool_server)
+            if tool_server is None:
+                tool_server = executor.server
+                executor.owns_server = False
+            runners.append((client, executor))
+    except Exception:
+        for _, executor in runners:
+            executor.close()
+        if tool_server:
+            tool_server.shutdown()
+            tool_server.server_close()
+        raise
+    return runners, tool_server
+
+
+def run_device(runners, tool_server):
+    threads = [threading.Thread(target=client.run, args=(executor,), daemon=True) for client, executor in runners]
+    try:
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            while thread.is_alive():
+                thread.join(0.2)
+    finally:
+        for (client, executor), thread in zip(runners, threads):
+            if thread.is_alive():
+                client.stop()
+                executor.cancel()
+                thread.join(5)
+        tool_server.shutdown()
+        tool_server.server_close()
 
 
 # Imported after state directory selection; importing this module alone has no side effects.
@@ -393,13 +454,26 @@ def main(argv=None):
             stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description="把本设备的 Harness 加入共享会议室，自动接收任务并回复")
     parser.add_argument("--server", required=True)
-    parser.add_argument("--agent", required=True)
+    agent = parser.add_mutually_exclusive_group(required=True)
+    agent.add_argument("--agent")
+    agent.add_argument("--mount", action="append", metavar="MEMBER=AGENT", help="执行设备上的成员挂载，可重复")
     parser.add_argument("--workdir", required=True)
     parser.add_argument("--state-dir")
     parser.add_argument("--allow-work", action="store_true", help="允许执行会话授予的干活权限（默认仅讨论）")
     args = parser.parse_args(argv)
     key = os.environ.get("AI_BRIDGE_TOKEN") or getpass.getpass("成员接入密钥：")
     root = configure_state(args.state_dir)
+    if args.mount:
+        try:
+            mounts = parse_mounts(args.mount)
+            runners, tool_server = prepare_device(args.server, key, args.workdir, args.allow_work, root, mounts)
+        except ValueError as error:
+            parser.error(str(error))
+        try:
+            run_device(runners, tool_server)
+        except KeyboardInterrupt:
+            pass
+        return 0
     client = Client(args.server, key, workdir=args.workdir, allow_work=args.allow_work)
     executor = LocalExecutor(client, args.agent, args.workdir, root)
     try:

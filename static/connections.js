@@ -181,6 +181,7 @@ async function renderDeviceSetup(w) {
     w.account = data.account;
     w.devices = data.devices || [];
     w.rooms = data.rooms || [];
+    renderWorkerDevices(w, data.workers || []);
     const pause = document.getElementById('connDevicePause');
     if (pause && data.can_manage && !data.dispatch_frozen) {
       pause.hidden = false;
@@ -207,6 +208,43 @@ async function renderDeviceSetup(w) {
     if (wizardCurrent(w) && list) list.textContent = error.message;
   }
 }
+function renderWorkerDevices(w, workers) {
+  const box = document.getElementById('connWorkerDevices');
+  if (!box) return;
+  const assigned = new Set(workers.flatMap(row => row.agents));
+  const options = (typeof CONTACTS === 'undefined' ? [] : CONTACTS).filter(a => a.kind !== 'user'
+    && a.driver === 'external' && a.enabled && !assigned.has(a.id));
+  box.innerHTML = workers.map(row => '<div class="connection-device"><span>' + esc(row.label + ' · ' + row.agents.join('、'))
+    + '</span><button type="button" data-worker-revoke="' + esc(row.id) + '">撤销</button></div>').join('')
+    + (options.length ? '<label>执行设备名称<input id="connWorkerName" maxlength="40"></label><div class="perm-grid">'
+      + options.map(agent => '<label><input type="checkbox" data-worker-agent="' + esc(agent.id) + '">'
+        + esc(agent.label) + '</label>').join('') + '</div><button type="button" id="connWorkerCreate">生成执行设备凭证</button>'
+      : '<p class="hint">添加外部 Agent 联系人后，可在此为执行设备选择要挂载的成员。</p>')
+    + '<div id="connWorkerKey"></div>';
+  async function refreshWorkers() {
+    const [ok, result] = await connectionGet('/api/devices');
+    if (ok && wizardCurrent(w)) renderWorkerDevices(w, result.workers || []);
+  }
+  const create = document.getElementById('connWorkerCreate');
+  if (create) create.onclick = async () => {
+    const agents = [...box.querySelectorAll('[data-worker-agent]:checked')].map(input => input.dataset.workerAgent);
+    if (!agents.length) return wizardError('至少选择一个 Agent');
+    if (!await connConfirm('绑定后，这些联系人的旧连接端将停止领取任务。', {title:'绑定执行设备'})) return;
+    const [ok, result] = await post('/api/devices/workers/create', {label: document.getElementById('connWorkerName').value, agents});
+    if (!ok) return wizardError(result.error || '生成失败');
+    await refreshWorkers();
+    const key = document.getElementById('connWorkerKey');
+    if (!wizardCurrent(w) || !key) return;
+    key.innerHTML = '<label>执行设备凭证<input readonly></label><p class="hint">请在执行设备的成员连接端使用此凭证，并填写会议联系人 ID 与本机 Agent ID 的对应关系。</p>';
+    key.querySelector('input').value = result.token;
+  };
+  box.querySelectorAll('[data-worker-revoke]').forEach(button => button.onclick = async () => {
+    if (!await connConfirm('撤销会让这台设备上的所有已挂载 Agent停止接单。', {title:'撤销执行设备'})) return;
+    const [ok, result] = await post('/api/devices/workers/revoke', {id: button.dataset.workerRevoke});
+    if (!ok) return wizardError(result.error || '撤销失败');
+    await refreshWorkers();
+  });
+}
 function deviceCanManageLocally() {
   return typeof agCat === 'undefined' || !agCat || agCat.local_workspace !== false;
 }
@@ -231,8 +269,8 @@ function renderOwnerDevicesList(box, devices, rooms, options) {
     const badges = [
       device.current ? badge('当前设备', true) : '',
       device.personal ? badge('受信任个人设备', true) : '',
-      badge(device.default_dispatch ? '新会话默认派活' : '新会话需授权', !!device.default_dispatch),
-      badge(roomHint(grantedCount), grantedCount > 0),
+      device.read_only ? badge('只读') : badge(device.default_dispatch ? '新会话默认派活' : '新会话需授权', !!device.default_dispatch),
+      device.read_only ? '' : badge(roomHint(grantedCount), grantedCount > 0),
     ].filter(Boolean).join('');
     const actions = '<button type="button" data-device-config="' + esc(device.id) + '">配置</button>'
       + (device.current ? '' : '<button type="button" data-device-revoke="' + esc(device.id) + '"' + (manage ? '' : ' disabled title="需要设备管理权限"') + '>撤销</button>');
@@ -280,6 +318,7 @@ function openOwnerDeviceConfig(device, rooms, options) {
     + '<div class="device-config-section"><label>设备名称<input id="devCfgLabel" maxlength="40" value="' + esc(device.label) + '"' + (local ? '' : ' disabled') + '></label>'
     + '<label class="contact-pick"><input type="checkbox" id="devCfgDefaultDispatch"' + (device.default_dispatch ? ' checked' : '') + (local ? '' : ' disabled') + '><span>' + (device.personal ? '允许在所有会话派活和审批' : '新建会话时默认允许这台设备派活和审批') + '</span></label>'
     + (device.personal ? '<label class="contact-pick"><input type="checkbox" id="devCfgRestrict"' + (local ? '' : ' disabled') + '><span>取消此设备的管理权限</span></label>' : '') + '</div>'
+    + '<label class="contact-pick"><input type="checkbox" id="devCfgReadOnly"' + (device.read_only ? ' checked' : '') + (local ? '' : ' disabled') + '><span>只允许查看</span></label>'
     + '<div class="device-config-section"><div class="device-rooms-head"><h4>已有会话的派活权限</h4>'
     + (availableRooms.length && local ? '<button type="button" class="perm-bulk-btn" id="devCfgRoomsToggle"></button>' : '')
     + '</div><p class="hint">勾选这台设备可直接派活和审批的已有会话；未勾选的会话只可查看和发普通消息。</p>'
@@ -330,6 +369,7 @@ function openOwnerDeviceConfig(device, rooms, options) {
         label,
         default_dispatch: !!(defEl && defEl.checked),
         ...(document.getElementById('devCfgRestrict')?.checked ? {restrict: true} : {}),
+        ...(Boolean(document.getElementById('devCfgReadOnly')?.checked) !== !!device.read_only ? {read_only: !!document.getElementById('devCfgReadOnly')?.checked} : {}),
         dispatch_rooms: roomChecks().filter(input => input.checked).map(input => input.dataset.deviceRoom),
       });
       if (!ok) {
@@ -729,6 +769,7 @@ function renderConnectionSetup(w) {
       + '<button type="button" id="connDevicePause" hidden>暂停远程派活</button>'
       + (deviceCanManageLocally() ? '<button type="button" id="connDeviceManagementKeys">生成恢复与审批密钥</button><div id="connDeviceKeys"></div><button type="button" id="connDeviceResume" hidden>恢复远程派活</button>' : '')
       + '<p><a href="/enroll?recover=1">恢复主机访问</a></p>'
+      + (deviceCanManageLocally() ? '<h4>执行设备与 Agent</h4><div id="connWorkerDevices"></div>' : '')
       + '<h4>已连接本机的设备</h4><div id="connDeviceList">正在读取…</div>';
   } else if (w.type === 'user') {
     w.target = w.target || ((ROOMS.find(r => !r.archived) || {}).id || '__new__');
@@ -1211,7 +1252,8 @@ async function assignConnection(w) {
       if (!wizardCurrent(w)) return;
       if (wizardCurrent(w)) { const select = document.getElementById('connRoom'); select.add(new Option(roomTitle, j.id)); select.value = j.id; }
     }
-    const [ok, j] = await post('/api/r/' + encodeURIComponent(w.target) + '/invite', {contact: w.id, permissions: w.permissions}); if (!ok) throw Error(j.error || '邀请失败');
+    const inviteRequest=typeof postWithDeviceApproval==='function'?postWithDeviceApproval:post;
+    const [ok, j] = await inviteRequest('/api/r/' + encodeURIComponent(w.target) + '/invite', {contact: w.id, permissions: w.permissions}); if (!ok) throw Error(j.error || '邀请失败');
     await pollRooms(); await refreshContacts(); if (!wizardCurrent(w)) return;
     w.assigned = true; w.status = (agCat.connections || {})[w.id] || w.status; w.step = 4; renderConnectionWizard();
   } catch (e) { if (wizardCurrent(w)) wizardError(e.message); }

@@ -312,7 +312,9 @@ def apply_job_result(room: Any, job_path: str, data: dict[str, Any], *, was_stop
             room.record_step(ai, pre_tree, edits, t0, t1, raw_snapshot=raw_snapshot)
         return True
     context = access.DispatchContext.restore(data["dispatch"]) if data.get("dispatch") else room.dispatch_context(source, mode)
-    if context is None or access.can_dispatch(room, context, ai):
+    from . import devices
+    if (context is None or access.can_dispatch(room, context, ai)
+            or (mode == "work" and not devices.dispatch_work_allowed(context.devices(), room.workdir()))):
         if pre_tree is not None:
             room.record_step(ai, pre_tree, edits, t0, t1, raw_snapshot=raw_snapshot)
         return True

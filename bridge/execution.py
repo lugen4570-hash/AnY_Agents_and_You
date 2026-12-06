@@ -77,6 +77,8 @@ def describe(room: Any, pid: str) -> dict[str, Any]:
         logical_id = identity["owner_id"] + "/" + pid
         result.update(identity, agent_id=logical_id,
                       instance_id=logical_id + "/" + identity["device_id"])
+    elif row["endpoint"] == "member" and (device := devices.worker_binding(pid)):
+        result.update(device_id=device["id"], instance_id=device["id"] + "/" + pid)
     if row["channel"] == channels.DESKTOP:
         status = members.broker.status(pid, room.id)
         result.update(online=status["automatic"], label="桌面 · 待命在线" if status["automatic"] else "桌面 · 离线")
