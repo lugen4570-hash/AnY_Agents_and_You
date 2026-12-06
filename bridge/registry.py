@@ -365,9 +365,11 @@ def load():
         saved = agent_settings.patches()
         ERRORS[:] = []
         specs = {}
-        for i, s in enumerate(builtin()):
-            specs[s["id"]] = _norm(agent_settings.overlay(s, saved), i)
         hidden = _hidden_ids()
+        for i, s in enumerate(builtin()):
+            if s["id"] in hidden:      # 用户在界面上删掉的内置联系人，也不再出现
+                continue
+            specs[s["id"]] = _norm(agent_settings.overlay(s, saved), i)
         for where, files in _sources():
             for path in files:
                 try:
@@ -391,7 +393,7 @@ def _sync_common():
     """把启用列表原地写进 common.AIS（其它模块早就 import 了同一个 list 对象）。"""
     from . import common
     ids = [pid for pid, s in SPECS.items() if s["enabled"]]
-    common.AIS[:] = ids or ["claude"]   # 一个都没装时别把会议室弄成空的
+    common.AIS[:] = ids   # 一个都没装就空着：空会话有接入引导，不再塞一个用不了的幻影联系人
 
 
 def ensure():
@@ -455,6 +457,11 @@ def discover_hidden_presets():
     if not hidden:
         return []
     found = []
+    for raw in builtin():
+        if raw["id"] in hidden:
+            spec = _norm(dict(raw))
+            if spec["enabled"]:
+                found.append(public(spec))
     for where, paths in _sources():
         if where != "presets":
             continue
@@ -513,7 +520,11 @@ def _remove_agent(pid):
     if not cur:
         return False, "没有这个 AI"
     if cur["builtin"]:
-        return False, "内置的不能删"
+        hidden = _hidden_ids()
+        if pid not in hidden:
+            _set_hidden(hidden + [pid])
+        load()
+        return True, ""
     path = os.path.join(LOG_DIR, "agents.d", pid + ".json")
     if os.path.isfile(path):
         # Removing a user override must not reveal the same bundled contact again.

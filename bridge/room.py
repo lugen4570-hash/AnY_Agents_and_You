@@ -112,6 +112,14 @@ def fix_meta(m):
         cur = [a for a in ("claude", "codex") if a in ok] or list(ok)
     cur = [a for a in cur if isinstance(a, str) and (a in ok or registry.get(a) is None)]
     m["participants"] = cur
+    # 2026-12 一次性迁移：files 权限旧默认 False 让「发文件/发图」从没生效过（真正的边界是工作区路径检查，
+    # 文本外泄本就等效），存量房间里 Agent 的 files=False 按新默认纠正为 True；迁移后用户再显式关掉不反复。
+    perms = m.get("permissions")
+    if isinstance(perms, dict) and not m.get("files_perm_v2"):
+        for pid, value in perms.items():
+            if isinstance(value, dict) and value.get("files") is False and not access.human(pid):
+                value["files"] = True
+        m["files_perm_v2"] = True
     return m
 
 
@@ -994,6 +1002,7 @@ class Room:
                     pid: dict(access.HUMAN_PERMISSIONS if access.human(pid) else access.PERMISSIONS,
                               **member_permissions.get(pid, {})) for pid in want
                 }
+                self.meta["files_perm_v2"] = True
             try:
                 self.save_meta()
             except OSError:
@@ -1110,9 +1119,11 @@ class Room:
 
     def revoke_dispatch_device(self, device_id):
         with self.turn_ready:
-            running = [ai for ai, context in self.turn_dispatch.items() if context.device == device_id]
-            self.pending[:] = [job for job in self.pending if job[3].device != device_id]
-            self._retain_queued_replies(lambda job: job[3].device != device_id)
+            running = [ai for ai, context in self.turn_dispatch.items() if device_id in context.devices()]
+            self.pending[:] = [job for job in self.pending if device_id not in job[3].devices()]
+            self._retain_queued_replies(lambda job: device_id not in job[3].devices())
+            if self.state.get("debate_active") and self.meta.get("debate", {}).get("device") == device_id:
+                self.state["debate_cancelled"] = True
             self.interrupting.update(running)
             self.state["stopped"].update(running)
         try:
@@ -1408,7 +1419,7 @@ class Room:
                 return False, "这一步的改动无法完整撤回", None
             return self.undo_preview(failure["step"])
 
-    def retry_turn(self, message_id, action):
+    def retry_turn(self, message_id, action, device=""):
         with self.lock:
             failure, source, error = self._retry_candidate(message_id)
             if not failure:
@@ -1425,6 +1436,9 @@ class Room:
             self.add_message("系统", "你让 %s 重试" % ai, source=source, retry_ai=ai)
             self.state["chain"] = 0
             context = access.DispatchContext.restore(failure["dispatch"]) if failure.get("dispatch") else self.dispatch_context(source, failure["mode"])
+            if device:
+                from dataclasses import replace
+                context = replace(context, retry_device=device)
             self.enqueue(ai, user=True, source=source, dispatch=context)
             return True, ""
 
@@ -1813,7 +1827,7 @@ class Room:
             self.run_job(item, False)
 
     def device_can_dispatch(self, device_id):
-        return device_id in self.meta.get("dispatch_devices", []) and devices.active(device_id)
+        return devices.can_dispatch(device_id, self.id, device_id in self.meta.get("dispatch_devices", []))
 
     def process_job(self, ai, tag, user=False, *, debate_prompt=None, debate_summary=False, debate_defer=False, job=None, source=None, dispatch=None):
         """叫一次 AI。整个过程持有这个 AI 自己的锁（同一个 AI 永远串行）；增量在拿到锁之后才取快照。"""
@@ -1840,6 +1854,9 @@ class Room:
                     self.system_note("@%s：%s" % (ai, error))
                     return
                 mode = access.effective_mode(self, context, ai, "discuss" if debate_prompt else "work" if forced else self.mode())
+                if mode == "work" and not devices.dispatch_work_allowed(context.devices(), self.workdir()):
+                    self.system_note("@%s：请在执行电脑确认开放此工作目录的远程干活权限" % ai)
+                    return
                 context = context.limited(mode)
                 if not user and not debate_prompt and self.meta.get(ai + "_session") and not self.delta_for(ai)[0]:
                     return   # AI 之间的对话排到它时，该看的它已经看过了，不白叫
@@ -2181,7 +2198,7 @@ class Room:
             text = WRAPUP_GENERIC.replace("{wd}", self.workdir())
         return text if target == "claude" else text.replace("@claude", "@" + target)
 
-    def request_wrapup(self):
+    def request_wrapup(self, device=""):
         """叫负责落盘的 AI（优先 claude，无则选本场可用的 AI）按 wrapup 落盘并提交推送；这一轮强制干活模式。返回 (ok, 错误)。"""
         with self.lock:
             if self.state.get("debate_active"):
@@ -2197,7 +2214,7 @@ class Room:
             others = [a for a in self.ais if a != target]
             not_for = others[0] if len(others) == 1 else (others if others else None)
             self.add_message("系统", self.wrapup_text(target), not_for=not_for)
-            self.enqueue(target, user=True, dispatch=self.dispatch_context(None, "work"))
+            self.enqueue(target, user=True, dispatch=access.DispatchContext("你", "你", device, "work"))
         return True, ""
 
     # ---------- 停 ----------
@@ -2206,7 +2223,9 @@ class Room:
 
     def turn_revoked(self, ai):
         context = self.turn_dispatch.get(ai)
-        return ai not in self.ais or bool(context and context.device and not self.device_can_dispatch(context.device))
+        return ai not in self.ais or bool(context and (
+            any(not self.device_can_dispatch(device) for device in context.devices())
+            or (context.ceiling == "work" and not devices.dispatch_work_allowed(context.devices(), self.workdir()))))
 
     def register_process(self, ai, proc):
         with self.lock:
@@ -2367,6 +2386,7 @@ class Room:
                     "project": self.meta.get("project", ""), "permissions": {a: access.permissions(self, a) for a in self.ais},
                     "guest_discussion": dict(self.meta.get("guest_discussion", {})),
                     "dispatch_devices": list(self.meta.get("dispatch_devices", [])),
+                    "remote_workspace": devices.remote_workspace_allowed(self.workdir()),
                     "revoked_tasks": broker.cancellation_status(self.id),
                     "user_policies": self.meta.get("user_policies", {}),
                     "agent_policies": self.meta.get("agent_policies", {}),
@@ -2640,6 +2660,7 @@ class Rooms:
             meta["permissions"] = {a: {**(access.HUMAN_PERMISSIONS if access.human(a) else access.PERMISSIONS),
                                        **defaults[a], **(permissions or {}).get(a, {})}
                                    for a in meta["participants"]}
+            meta["files_perm_v2"] = True   # 新房按新默认/显式选择落定，不走存量迁移
         evicted = []
         with self.lock:
             os.makedirs(MEET_DIR, exist_ok=True)
@@ -2816,8 +2837,8 @@ def remove_contact(pid):
         if busy:
             return False, "此联系人还有任务或会话交接未结束：" + "、".join(busy)
         spec = registry.get(pid)
-        if not spec or spec.get("builtin"):
-            return False, "内置联系人不能删除" if spec else "联系人不存在"
+        if not spec:
+            return False, "联系人不存在"
         updates = []
         for base in (MEET_DIR, TRASH_DIR):
             for row in scan(base):

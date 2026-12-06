@@ -618,7 +618,7 @@ function parseOpenAgents(html) {
     const id = m[1], initialPermissions = m[2].replace(/&quot;/g, '"'), inner = m[3];
     const memberCheck = {checked: /data-member-check[^>]* checked/.test(inner), onchange: null};
     const perms = {};
-    for (const g of ['chat', 'collab', 'work']) {
+    for (const g of ['chat', 'collab', 'files', 'work']) {
       const reg = new RegExp('data-perm-group="' + g + '"([^>]*)>');
       const pm = inner.match(reg);
       perms[g] = {checked: !!(pm && /checked/.test(pm[1])), disabled: false, dataset: {permGroup: g}, onchange: null};
@@ -638,7 +638,7 @@ function parseOpenAgents(html) {
     });
   }
   const bulk = {};
-  for (const g of ['chat', 'collab', 'work']) {
+  for (const g of ['chat', 'collab', 'files', 'work']) {
     bulk[g] = {dataset: {permAll: g}, disabled: false, textContent: '', attrs: {}, classList: makeClassList(), setAttribute(k, v){ this.attrs[k] = v; }, onclick: null};
   }
   const mMembersAll = {disabled: false, textContent: '', attrs: {}, classList: makeClassList(), setAttribute(k, v){ this.attrs[k] = v; }, onclick: null};
@@ -689,9 +689,9 @@ const ctx = vm.createContext({
 vm.runInContext(permsPart + '\n' + openAgentsPart, ctx);
 (async () => {
   await ctx.openAgents();
-  assert.equal(vm.runInContext('PERM_GROUPS.length', ctx), 3);
+  assert.equal(vm.runInContext('PERM_GROUPS.length', ctx), 4);
   // Only 3 permission checkboxes per member (no fragmented 6 checkboxes)
-  assert.equal(dom.rows[0].querySelectorAll('[data-perm-group]').length, 3);
+  assert.equal(dom.rows[0].querySelectorAll('[data-perm-group]').length, 4);
   assert.equal(dom.rows[2].perms.chat.disabled, true, 'uninvited gemini starts disabled');
   assert.equal(dom.bulk.chat.classList.contains('on'), true, 'chat starts on for all invited');
   assert.equal(dom.bulk.work.classList.contains('on'), false, 'work starts off');
@@ -721,7 +721,7 @@ vm.runInContext(permsPart + '\n' + openAgentsPart, ctx);
   await dom.mSave.onclick();
   assert.equal(posted.url, '/api/r/r1/members');
   assert.deepEqual(JSON.parse(JSON.stringify(posted.body.participants)), ['claude', 'codex', 'gemini']);
-  assert.equal(posted.body.permissions.codex.files, true, 'explicit bulk enable grants both permissions');
+  assert.equal(posted.body.permissions.codex.files, false, 'bulk collab 只管看板，files 由独立分组控制、保持原显式值');
   assert.deepEqual(JSON.parse(JSON.stringify(posted.body.permissions.gemini)), {
     read: true, post: true, trigger: true, board: true, files: true, work: false,
   });

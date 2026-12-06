@@ -434,9 +434,15 @@ class PresetHiding(Base):
         registry.load()
         self.assertIsNone(registry.get("cli1"))
 
-    def test_builtin_still_not_removable(self):
+    def test_builtin_removable_via_hidden_list_and_restorable(self):
         ok, _ = registry.remove_agent("claude")
-        self.assertFalse(ok)
+        self.assertTrue(ok)
+        self.assertIsNone(registry.get("claude"))
+        registry.load()
+        self.assertIsNone(registry.get("claude"))   # 重读后仍然隐藏
+        self.assertIn("claude", [row["id"] for row in registry.discover_hidden_presets()])
+        self.assertTrue(registry.restore_preset("claude"))
+        self.assertIsNotNone(registry.get("claude"))
 
 
 class ShortcutDetection(Base):

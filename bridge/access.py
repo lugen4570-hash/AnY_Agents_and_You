@@ -12,7 +12,7 @@ from . import registry
 from .common import LOG_DIR, in_dir, read_json, write_json
 
 LOCK = threading.RLock()
-PERMISSIONS = {"read": True, "post": True, "trigger": True, "board": False, "files": False, "work": False}
+PERMISSIONS = {"read": True, "post": True, "trigger": True, "board": False, "files": True, "work": False}
 HUMAN_PERMISSIONS = dict(PERMISSIONS, trigger=False)
 WORKSPACE_ACTIONS = ("read", "write", "exec")
 MAX_HANDOFFS = 12
@@ -25,6 +25,10 @@ class DispatchContext:
     device: str = ""
     ceiling: str = "discuss"
     trace: tuple[str, ...] = ()
+    retry_device: str = ""
+
+    def devices(self) -> tuple[str, ...]:
+        return tuple(device for device in (self.device, self.retry_device) if device)
 
     def handoff(self, caller: str) -> DispatchContext:
         return replace(self, caller=caller, trace=(*self.trace, caller))
@@ -37,7 +41,8 @@ class DispatchContext:
 
     @classmethod
     def restore(cls, raw: dict[str, Any]) -> DispatchContext:
-        return cls(raw["root"], raw["caller"], raw["device"], raw["ceiling"], tuple(raw["trace"]))
+        return cls(raw["root"], raw["caller"], raw["device"], raw["ceiling"], tuple(raw["trace"]),
+                   raw.get("retry_device", ""))
 
 
 def human(pid: str) -> bool:
@@ -67,7 +72,7 @@ def guest_call_error(room: Any, caller: str, target: str) -> str:
 
 
 def can_dispatch(room: Any, context: DispatchContext, target: str) -> str:
-    if context.device and not room.device_can_dispatch(context.device):
+    if any(not room.device_can_dispatch(device) for device in context.devices()):
         return "发起设备尚未获准在本会话派活，或其授权已收回"
     if human(target) or not allowed(room, target, "read") or not allowed(room, target, "post"):
         return "目标 Agent 未加入会话或没有回复权限"

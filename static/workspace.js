@@ -73,7 +73,8 @@ function uiIcon(name){const paths={folder:'M3 7V5a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 
 const PERM_LABELS={read:'读取会话',post:'发言',trigger:'唤起其他 AI',board:'编辑看板',files:'分享本机文件',work:'允许干活'};
 const PERM_GROUPS=[
   {id:'chat',label:'参与对话',hint:'读消息、发言、@成员',keys:['read','post','trigger'],defaults:true},
-  {id:'collab',label:'看板与附件',hint:'改看板、发文件',keys:['board','files'],defaults:false},
+  {id:'collab',label:'看板',hint:'改看板',keys:['board'],defaults:false},
+  {id:'files',label:'分享本机文件',hint:'把图片等本机文件作为附件发到会话',keys:['files'],defaults:true},
   {id:'work',label:'允许干活',hint:'改文件与跑命令（需干活模式）',keys:['work'],defaults:false},
 ];
 const HUMAN_ROOM_PERM_GROUPS=[
@@ -155,7 +156,7 @@ function isConnectedContact(a){
 function contactRowMarkup(a,detectedOnly){
   const kindText=a.kind==='user'?'成员':(a.driver==='external'?'会外接入':'AI 助手');
   const statusText=detectedOnly?'本机检出 · 待首次对话':(a.enabled?contactStatusLabel(a):'未找到程序');
-  return '<li class="contact-row'+(detectedOnly?' is-detected':'')+'"><button data-contact-open="'+esc(a.id)+'"><span class="avatar" style="--c:'+(a.kind==='user'?'var(--accent)':esc(a.color))+'">'+esc(a.letter)+'</span><span>'+esc(a.label)+'<small>@'+esc(a.id)+' · '+esc(kindText)+'</small><small class="contact-channel">↳ '+esc(contactChannelLabel(a))+' · '+esc(statusText)+'</small></span></button>'+(a.builtin?'':'<button class="contact-delete" data-contact-delete="'+esc(a.id)+'" aria-label="删除联系人 '+esc(a.label)+'" title="删除联系人">×</button>')+'</li>';
+  return '<li class="contact-row'+(detectedOnly?' is-detected':'')+'"><button data-contact-open="'+esc(a.id)+'"><span class="avatar" style="--c:'+(a.kind==='user'?'var(--accent)':esc(a.color))+'">'+esc(a.letter)+'</span><span>'+esc(a.label)+'<small>@'+esc(a.id)+' · '+esc(kindText)+'</small><small class="contact-channel">↳ '+esc(contactChannelLabel(a))+' · '+esc(statusText)+'</small></span></button>'+'<button class="contact-delete" data-contact-delete="'+esc(a.id)+'" aria-label="删除联系人 '+esc(a.label)+'" title="删除联系人">×</button></li>';
 }
 function drawContacts(){
   const box=document.getElementById('contactList');
@@ -397,20 +398,31 @@ async function openAgents(){
   const ids=(S&&S.participants)||[],perms=(S&&S.permissions)||{};
   const memberList=CONTACTS.filter(a=>a.enabled||ids.includes(a.id));
   const catalog=typeof agCat==='undefined'?null:agCat;
-  const withSharing=catalog?.local_workspace!==false;
+  const local=catalog?.local_workspace!==false;
+  const canManage=local||catalog?.manage_collaboration===true;
   const rowHtml=a=>memberPermissionRow(a,ids.includes(a.id),perms[a.id]||a.default_permissions||{},
-    withSharing&&!S?.agent_policies?.[a.id]?.accept_users?!!S?.guest_discussion?.[a.id]:undefined,withSharing&&ids.includes(a.id));
-  const devices=withSharing?(catalog?.owner_devices||[]):[];
+    local&&!S?.agent_policies?.[a.id]?.accept_users?!!S?.guest_discussion?.[a.id]:undefined,local&&ids.includes(a.id));
+  const devices=local?(catalog?.owner_devices||[]).filter(device=>!device.personal):[];
   const devicePermissions=devices.length?'<h4>允许派活的配对设备</h4><p class="hint">勾选后，这台设备可在本会话派活和审批。</p><div class="perm-grid">'+devices.map(d=>'<label><input type="checkbox" data-dispatch-device="'+esc(d.id)+'"'+(S?.dispatch_devices?.includes(d.id)?' checked':'')+'>'+esc(d.label||d.id)+'</label>').join('')+'</div>':'';
-  const bulkBar=withSharing?'<div class="perm-bulk-bar"><button type="button" class="perm-bulk-btn" id="mMembersAll"></button><div class="perm-bulk-perms">'+PERM_GROUPS.map(g=>'<button type="button" class="perm-bulk-btn" data-perm-all="'+g.id+'"></button>').join('')+'</div></div>':'';
-  const hint=withSharing?'外部用户点名提问时，用户的调用权限与模型的共享设置都要开启。实际读写和命令范围由执行端限制。':'请在运行 AnY 的电脑上管理本会话成员权限。';
-  const footer=withSharing?'<button id="mClose">取消</button><button id="mSave" class="pri">保存成员和权限</button>':'<button id="mClose">关闭</button>';
+  const bulkBar=canManage?'<div class="perm-bulk-bar"><button type="button" class="perm-bulk-btn" id="mMembersAll"></button><div class="perm-bulk-perms">'+PERM_GROUPS.map(g=>'<button type="button" class="perm-bulk-btn" data-perm-all="'+g.id+'"></button>').join('')+'</div></div>':'';
+  const hint=canManage?'外部用户点名提问时，用户的调用权限与模型的共享设置都要开启。实际读写和命令范围由执行端限制。':'请使用有管理权限的个人设备管理本会话成员。';
+  const footer=canManage?'<button id="mClose">取消</button><button id="mSave" class="pri">保存成员和权限</button>':'<button id="mClose">关闭</button>';
   const revoked=(S?.revoked_tasks||[]).slice(-8).map(row=>'<p class="hint">@'+esc(row.member)+' · '+esc(row.reason)+'</p>').join('');
-  showModal((canBack?'<div class="connection-heading"><button type="button" class="modal-back" id="mHeaderBack">← 返回</button><h3>会话成员与权限</h3><button type="button" id="mHeaderClose" aria-label="关闭">×</button></div>':'<h3>会话成员与权限</h3>')+'<p class="hint">'+hint+'</p>'+revoked+devicePermissions+bulkBar+'<div id="memberRows">'+memberList.map(rowHtml).join('')+'</div><div class="btns">'+footer+'</div>');
+  const workspaceAccess=local?'<p><button type="button" id="mRemoteWorkspace">'+(S?.remote_workspace?'关闭当前目录的远程干活':'开放当前目录给个人设备干活')+'</button></p>':'';
+  showModal((canBack?'<div class="connection-heading"><button type="button" class="modal-back" id="mHeaderBack">← 返回</button><h3>会话成员与权限</h3><button type="button" id="mHeaderClose" aria-label="关闭">×</button></div>':'<h3>会话成员与权限</h3>')+'<p class="hint">'+hint+'</p>'+revoked+workspaceAccess+devicePermissions+bulkBar+'<div id="memberRows">'+memberList.map(rowHtml).join('')+'</div><div class="btns">'+footer+'</div>');
   if(canBack&&document.getElementById('mHeaderBack'))document.getElementById('mHeaderBack').onclick=()=>popModalBack();
   if(document.getElementById('mHeaderClose'))document.getElementById('mHeaderClose').onclick=hideModal;
   document.getElementById('mClose').onclick=()=>canBack?popModalBack():hideModal();
-  if(!withSharing){mbox.querySelectorAll('#memberRows input').forEach(input=>input.disabled=true);return;}
+  const workspaceButton=document.getElementById('mRemoteWorkspace');
+  if(workspaceButton)workspaceButton.onclick=async()=>{
+    const allow=!S?.remote_workspace;
+    if(allow&&!await wsConfirm('允许已确认的个人设备在此目录派发写文件和运行命令的任务？',{title:'开放远程干活'}))return;
+    const [ok,result]=await post('/api/r/'+encodeURIComponent(rid)+'/remote-workspace',{allow});
+    if(!ok)return wsAlert(result.error||'保存失败',{title:'保存失败'});
+    await loadState();
+    if(RID===rid){workspaceButton.textContent=allow?'关闭当前目录的远程干活':'开放当前目录给个人设备干活';}
+  };
+  if(!canManage){mbox.querySelectorAll('#memberRows input').forEach(input=>input.disabled=true);return;}
   mbox.querySelectorAll('[data-contact-policy]').forEach(button=>button.onclick=()=>{if(typeof pushModalBack==='function')pushModalBack(()=>openAgents());openContactPolicy(button.dataset.contactPolicy);});
   const rows=[...mbox.querySelectorAll('[data-member]')];
   const activeRows=()=>rows.filter(r=>r.querySelector('[data-member-check]').checked);
@@ -457,8 +469,8 @@ async function openAgents(){
   });
   syncBulk();
   document.getElementById('mSave').onclick=async()=>{
-    const body=readMemberPermissions(rows,true);
-    body.dispatch_devices=[...mbox.querySelectorAll('[data-dispatch-device]:checked')].map(input=>input.dataset.dispatchDevice);
+    const body=readMemberPermissions(rows,local);
+    if(local)body.dispatch_devices=[...mbox.querySelectorAll('[data-dispatch-device]:checked')].map(input=>input.dataset.dispatchDevice);
     const [ok,j]=await post('/api/r/'+encodeURIComponent(rid)+'/members',body);
     if(!ok)return await wsAlert(j.error||'保存失败',{title:'保存失败'});await loadState();if(canBack)popModalBack();else hideModal();
   };
