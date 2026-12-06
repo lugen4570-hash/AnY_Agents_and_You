@@ -470,7 +470,7 @@ def member_payload(pid: str, spec: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def turn_params(pid: str, spec: Mapping[str, Any], prompt: str, session: str, mode: str, room: Any,
-                *, task_id: str, lease: str, timeout_sec: int) -> dict[str, Any]:
+                *, task_id: str, lease: str, timeout_sec: int, images: tuple = ()) -> dict[str, Any]:
     permissions: dict[str, Any] = {}
     if room is not None:
         from . import access
@@ -489,7 +489,7 @@ def turn_params(pid: str, spec: Mapping[str, Any], prompt: str, session: str, mo
         "timeout_sec": int(timeout_sec),
         "allow_work": bool(mode == "work" and permissions.get("work")),
         "session": {"id": session or "", "binding_version": None},
-        "images": [],
+        "images": [str(p) for p in images or ()],
     }
 
 
@@ -544,7 +544,7 @@ def verify_roundtrip(spec: Mapping[str, Any], *, timeout: float = 20.0, poll_int
 
 
 def call_turn(pid: str, spec: Mapping[str, Any], prompt: str, session_id: str | None,
-              mode: str, room: Any) -> tuple[bool, str, str | None, list[Any]]:
+              mode: str, room: Any, images: tuple = ()) -> tuple[bool, str, str | None, list[Any]]:
     """Execute one room turn through a bridge Harness.
 
     The room scheduler already serializes turns per contact. This function keeps
@@ -571,7 +571,7 @@ def call_turn(pid: str, spec: Mapping[str, Any], prompt: str, session_id: str | 
         except BridgeError:   # Expected: best-effort cleanup/probe; failure safely falls back.
             pass
         return False, "%s 无法接续原会话，已保留原绑定。要新开请先重置会话接续。" % pid, session_id, []
-    params = turn_params(pid, spec, prompt, session, mode, room, task_id=task_id, lease=lease, timeout_sec=total)
+    params = turn_params(pid, spec, prompt, session, mode, room, task_id=task_id, lease=lease, timeout_sec=total, images=images)
     accepted = start_turn(client, params)
     turn_id = accepted["turn_id"]
     deadline = time.monotonic() + total

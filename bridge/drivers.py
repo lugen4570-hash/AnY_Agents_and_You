@@ -141,6 +141,21 @@ def _prepare_prompt_delivery(pid, exe, spec, ctx, session_id, images, mode, prom
             if idx is not None:
                 args = args[:idx] + args[idx + 1 :]
                 stdin_text = prompt
+        elif spec.get("prompt") == "stdin":
+            idx = next((i for i, val in enumerate(args) if val == prompt), None)
+            if idx is not None:
+                args = args[:idx] + args[idx + 1 :]
+                stdin_text = prompt
+            elif not has_prompt:
+                stdin_text = prompt
+        else:
+            # 最后的通用兜底：提示词写进临时文件，命令行里只留一段短指令让 agent 自己去读。
+            idx = next((i for i, val in enumerate(args) if val == prompt), None)
+            if idx is not None:
+                tmp_path = _write_prompt_temp_file(prompt)
+                cleanup.append(tmp_path)
+                args = list(args)
+                args[idx] = "请先用 Read 工具读取文件 %s 中的完整任务内容，然后按其中的要求执行。" % tmp_path
     return args, stdin_text, cleanup
 
 
@@ -609,7 +624,7 @@ def call(pid, prompt, session_id=None, images=(), mode=None, room=None):
         channel = channels.static(pid) or channels.CLI
     if channel == channels.DESKTOP:
         from .members import broker
-        return broker.call(pid, prompt, session_id, mode, room)
+        return broker.call(pid, prompt, session_id, mode, room, images)
     if channel == channels.CLI and driver in ("claude", "codex"):
         return agents.call_ai(pid, prompt, session_id, images, mode, room)
     try:
@@ -617,13 +632,13 @@ def call(pid, prompt, session_id=None, images=(), mode=None, room=None):
             from .members import broker
             if room is None:
                 return False, "请先加入会话并连接成员执行端", session_id, []
-            return broker.call(pid, prompt, session_id, mode, room)
+            return broker.call(pid, prompt, session_id, mode, room, images)
         if channel == channels.ACP:
             from . import acp
             return acp.call(pid, spec, prompt, session_id, images, mode, room)
         if channel == channels.BRIDGE:
             from . import harness_bridge
-            return harness_bridge.call_turn(pid, spec, prompt, session_id, mode, room)
+            return harness_bridge.call_turn(pid, spec, prompt, session_id, mode, room, images)
         if channel == channels.HTTP:
             return call_http(pid, spec, prompt, session_id, images, mode, room)
         if channel == channels.CLI:

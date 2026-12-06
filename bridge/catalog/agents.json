@@ -4,8 +4,38 @@
       "id": "devin",
       "label": "Devin",
       "color": "#7b61ff",
-      "cli": { "bin": ["devin"] },
-      "discovery_only": true,
+      "cli": {
+        "driver": "cli",
+        "bin": [
+          "devin",
+          "%LOCALAPPDATA%\\devin\\cli\bin\\devin.exe"
+        ],
+        "args": {
+          "base": [],
+          "read": [],
+          "work": [
+            "--permission-mode",
+            "accept-edits"
+          ],
+          "model": [
+            "--model",
+            "{model}"
+          ],
+          "new": [
+            "-p"
+          ],
+          "resume": [
+            "-c",
+            "-p"
+          ]
+        },
+        "prompt": "stdin",
+        "parse": {
+          "type": "text"
+        },
+        "context": "full",
+        "verified": false
+      },
       "desktop": {
         "detect": [
           "%LOCALAPPDATA%\\Programs\\Devin\\Devin.exe",
@@ -13,26 +43,54 @@
           "/Applications/Devin.app",
           "~/Applications/Devin.app"
         ],
-        "shortcuts": ["Devin"],
-        "uninstall": ["Devin"]
+        "shortcuts": [
+          "Devin"
+        ],
+        "uninstall": [
+          "Devin"
+        ]
+      },
+      "acp": {
+        "bin": [
+          "devin",
+          "%LOCALAPPDATA%\\devin\\cli\bin\\devin.exe",
+          "~/.local/share/devin/cli/bin/devin",
+          "/usr/local/bin/devin"
+        ],
+        "args": [
+          "acp"
+        ],
+        "verified": false
       }
     },
     {
       "id": "cline",
       "label": "Cline CLI",
-      "cli": { "bin": ["cline"] },
+      "cli": {
+        "bin": [
+          "cline"
+        ]
+      },
       "discovery_only": true
     },
     {
       "id": "kilo",
       "label": "Kilo CLI",
-      "cli": { "bin": ["kilo"] },
+      "cli": {
+        "bin": [
+          "kilo"
+        ]
+      },
       "discovery_only": true
     },
     {
       "id": "vibe",
       "label": "Mistral Vibe",
-      "cli": { "bin": ["vibe"] },
+      "cli": {
+        "bin": [
+          "vibe"
+        ]
+      },
       "discovery_only": true
     },
     {
@@ -41,7 +99,9 @@
       "color": "#d97757",
       "cli": {
         "driver": "claude",
-        "bin": ["claude"],
+        "bin": [
+          "claude"
+        ],
         "paths": [
           "%APPDATA%\\npm\\claude.cmd",
           "%USERPROFILE%\\.local\\bin\\claude.exe",
@@ -56,13 +116,17 @@
           "/Applications/Claude.app",
           "~/Applications/Claude.app"
         ],
-        "uninstall": ["Claude"]
+        "uninstall": [
+          "Claude"
+        ]
       },
       "mcp": {
         "id": "claude",
         "label": "Claude Code",
         "kind": "claude",
-        "bin": ["claude"],
+        "bin": [
+          "claude"
+        ],
         "restart": "重开 claude（/mcp 里能看到 ai-bridge）"
       },
       "mcp_desktop": {
@@ -87,7 +151,9 @@
       "color": "#10a37f",
       "cli": {
         "driver": "codex",
-        "bin": ["codex"],
+        "bin": [
+          "codex"
+        ],
         "paths": [
           "%APPDATA%\\npm\\codex.cmd",
           "%LOCALAPPDATA%\\Programs\\Codex\\resources\\bin\\codex.exe",
@@ -102,13 +168,17 @@
           "/Applications/Codex.app",
           "~/Applications/Codex.app"
         ],
-        "uninstall": ["Codex"]
+        "uninstall": [
+          "Codex"
+        ]
       },
       "mcp": {
         "id": "codex",
         "label": "Codex",
         "kind": "toml",
-        "bin": ["codex"],
+        "bin": [
+          "codex"
+        ],
         "path": "~/.codex/config.toml",
         "restart": "重开 codex"
       },
@@ -120,7 +190,10 @@
       "color": "#34a853",
       "cli": {
         "driver": "cli",
-        "bin": ["agy", "%USERPROFILE%\\.gemini\\bin\\agy.exe"],
+        "bin": [
+          "agy",
+          "%USERPROFILE%\\.gemini\\bin\\agy.exe"
+        ],
         "paths": [
           "%USERPROFILE%\\.gemini\\bin\\agy.exe",
           "%USERPROFILE%\\.local\\bin\\agy.exe"
@@ -134,7 +207,9 @@
           "%LOCALAPPDATA%\\Programs\\Antigravity\\resources\\bin\\language_server.exe",
           "%LOCALAPPDATA%\\Programs\\Antigravity\\Antigravity.exe"
         ],
-        "uninstall": ["Antigravity"]
+        "uninstall": [
+          "Antigravity"
+        ]
       },
       "mcp": {
         "id": "antigravity",
@@ -155,7 +230,9 @@
       "color": "#7c3aed",
       "cli": {
         "driver": "cli",
-        "bin": ["cursor-agent"],
+        "bin": [
+          "cursor-agent"
+        ],
         "paths": [
           "%LOCALAPPDATA%\\cursor-agent\\cursor-agent.cmd",
           "%LOCALAPPDATA%\\cursor-agent\\cursor-agent.exe",
@@ -174,8 +251,12 @@
           "/Applications/Cursor.app",
           "~/Applications/Cursor.app"
         ],
-        "shortcuts": ["Cursor"],
-        "uninstall": ["Cursor"]
+        "shortcuts": [
+          "Cursor"
+        ],
+        "uninstall": [
+          "Cursor"
+        ]
       },
       "mcp": {
         "id": "cursor",
@@ -198,14 +279,22 @@
       "label": "Gemini CLI",
       "color": "#4285f4",
       "acp": {
-        "bin": ["gemini"],
-        "args": ["--experimental-acp"],
+        "bin": [
+          "gemini"
+        ],
+        "args": [
+          "--experimental-acp"
+        ],
         "verified": false
       },
       "cli": {
         "driver": "cli",
-        "bin": ["gemini"],
-        "paths": ["%APPDATA%\\npm\\gemini.cmd"],
+        "bin": [
+          "gemini"
+        ],
+        "paths": [
+          "%APPDATA%\\npm\\gemini.cmd"
+        ],
         "preset": "gemini",
         "verified": false
       },
@@ -214,7 +303,9 @@
         "label": "Gemini CLI",
         "kind": "json",
         "path": "~/.gemini/settings.json",
-        "bin": ["gemini"],
+        "bin": [
+          "gemini"
+        ],
         "restart": "重开 gemini"
       },
       "install_hint": "https://github.com/google-gemini/gemini-cli"
@@ -224,13 +315,19 @@
       "label": "OpenCode",
       "color": "#f97316",
       "acp": {
-        "bin": ["opencode"],
-        "args": ["acp"],
+        "bin": [
+          "opencode"
+        ],
+        "args": [
+          "acp"
+        ],
         "verified": false
       },
       "cli": {
         "driver": "cli",
-        "bin": ["opencode"],
+        "bin": [
+          "opencode"
+        ],
         "paths": [
           "%APPDATA%\\npm\\opencode.cmd",
           "%USERPROFILE%\\.opencode\\bin\\opencode.exe"
@@ -242,7 +339,9 @@
         "detect": [
           "%LOCALAPPDATA%\\Programs\\OpenCode\\OpenCode.exe"
         ],
-        "uninstall": ["OpenCode"]
+        "uninstall": [
+          "OpenCode"
+        ]
       },
       "install_hint": "https://opencode.ai"
     },
@@ -251,14 +350,22 @@
       "label": "Qwen Code",
       "color": "#615ced",
       "acp": {
-        "bin": ["qwen"],
-        "args": ["--experimental-acp"],
+        "bin": [
+          "qwen"
+        ],
+        "args": [
+          "--experimental-acp"
+        ],
         "verified": false
       },
       "cli": {
         "driver": "cli",
-        "bin": ["qwen"],
-        "paths": ["%APPDATA%\\npm\\qwen.cmd"],
+        "bin": [
+          "qwen"
+        ],
+        "paths": [
+          "%APPDATA%\\npm\\qwen.cmd"
+        ],
         "preset": "qwen",
         "verified": false
       },
@@ -270,13 +377,24 @@
       "color": "#24292f",
       "cli": {
         "driver": "cli",
-        "bin": ["copilot"],
-        "paths": ["%APPDATA%\\npm\\copilot.cmd"],
+        "bin": [
+          "copilot"
+        ],
+        "paths": [
+          "%APPDATA%\\npm\\copilot.cmd"
+        ],
         "args": {
-          "work": ["--allow-all-tools"],
-          "new": ["-p", "{prompt}"]
+          "work": [
+            "--allow-all-tools"
+          ],
+          "new": [
+            "-p",
+            "{prompt}"
+          ]
         },
-        "parse": {"type": "text"},
+        "parse": {
+          "type": "text"
+        },
         "context": "full",
         "verified": false
       },
@@ -287,7 +405,9 @@
           "/Applications/Visual Studio Code.app",
           "~/Applications/Visual Studio Code.app"
         ],
-        "uninstall": ["Microsoft Visual Studio Code"]
+        "uninstall": [
+          "Microsoft Visual Studio Code"
+        ]
       },
       "mcp": {
         "id": "vscode",
@@ -314,7 +434,9 @@
           "%LOCALAPPDATA%\\Programs\\Windsurf\\Windsurf.exe",
           "%LOCALAPPDATA%\\Programs\\windsurf\\Windsurf.exe"
         ],
-        "uninstall": ["Windsurf"]
+        "uninstall": [
+          "Windsurf"
+        ]
       },
       "mcp": {
         "id": "windsurf",
@@ -338,7 +460,9 @@
           "%LOCALAPPDATA%\\Programs\\Trae\\Trae.exe",
           "%LOCALAPPDATA%\\Programs\\Trae CN\\Trae CN.exe"
         ],
-        "uninstall": ["Trae"]
+        "uninstall": [
+          "Trae"
+        ]
       },
       "mcp": {
         "id": "trae",
@@ -359,12 +483,22 @@
       "color": "#8b5cf6",
       "cli": {
         "driver": "cli",
-        "bin": ["kiro-cli"],
+        "bin": [
+          "kiro-cli"
+        ],
         "args": {
-          "work": ["--trust-all-tools"],
-          "new": ["chat", "--no-interactive", "{prompt}"]
+          "work": [
+            "--trust-all-tools"
+          ],
+          "new": [
+            "chat",
+            "--no-interactive",
+            "{prompt}"
+          ]
         },
-        "parse": {"type": "text"},
+        "parse": {
+          "type": "text"
+        },
         "context": "full",
         "verified": false
       },
@@ -373,7 +507,9 @@
           "%LOCALAPPDATA%\\Programs\\Kiro\\Kiro.exe",
           "%LOCALAPPDATA%\\Programs\\kiro\\Kiro.exe"
         ],
-        "uninstall": ["Kiro"]
+        "uninstall": [
+          "Kiro"
+        ]
       },
       "mcp": {
         "id": "kiro",
@@ -393,17 +529,29 @@
       "label": "Goose",
       "color": "#f59e0b",
       "acp": {
-        "bin": ["goose"],
-        "args": ["acp"],
+        "bin": [
+          "goose"
+        ],
+        "args": [
+          "acp"
+        ],
         "verified": false
       },
       "cli": {
         "driver": "cli",
-        "bin": ["goose"],
+        "bin": [
+          "goose"
+        ],
         "args": {
-          "new": ["run", "-t", "{prompt}"]
+          "new": [
+            "run",
+            "-t",
+            "{prompt}"
+          ]
         },
-        "parse": {"type": "text"},
+        "parse": {
+          "type": "text"
+        },
         "context": "full",
         "verified": false
       },
@@ -411,7 +559,9 @@
         "detect": [
           "%LOCALAPPDATA%\\Programs\\Goose\\Goose.exe"
         ],
-        "uninstall": ["Goose"]
+        "uninstall": [
+          "Goose"
+        ]
       },
       "install_hint": "https://block.github.io/goose"
     },
@@ -420,18 +570,31 @@
       "label": "Kimi CLI",
       "color": "#0ea5e9",
       "acp": {
-        "bin": ["kimi"],
-        "args": ["acp"],
+        "bin": [
+          "kimi"
+        ],
+        "args": [
+          "acp"
+        ],
         "verified": false
       },
       "cli": {
         "driver": "cli",
-        "bin": ["kimi"],
+        "bin": [
+          "kimi"
+        ],
         "args": {
-          "work": ["--yolo"],
-          "new": ["-p", "{prompt}"]
+          "work": [
+            "--yolo"
+          ],
+          "new": [
+            "-p",
+            "{prompt}"
+          ]
         },
-        "parse": {"type": "text"},
+        "parse": {
+          "type": "text"
+        },
         "context": "full",
         "verified": false
       },
@@ -443,7 +606,9 @@
       "color": "#ec4899",
       "cli": {
         "driver": "cli",
-        "bin": ["crush"],
+        "bin": [
+          "crush"
+        ],
         "preset": "crush",
         "verified": false
       },
@@ -455,7 +620,9 @@
       "color": "#22c55e",
       "cli": {
         "driver": "cli",
-        "bin": ["aider"],
+        "bin": [
+          "aider"
+        ],
         "preset": "aider",
         "verified": false
       },
@@ -467,7 +634,11 @@
       "color": "#14b8a6",
       "cli": {
         "driver": "cli",
-        "bin": ["qodercli", "qoderclicn", "qodercn"],
+        "bin": [
+          "qodercli",
+          "qoderclicn",
+          "qodercn"
+        ],
         "paths": [
           "%USERPROFILE%\\.qoder\\bin\\qodercli\\qodercli.exe",
           "%USERPROFILE%\\.qoder-cn\\bin\\qoderclicn\\qoderclicn.exe",
@@ -485,8 +656,13 @@
           "%LOCALAPPDATA%\\Programs\\Qoder\\Qoder.exe",
           "%LOCALAPPDATA%\\Programs\\Qoder CN\\Qoder CN.exe"
         ],
-        "shortcuts": ["Qoder", "Qoder CN"],
-        "uninstall": ["Qoder"]
+        "shortcuts": [
+          "Qoder",
+          "Qoder CN"
+        ],
+        "uninstall": [
+          "Qoder"
+        ]
       },
       "install_hint": "https://qoder.com"
     },
@@ -496,7 +672,9 @@
       "color": "#111827",
       "cli": {
         "driver": "cli",
-        "bin": ["grok"],
+        "bin": [
+          "grok"
+        ],
         "paths": [
           "%USERPROFILE%\\.grok\\bin\\grok.exe",
           "%APPDATA%\\npm\\grok.cmd"
@@ -512,9 +690,18 @@
       "color": "#3b82f6",
       "cli": {
         "driver": "cli",
-        "bin": ["codebuddy"],
-        "args": {"new": ["-p", "{prompt}"]},
-        "parse": {"type": "text"},
+        "bin": [
+          "codebuddy"
+        ],
+        "args": {
+          "new": [
+            "-p",
+            "{prompt}"
+          ]
+        },
+        "parse": {
+          "type": "text"
+        },
         "context": "full",
         "verified": false
       },
@@ -526,9 +713,18 @@
       "color": "#6366f1",
       "cli": {
         "driver": "cli",
-        "bin": ["iflow"],
-        "args": {"new": ["-p", "{prompt}"]},
-        "parse": {"type": "text"},
+        "bin": [
+          "iflow"
+        ],
+        "args": {
+          "new": [
+            "-p",
+            "{prompt}"
+          ]
+        },
+        "parse": {
+          "type": "text"
+        },
         "context": "full",
         "verified": false
       }
@@ -539,9 +735,18 @@
       "color": "#e11d48",
       "cli": {
         "driver": "cli",
-        "bin": ["amp"],
-        "args": {"new": ["-x", "{prompt}"]},
-        "parse": {"type": "text"},
+        "bin": [
+          "amp"
+        ],
+        "args": {
+          "new": [
+            "-x",
+            "{prompt}"
+          ]
+        },
+        "parse": {
+          "type": "text"
+        },
         "context": "full",
         "verified": false
       }
@@ -552,9 +757,18 @@
       "color": "#84cc16",
       "cli": {
         "driver": "cli",
-        "bin": ["droid"],
-        "args": {"new": ["exec", "{prompt}"]},
-        "parse": {"type": "text"},
+        "bin": [
+          "droid"
+        ],
+        "args": {
+          "new": [
+            "exec",
+            "{prompt}"
+          ]
+        },
+        "parse": {
+          "type": "text"
+        },
         "context": "full",
         "verified": false
       }

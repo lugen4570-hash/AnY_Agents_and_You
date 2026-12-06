@@ -195,7 +195,7 @@ class Broker:
                     and r.job_tag(task["member"]) == task["epoch"] and current_digest(task["member"]) == task["digest"])
 
     def call(
-        self, pid: str, prompt: str, session: str | None, mode: str, room: Any
+        self, pid: str, prompt: str, session: str | None, mode: str, room: Any, images: tuple = ()
     ) -> tuple[bool, str, str | None, list[Any]]:
         if not access.allowed(room, pid, "read") or not access.allowed(room, pid, "post"):
             return False, "此成员未加入会话或没有读取、发言权限", session, []
@@ -237,7 +237,8 @@ class Broker:
                                 "board": [dict(b) for b in room.meta.get("board", [])],
                                 "permissions": access.permissions(room, pid), "model": room.effective_models(pid)[0] if not scope else "",
                                 "effort": room.effective_models(pid)[1] if not scope else "", "allow_work": bool(status.get("allow_work")),
-                                "execution": {"location": "member", "workdir": status["workdir"]}}}
+                                "execution": {"location": "member", "workdir": status["workdir"]},
+                                "images": [str(p) for p in images or ()]}}
             context = getattr(room, "turn_dispatch", {}).get(pid)
             if context is not None:
                 task["dispatch_device"] = context.device

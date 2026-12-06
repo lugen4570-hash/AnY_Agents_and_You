@@ -45,9 +45,9 @@ DRIVER_CAPS = {
     "acp": {"images": True, "native_compact": False, "handoff": False, "tools": False, "edits": True},
     "cli": {"images": False, "native_compact": False, "handoff": False, "tools": False, "edits": False},
     "http": {"images": False, "native_compact": False, "handoff": False, "tools": False, "edits": False},
-    "bridge": {"images": False, "native_compact": False, "handoff": False, "tools": False, "edits": False},
+    "bridge": {"images": True, "native_compact": False, "handoff": False, "tools": False, "edits": False},
     # 会外参与者：会议室不叫它，它自己经 /api/post 或 MCP 进来发言（IDE 里的 agent 都是这种）
-    "external": {"images": False, "native_compact": False, "handoff": False, "tools": False, "edits": False},
+    "external": {"images": True, "native_compact": False, "handoff": False, "tools": False, "edits": False},
 }
 
 SPECS: dict[str, dict[str, Any]] = {}          # id -> 规整过的配置（按加载顺序）
