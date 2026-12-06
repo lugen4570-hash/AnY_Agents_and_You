@@ -472,6 +472,7 @@ def main(argv=None):
         try:
             run_device(runners, tool_server)
         except KeyboardInterrupt:
+            # Expected: user stopped multi-agent member connector with Ctrl+C.
             pass
         return 0
     client = Client(args.server, key, workdir=args.workdir, allow_work=args.allow_work)

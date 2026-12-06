@@ -125,8 +125,10 @@ async function startInstalledApp(name, cloudUrl) {
     assert.equal(await evaluate('anyDesktop.canChooseWorkdir()'), true);
     assert.equal(await evaluate('fetch("/static/member-connector.zip").then(r => r.status)'), 200);
     if (name === 'Cojam') {
-      await waitFor('the account menu', () => evaluate('document.querySelector("#openCloudAccountBtn")?.hidden === false'));
-      await evaluate('document.querySelector("#accountBtn").click(); document.querySelector("#openCloudAccountBtn").click()');
+      await waitFor('the account settings tab', () => evaluate('Boolean(document.querySelector("#openSettingsBtn"))'));
+      await evaluate('document.querySelector("#accountBtn").click(); document.querySelector("#openSettingsBtn").click()');
+      await waitFor('the cloud tab', () => evaluate('Boolean(document.querySelector("[data-settings-tab=\\"cloud\\"]"))'));
+      await evaluate('document.querySelector("[data-settings-tab=\\"cloud\\"]").click()');
       await waitFor('the email sign-in form', () => evaluate('Boolean(document.querySelector("[data-email-toggle]"))'));
       await evaluate(`(() => {
         document.querySelector('[data-consent]').click();

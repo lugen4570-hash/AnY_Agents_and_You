@@ -101,7 +101,7 @@ def _http_check(spec):
         raise ValueError("请填写 HTTP / HTTPS 服务地址，不要在地址中放用户名或密码")
     body = {"type": "connection_test", "probe": True, "room": "", "room_title": "连接验证", "speaker": spec["id"],
             "mode": "discuss", "prompt": "这是 AI Bridge 的连接验证。请仅回复：连接成功。不要执行工具或修改文件。",
-            "session": "", "workdir": "", "goal": "验证连接", "images": [], "permissions": dict(access.PERMISSIONS, trigger=False),
+            "session": "", "workdir": "", "goal": "验证连接", "images": [], "permissions": dict(access.PERMISSIONS, trigger=False, files=False, work=False),
             "bridge_url": "", "bridge_key": ""}
     headers = dict(spec.get("headers") or {}, **{"Content-Type": "application/json"})
     if spec.get("token"):

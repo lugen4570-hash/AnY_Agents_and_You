@@ -2429,6 +2429,7 @@
   }
 
   function openAppSettings(tab) {
+    if (tab === 'tutorial') tab = 'about';
     settingsTab = tab || settingsTab || 'general';
     const headings = {
       general: t('settings.general'),

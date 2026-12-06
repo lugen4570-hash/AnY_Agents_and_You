@@ -70,12 +70,11 @@
 
   function updateAccountMenu() {
     const entry = document.getElementById('openCloudAccountBtn');
-    if (!entry) return;
-    entry.hidden = !caps?.enabled;
+    if (entry) entry.hidden = !caps?.enabled;
     if (!caps?.enabled) return;
     const active = Boolean(session);
     const label = accountDisplayLabel();
-    entry.textContent = active ? '账号与同步' : '登录 AnY 账号';
+    if (entry) entry.textContent = active ? '账号与同步' : '登录 AnY 账号';
     const nameEl = document.getElementById('accountName');
     const avatarEl = document.getElementById('accountAvatar');
     if (nameEl) {

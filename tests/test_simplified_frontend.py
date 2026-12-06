@@ -92,7 +92,7 @@ function resetNodes(html){
   modalHtml=html;
 }
 function combinedHtml(){
-  return [modalHtml,nodes.agentJoinedRooms?.innerHTML,nodes.settingsBody?.innerHTML].filter(Boolean).join('\n');
+  return [modalHtml,nodes.agentJoinedRooms?.innerHTML,nodes.settingsBody?.innerHTML,nodes.aboutTutorialMount?.innerHTML].filter(Boolean).join('\n');
 }
 function hasId(id){return combinedHtml().includes('id="'+id+'"')}
 function extractDataNodes(attr){
@@ -313,11 +313,11 @@ vm.runInContext(harnessJs,ctx);
   assert.ok(hasId('appSettingsModal'), 'Back from Connection wizard returns to Settings');
   ctx.hideModal();
 
-  // 7. openAppSettings tutorial -> manage members (openAgents) -> contactPolicy -> Back -> Back to tutorial
+  // 7. openAppSettings tutorial (mapped into About) -> manage members (openAgents) -> contactPolicy -> Back -> Back to About
   ctx.openAppSettings('tutorial');
   const manageBtn=extractDataNodes('data-onboard-action').find(n=>n.dataset.onboardAction==='manage');
   assert.ok(manageBtn,'Tutorial must render manage members button');
-  await getNode('settingsBody').children[0].onclick({target:{closest:sel=>sel==='[data-onboard-action]'?manageBtn:null}});
+  await getNode('aboutTutorialMount').children[0].onclick({target:{closest:sel=>sel==='[data-onboard-action]'?manageBtn:null}});
   await new Promise(r=>setTimeout(r,15));
   assert.ok(hasId('mHeaderBack'), 'openAgents opened from Settings tutorial must have Back button');
   extractDataNodes('data-contact-policy')[0].onclick();

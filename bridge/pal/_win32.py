@@ -484,6 +484,7 @@ def is_msix_packaged(
                 ):
                     return True
     except (OSError, ValueError):
+        # Expected: distribution.json may be missing, unreadable, or invalid on non-Store builds.
         pass
     return False
 

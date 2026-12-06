@@ -225,7 +225,7 @@ const custom=ctx.agentDefaultModelOptions(catalog,[],'manual-model');
 assert.equal(custom.showCustom,true);
 assert.match(custom.options,/<option value="__custom__" selected>/);
 assert.match(custom.options,/<option value="another-model">/);
-assert.match(ctx.agentDefaultModelOptions(catalog,[],'').options,/<option value="">使用程序默认模型/);
+assert.match(ctx.agentDefaultModelOptions(catalog,[],'').options,/<option value="">由程序决定/);
 '''
         result = subprocess.run(['node','-e',code],cwd=Path(__file__).resolve().parents[1],capture_output=True,text=True,timeout=20)
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)

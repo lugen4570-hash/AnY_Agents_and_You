@@ -8,7 +8,7 @@
         "driver": "cli",
         "bin": [
           "devin",
-          "%LOCALAPPDATA%\\devin\\cli\bin\\devin.exe"
+          "%LOCALAPPDATA%\\devin\\cli\\bin\\devin.exe"
         ],
         "args": {
           "base": [],
@@ -53,7 +53,7 @@
       "acp": {
         "bin": [
           "devin",
-          "%LOCALAPPDATA%\\devin\\cli\bin\\devin.exe",
+          "%LOCALAPPDATA%\\devin\\cli\\bin\\devin.exe",
           "~/.local/share/devin/cli/bin/devin",
           "/usr/local/bin/devin"
         ],

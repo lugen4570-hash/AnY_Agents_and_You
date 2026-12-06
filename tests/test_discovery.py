@@ -19,12 +19,16 @@ from bridge import access, common, connections, discovery, install, registry
 class TestDiscovery(unittest.TestCase):
     def test_discovery_only_commands_are_not_offered_as_automatic_drivers(self):
         entries = {entry["id"]: entry for entry in discovery.load_catalog()}
-        for agent_id in ("devin", "cline", "kilo", "vibe"):
+        for agent_id in ("cline", "kilo", "vibe"):
             with self.subTest(agent=agent_id), patch.object(discovery, "_find_cli", return_value="installed-agent"):
                 item = discovery._inspect_entry(entries[agent_id], set(), {}, {}, {}, set())
                 self.assertTrue(item["present"])
                 self.assertEqual(item["level"], "unsupported")
                 self.assertEqual(item["options"], [])
+        with patch.object(discovery, "_find_cli", return_value="installed-agent"):
+            devin = discovery._inspect_entry(entries["devin"], set(), {}, {}, {}, set())
+            self.assertTrue(devin["present"])
+            self.assertEqual(devin["level"], "direct")
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)

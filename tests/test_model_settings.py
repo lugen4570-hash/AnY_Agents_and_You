@@ -50,7 +50,7 @@ assert.equal(boxes.mSave.disabled,false);assert.match(boxes.mHint.textContent,/�
  pending.shift()([false,{error:'后台暂不可用'}]);await failed;assert.match(boxes.mHint.textContent,/后台暂不可用/);assert.equal(boxes.mSave.disabled,false);
  const retry=boxes.mSave.onclick();assert.deepEqual(JSON.parse(JSON.stringify(calls[1][1])),{ai:'agent',model:'fast',effort:''});
  pending.shift()([true,{}]);await retry;assert.equal(reloads,1);assert.match(boxes.mHint.textContent,/已保存/);assert.equal(boxes.mSave.disabled,true);
- boxes.mReset.onclick();assert.equal(boxes.mModel.value,'');assert.equal(boxes.mEffort.disabled,false);assert.match(boxes.mEffort.innerHTML,/会话默认/);
+ boxes.mReset.onclick();assert.equal(boxes.mModel.value,'');assert.equal(boxes.mEffort.disabled,false);assert.match(boxes.mEffort.innerHTML,/<option value="">高<\/option>/);
  const late=boxes.mSave.onclick();ctx.RID='room-b';boxes.mHint={textContent:'新会话'};
  pending.shift()([true,{}]);await late;assert.equal(boxes.mHint.textContent,'新会话');assert.equal(reloads,1);
  const markup=ctx.modelSettingsMarkup({model_supported:false,effort_supported:false,note:'Agent 自己管理'},false);

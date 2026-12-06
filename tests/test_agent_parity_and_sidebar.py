@@ -680,6 +680,7 @@ const ctx = vm.createContext({
   showModal: html => { dom = parseOpenAgents(html); },
   hideModal: () => {},
   post: async (url, body) => { posted = {url, body}; return [true, {}]; },
+  postWithDeviceApproval: async (url, body) => { posted = {url, body}; return [true, {}]; },
   loadState: async () => {},
   alert: msg => { throw new Error(msg); },
   document: {

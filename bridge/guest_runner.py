@@ -63,6 +63,7 @@ def discuss(runner, question, cancelled, *, work=False):
                 with process.stdin:
                     process.stdin.write(question.encode("utf-8")[:16 * 1024])
             except OSError:
+                # Expected: container stdin may close early if the process exits or is cancelled.
                 pass
 
         reader = threading.Thread(target=read_reply, daemon=True)
@@ -90,6 +91,7 @@ def discuss(runner, question, cancelled, *, work=False):
                     subprocess.run([*prefix, "rm", "-f", name], stdout=subprocess.DEVNULL,
                                    stderr=subprocess.DEVNULL, timeout=8)
                 except (OSError, subprocess.TimeoutExpired):
+                    # Expected: best-effort container cleanup after kill; container may already be gone.
                     pass
             writer.join(1)
             reader.join(1)
