@@ -100,6 +100,22 @@ def oauth_login(client: LocalClient, provider: str, consent: str):
             pass
 
 
+def account_display_label(session) -> str:
+    if not isinstance(session, dict):
+        return ""
+    for key in ("email", "display_name", "name", "phone", "account_label"):
+        val = str(session.get(key) or "").strip()
+        if val:
+            return val
+    acct = session.get("account")
+    if isinstance(acct, dict):
+        for key in ("email", "display_name", "name", "phone", "account_label"):
+            val = str(acct.get(key) or "").strip()
+            if val:
+                return val
+    return ""
+
+
 def available_providers(caps):
     return {key: label for key, label in PROVIDERS.items() if (
         caps.get("email") if key == "email"
@@ -111,9 +127,12 @@ def login(client: LocalClient, provider: str | None) -> int:
     caps = cloud(client, "capabilities")
     if not caps.get("enabled"):
         raise CliError(ERRORS["channel_unavailable"])
-    if caps.get("signed_in") and cloud(client, "session").get("account"):
-        print("当前后台已登录 AnY 云账号。")
-        return 0
+    if caps.get("signed_in"):
+        session = cloud(client, "session")
+        if session.get("account"):
+            label = account_display_label(session)
+            print(f"当前后台已登录 AnY 云账号（{label}）。" if label else "当前后台已登录 AnY 云账号。")
+            return 0
     available = available_providers(caps)
     if not available or (provider and provider not in available):
         raise CliError(ERRORS["channel_unavailable"])
@@ -147,7 +166,9 @@ def login(client: LocalClient, provider: str | None) -> int:
 
 def run_account(client: LocalClient, args: Namespace) -> int:
     try:
-        ensure_backend(client.port)
+        resolved = ensure_backend(client.port)
+        if isinstance(resolved, int):
+            client.port = resolved
         if args.command == "login":
             with login_lease(client):
                 return login(client, args.provider)
@@ -156,8 +177,13 @@ def run_account(client: LocalClient, args: Namespace) -> int:
             caps = cloud(client, "capabilities")
             if not caps.get("enabled"):
                 print("当前后台未开放云账号。")
-            elif caps.get("signed_in") and cloud(client, "session").get("account"):
-                print("已登录 AnY 云账号。")
+            elif caps.get("signed_in"):
+                session = cloud(client, "session")
+                if session.get("account"):
+                    label = account_display_label(session)
+                    print(f"已登录 AnY 云账号（{label}）。" if label else "已登录 AnY 云账号。")
+                else:
+                    print("当前未登录 AnY 云账号。")
             else:
                 print("当前未登录 AnY 云账号。")
             return 0

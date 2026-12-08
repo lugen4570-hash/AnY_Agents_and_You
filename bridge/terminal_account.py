@@ -10,7 +10,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, Checkbox, Input, Select, Static
 
 from .cli import CliError
-from .cli_account import ERRORS, available_providers, cloud
+from .cli_account import ERRORS, account_display_label, available_providers, cloud
 
 
 async def account_request(client, action, **data):
@@ -18,11 +18,16 @@ async def account_request(client, action, **data):
 
 
 async def account_state(client):
-    caps = await account_request(client, "capabilities")
+    caps = dict(await account_request(client, "capabilities") or {})
     if not caps.get("enabled"):
         return "unavailable", caps
-    if caps.get("signed_in") and (await account_request(client, "session")).get("account"):
-        return "signed_in", caps
+    if caps.get("signed_in"):
+        session = await account_request(client, "session")
+        if session.get("account"):
+            label = account_display_label(session)
+            if label:
+                caps["_account_label"] = label
+            return "signed_in", caps
     return "signed_out", caps
 
 
@@ -32,6 +37,14 @@ ACCOUNT_LABELS = {
     "signed_in": "AnY 账号 · 已登录",
     "signed_out": "AnY 账号 · 未登录",
 }
+
+
+def account_label(state: str, caps=None) -> str:
+    if state == "signed_in" and isinstance(caps, dict):
+        label = str(caps.get("_account_label") or "").strip()
+        if label:
+            return f"AnY 账号 · {label}"
+    return ACCOUNT_LABELS.get(state, ACCOUNT_LABELS["unavailable"])
 
 
 class AccountScreen(ModalScreen):
@@ -66,7 +79,7 @@ class AccountScreen(ModalScreen):
             yield Static(terms, id="account-terms")
             yield Checkbox("我已阅读并同意用户协议和隐私政策", id="account-consent")
             yield Input(placeholder="邮箱", id="account-email")
-            yield Input(placeholder="邮箱验证码", password=True, id="account-code")
+            yield Input(placeholder="邮箱验证码（明文输入）", password=False, id="account-code")
             yield Static("", id="account-feedback", markup=False)
             with Horizontal(id="account-actions"):
                 yield Button("登录", id="account-login", variant="primary")
@@ -84,7 +97,7 @@ class AccountScreen(ModalScreen):
         provider = self.query_one(Select)
         email = provider.value == "email"
         show_login = self.account_status == "signed_out" and bool(available_providers(self.caps))
-        self.query_one("#account-heading", Static).update(ACCOUNT_LABELS[self.account_status])
+        self.query_one("#account-heading", Static).update(account_label(self.account_status, self.caps))
         for widget in self.query("#account-provider, #account-terms, #account-consent, #account-login"):
             widget.display = show_login
             widget.disabled = self.busy or bool(self.pending_email)
@@ -174,6 +187,8 @@ class AccountScreen(ModalScreen):
                 if not result.get("signed_in"):
                     raise CliError("账号登录未完成，请重试。")
                 self.account_status = "signed_in"
+                with suppress(CliError):
+                    self.account_status, self.caps = await account_state(self.client)
                 self.pending_email = ""
                 self.query_one(Checkbox).value = False
                 self.query_one(Select).clear()

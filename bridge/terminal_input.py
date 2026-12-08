@@ -62,7 +62,7 @@ COMMANDS = {
     "debate": Command("开启论道，设置议题和参辩成员", "[议题]", optional=True),
     "debate-continue": Command("补充意见，继续上一场论道", "[补充意见]", optional=True),
     "debate-finish": Command("结束轮流发言并请主持人总结"),
-    "mode": Command("切换讨论或干活模式", "discuss|work"),
+    "mode": Command("切换讨论或干活模式（省略参数则切换）", "[discuss|work]", optional=True),
     "status": Command("查看目录、成员和执行状态"),
     "stop": Command("停止当前回复", "[成员]", optional=True),
     "approve": Command("批准等待确认的工具操作", "[成员]", optional=True),
@@ -101,6 +101,7 @@ COMMAND_ALIASES = {
     "模式": "mode",
     "状态": "status",
     "停止": "stop",
+    "停": "stop",
     "批准": "approve",
     "拒绝": "reject",
     "落盘": "wrapup",
@@ -126,6 +127,7 @@ COMMAND_ALIASES = {
     "更新": "update",
     "帮助": "help",
     "退出": "quit",
+    "exit": "quit",
 }
 
 

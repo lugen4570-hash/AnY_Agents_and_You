@@ -305,7 +305,7 @@ async function openNew(first,projectId){
   }
   const hasExplicit=projectId!==undefined;
   const selected=hasExplicit?(projectId||''):(S?(S.project||(S.standalone?'':legacyProject(S.workdir))):(PROJECTS[0]?.id||''));
-  const members=CONTACTS.filter(a=>a.enabled).map(a=>memberPermissionRow(a,false,a.default_permissions||{})).join('');
+  const members=CONTACTS.filter(a=>a.enabled).map(a=>memberPermissionRow(a,a.default_join===true,a.default_permissions||{})).join('');
   showModal('<h3>新建会话</h3><label>所属项目<select id="nProject"><option value=""'+(selected===''?' selected':'')+'>独立会话（不绑定项目）</option>'+PROJECTS.map(p=>'<option value="'+esc(p.id)+'"'+(selected===p.id?' selected':'')+'>'+esc(p.name)+'</option>').join('')+'</select></label><label>会话标题<input id="nTitle" maxlength="60" placeholder="这次想做什么？"></label><label>目标<textarea id="nAnn" placeholder="描述目标，可稍后修改"></textarea></label><h4>邀请联系人和设置权限</h4><div id="nContacts">'+(members||'<p class="hint">可以先创建空会话。</p>')+'</div><div class="btns"><button type="button" id="nCancel">取消</button><button type="button" id="nOk" class="pri">创建会话</button></div>');
   const rows=[...document.getElementById('nContacts').querySelectorAll('[data-member]')];
   const projectChoice=document.getElementById('nProject'),createButton=document.getElementById('nOk');
@@ -676,8 +676,26 @@ navSessionsButton.onclick=()=>showContactsNav(false);
 navContactsButton.onclick=()=>showContactsNav(true);
 navSearch.addEventListener('input',drawRooms);
 navSearch.addEventListener('keydown',e=>{if(e.key==='Escape'){navSearch.value='';drawRooms();navSearch.blur()}});
-document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'&&!document.getElementById('modal').classList.contains('show')){e.preventDefault();if(isDesktopNav())setNavCollapsed(false);else document.body.classList.add('nav-open');showContactsNav(false);navSearch.focus();navSearch.select()}});
-if(!/Mac|iPhone|iPad/.test(navigator.platform))document.querySelector('.nav-search kbd').textContent='Ctrl K';
+document.addEventListener('keydown',e=>{
+  if(!(e.ctrlKey||e.metaKey)||e.altKey||e.shiftKey)return;
+  if(document.getElementById('modal').classList.contains('show'))return;
+  const key=e.key.toLowerCase();
+  if(key==='k'){
+    e.preventDefault();
+    if(isDesktopNav())setNavCollapsed(false);else document.body.classList.add('nav-open');
+    showContactsNav(false);navSearch.focus();navSearch.select();
+  }else if(key==='b'){
+    e.preventDefault();
+    if(isDesktopNav())setNavCollapsed(!document.body.classList.contains('nav-collapsed'));
+    else document.body.classList.toggle('nav-open');
+  }
+});
+const isMacNav=/Mac|iPhone|iPad/.test(navigator.platform||'');
+const navSearchKbd=typeof document.querySelector==='function'?document.querySelector('.nav-search kbd'):null;
+if(navSearchKbd)navSearchKbd.textContent=isMacNav?'⌘ K':'Ctrl K';
+const navCloseBtn=document.getElementById('navClose'),navToggleBtn=document.getElementById('navToggle');
+if(navCloseBtn)navCloseBtn.title='收起侧栏 ('+(isMacNav?'⌘B':'Ctrl+B')+')';
+if(navToggleBtn)navToggleBtn.title='展开侧栏 ('+(isMacNav?'⌘B':'Ctrl+B')+')';
 
 function placeSidebarMenu(menu,x,y){
   if(typeof placeMessageTools==='function')return placeMessageTools(menu,x,y);

@@ -218,7 +218,7 @@ def _run_device(client, args):
             capabilities = client.call("/api/cloud/account", {"action": "capabilities"})
             consent = capabilities.get("consent_version")
             client.call("/api/cloud/account", {"action": "host_recovery_send", "email": args.email, "consent": consent})
-            code = getpass("请输入原账号邮箱收到的验证码：")
+            code = input("请输入原账号邮箱收到的验证码（明文输入）：").strip()
             return client.call("/api/cloud/account", {**payload, "action": "host_recovery_login", "email": args.email,
                                                      "code": code, "consent": consent})
         return client.call("/api/devices/cloud/recover", payload)
@@ -286,6 +286,12 @@ def main(argv=None):
             from .cli_account import run_account
 
             return run_account(client, args)
+        if args.command in ("device", "rooms", "messages", "send"):
+            from .cli_autostart import discover_port, server_ready
+            if not server_ready(client.port):
+                state, found_port = discover_port(client.port)
+                if state == "ready":
+                    client.port = found_port
         if args.command == "device":
             result = _run_device(client, args)
         elif args.command == "rooms":
@@ -311,10 +317,12 @@ def main(argv=None):
                     if error.name not in ("textual", "rich"):
                         raise
                     raise CliError('请先在源码目录运行 python -m pip install -e ".[cli]"。') from error
-                backend.result()
+                resolved_port = backend.result()
+                if isinstance(resolved_port, int):
+                    client.port = resolved_port
             AnYTerminal(client, getattr(args, "room", None)).run()
             return 0
-        print(json.dumps(result))
+        print(json.dumps(result, ensure_ascii=False))
         return 0
     except CliError as error:
         print(error, file=sys.stderr)

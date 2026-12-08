@@ -47,6 +47,9 @@ def data_directory():
     return primary if (_path_exists(primary) or not _path_exists(legacy)) else legacy
 
 
+PORT_SCAN_LIMIT = 35
+
+
 def server_ready(port):
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=1)
     try:
@@ -60,9 +63,7 @@ def server_ready(port):
         conn.close()
 
 
-def ensure_backend(port):
-    if server_ready(port):
-        return
+def _port_is_free(port):
     with socket.socket() as probe:
         if os.name == "nt":
             probe.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
@@ -70,8 +71,31 @@ def ensure_backend(port):
             probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             probe.bind(("127.0.0.1", port))
-        except OSError as error:
-            raise cli.CliError(f"无法使用端口 {port}。请稍后重试或设置 ROUNDTABLE_PORT。") from error
+            return True
+        except OSError:
+            return False
+
+
+def discover_port(base_port, limit=PORT_SCAN_LIMIT):
+    """Mirror desktop_electron/core.cjs port discovery: reuse running AnY or fall back to first free port."""
+    for offset in range(max(1, limit)):
+        candidate = base_port + offset
+        if candidate > 65535:
+            break
+        if server_ready(candidate):
+            return "ready", candidate
+        if _port_is_free(candidate):
+            return "free", candidate
+    return "occupied", base_port
+
+
+def ensure_backend(port):
+    state, target_port = discover_port(port)
+    if state == "ready":
+        return target_port
+    if state == "occupied":
+        end_port = min(65535, port + PORT_SCAN_LIMIT - 1)
+        raise cli.CliError(f"无法使用端口 {port}-{end_port}。请释放端口后重试或设置 ROUNDTABLE_PORT。")
 
     directory = Path(os.environ.get("ROUNDTABLE_LOG_DIR") or data_directory()).resolve()
     log = directory / "cli-server.log"
@@ -80,17 +104,17 @@ def ensure_backend(port):
     try:
         directory.mkdir(parents=True, exist_ok=True)
         with log.open("ab") as stream:
-            child = subprocess.Popen([sys.executable, "-m", "bridge.cli", "--port", str(port), "serve"],
+            child = subprocess.Popen([sys.executable, "-m", "bridge.cli", "--port", str(target_port), "serve"],
                                      cwd=Path(__file__).resolve().parents[1], stdin=subprocess.DEVNULL,
                                      stdout=stream, stderr=stream, env=env, **options)
         ready = False
         try:
             deadline = time.monotonic() + 20
             while time.monotonic() < deadline:
-                ready = server_ready(port)
+                ready = server_ready(target_port)
                 if ready:
                     Thread(target=child.wait, daemon=True).start()
-                    return
+                    return target_port
                 if child.poll() is not None:
                     break
                 time.sleep(0.2)

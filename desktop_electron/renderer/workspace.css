@@ -36,25 +36,6 @@ html.any-desktop-electron textarea {
   -webkit-user-select: text;
 }
 
-/* Subtle desktop scrollbars */
-html.any-desktop-electron ::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
-}
-
-html.any-desktop-electron ::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-html.any-desktop-electron ::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--mut) 28%, transparent);
-  border-radius: 999px;
-}
-
-html.any-desktop-electron ::-webkit-scrollbar-thumb:hover {
-  background: color-mix(in srgb, var(--mut) 48%, transparent);
-}
-
 /* Header network & local-core connection pill */
 html.any-desktop-electron .any-desktop-conn-pill {
   display: inline-flex;
@@ -262,27 +243,6 @@ html.any-desktop-electron header.chat-toolbar {
   -webkit-app-region: no-drag;
 }
 
-/* Connection pill: quiet transparent status text with a warm green dot */
-html.any-desktop-electron .any-desktop-conn-pill {
-  height: 26px;
-  background: transparent;
-  border: 0;
-}
-
-html.any-desktop-electron .any-desktop-conn-dot {
-  background: var(--success, light-dark(#3f7f45, #8ec06a));
-  box-shadow: none;
-}
-
-html.any-desktop-electron .any-code-copy-btn.copied {
-  color: var(--success, light-dark(#3f7f45, #8ec06a));
-  border-color: color-mix(in srgb, var(--success, light-dark(#3f7f45, #8ec06a)) 45%, var(--line));
-}
-
-html.any-desktop-electron .any-desktop-toast[data-tone="ok"] {
-  border-color: color-mix(in srgb, var(--success, light-dark(#3f7f45, #8ec06a)) 45%, var(--line));
-}
-
 /* Panel toggle button: quiet 32px square */
 html.any-desktop-electron #sideToggleBtn {
   width: 32px;
@@ -308,8 +268,13 @@ html.any-desktop-electron ::-webkit-scrollbar {
   height: 6px;
 }
 
+html.any-desktop-electron ::-webkit-scrollbar-track {
+  background: transparent;
+}
+
 html.any-desktop-electron ::-webkit-scrollbar-thumb {
   background: transparent;
+  border-radius: 999px;
 }
 
 html.any-desktop-electron *:hover::-webkit-scrollbar-thumb,

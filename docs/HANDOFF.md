@@ -1,5 +1,16 @@
 # AnY 交接摘要
 
+## 桌面端与 CLI UI/UX 第一批同步修复落地（2026-12-08）
+
+- 按 `docs/UI_UX_PARITY_AUDIT_2026-12-08.md` 第一批计划，同步完成桌面端（Electron 壳 + Web 工作台）与终端 CLI 的跨端基础修复与体验对齐：
+  - **桌面端（D1–D6）**：`openNew()` 遵循显式 `default_join === true` 预选（保留推荐默认不强勾选）；统一侧栏快捷键 `Ctrl/⌘+B` 与提示文案、macOS 自动显示 `⌘ K`/`⌘B` 并移除 Electron 重复 `Ctrl+K` 监听；统一右侧详情栏固定与 `#sidePin` 断点至 `1100px`；Electron 通过 `desktop-prefs.json` 持久化主题并按深浅色初始化 `BrowserWindow` 与标题栏按钮、`desktop:titlebar-theme` 放行启动页、`startup.css`/`startup.js` 完整支持深色模式；恢复干活模式顶栏 `var(--work)` 警戒线与 `#modeTag` 视觉高亮；拖拽上传改为监听 `any:upload-result` 按真实结果反馈并去重 `desktop_electron/renderer/workspace.css`。
+  - **CLI（P1/P2/P5/P6/P16、P4 撤回预览、P15 账号身份与明文验证码、C1–C3）**：`bridge/cli_autostart.py` 同步 Electron 的 35 端口（`8765–8799`）扫描发现与自动回退逻辑，非交互命令与交互终端均可自动发现回退端口上的本机核心；TUI 轮询 `messages?live=1` 并新增 `#live-preview` 实时流式预览；用户与人类成员消息启用 Markdown 渲染；`any account status` 与 TUI 显示真实邮箱/昵称，TUI 验证码输入与 `any device cloud-recover --email` 改为明文输入；非交互命令 JSON 输出改为 `ensure_ascii=False`；`/stop`/`/compact`/`/handoff`/`/return`/`/model`/`/invite` 剥离前导 `@`，补 `/停`、`/exit` 别名与无参 `/mode` 切换；`Esc` 改为 2.5s 双按确认防误停，新增 `ConfirmModal` 覆盖 `/undo`（前置调 `/undo/preview` 展示改动清单）、`/recall`（确认后自动回填原文草稿）与 `/wrapup`；右侧详情栏改为 `_details_wrap_width()` 动态折行。
+- **跨端/跨平台核对状态**：
+  - 源码实现覆盖 Windows、macOS（Apple Silicon & Intel）、Linux 的 Electron 桌面端、便携版（同源打包）与 CLI；成员连接端（`bridge/member.py`）不受本次 UI/UX 改动影响。
+  - 验证结果：新增 `tests/test_ui_ux_batch1.py`（12 项）全过；`python tests/run_all.py` 全量 60 个模块 707 项测试全部通过（0 失败）；Electron `npm run test:smoke` 通过；所有改动 JS/CJS 文件 `node --check` 通过。
+  - 尚未发版：本次仅提交推送源码、测试与文档，未重建 Windows/macOS 安装包、便携包、GitHub Release 或官网更新清单（待用户确认「推」或完成后续批次后统一同步发布）。
+- 工作区内既有的无关未提交变更（如 `bridge/agent_settings.py` 等）保持原样未纳入提交。
+
 ## 桌面端与 CLI UI/UX 及跨端同步审计落盘（2026-12-08）
 
 - 基于 `b78df95`（桌面端 `v2.8.58` / CLI `v2.8.49`）完成全量代码走查，覆盖 Electron 桌面壳、前端工作台与终端 CLI，并将详细条目、代码位置与三批同步迭代计划落盘至 `docs/UI_UX_PARITY_AUDIT_2026-12-08.md`。

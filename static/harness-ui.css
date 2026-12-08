@@ -139,7 +139,7 @@
 .change-diff .diff-add { background: color-mix(in srgb, #4ba879 20%, transparent); }
 .change-diff .diff-remove { background: color-mix(in srgb, #dc6258 20%, transparent); }
 
-@media (min-width: 1200px) {
+@media (min-width: 1100px) {
   #sidePin { display: inline-block; }
   body.meeting-side-docked {
     grid-template-columns: 278px minmax(0, 1fr) minmax(290px, 324px);
@@ -1426,7 +1426,14 @@ header.chat-toolbar {
 }
 body.work header,
 body.work header.chat-toolbar {
-  box-shadow: none !important;
+  box-shadow: inset 0 -2px 0 var(--work) !important;
+}
+body.work #modeTag {
+  background: color-mix(in srgb, var(--work) 14%, transparent);
+  color: var(--work);
+  border-radius: 999px;
+  padding: 2px 9px;
+  font-weight: 600;
 }
 #title {
   color: var(--text-primary, var(--fg));
@@ -2399,13 +2406,6 @@ html.any-desktop-electron {
     grid-template-columns: 0 minmax(0, 1fr);
     column-gap: 0;
   }
-  body.meeting-side-docked {
-    grid-template-columns: var(--nav-w, 276px) minmax(0, 1fr) minmax(290px, 324px);
-  }
-  body.meeting-side-docked.nav-collapsed {
-    grid-template-columns: 0 minmax(0, 1fr) minmax(290px, 324px);
-    column-gap: 0;
-  }
   #windowChrome {
     grid-area: auto;
     grid-column: 1 / -1;
@@ -2470,7 +2470,11 @@ html.any-desktop-electron {
     padding: 0 14px 0 16px;
     background: transparent;
     border-bottom: 1px solid color-mix(in srgb, var(--text-primary) 6%, transparent);
-    box-shadow: none !important;
+    box-shadow: none;
+  }
+  body.work #mainCard > header.chat-toolbar {
+    border-bottom-color: color-mix(in srgb, var(--work) 38%, transparent);
+    box-shadow: inset 0 -2px 0 var(--work) !important;
   }
   #mainCard > #feed {
     grid-area: auto;
@@ -2504,6 +2508,16 @@ html.any-desktop-electron {
     background: var(--bg-card);
     box-shadow: var(--shadow-lg);
     box-sizing: border-box;
+  }
+}
+
+@media (min-width: 1100px) {
+  body.meeting-side-docked {
+    grid-template-columns: var(--nav-w, 276px) minmax(0, 1fr) minmax(290px, 324px);
+  }
+  body.meeting-side-docked.nav-collapsed {
+    grid-template-columns: 0 minmax(0, 1fr) minmax(290px, 324px);
+    column-gap: 0;
   }
   body.meeting-side-docked #side {
     grid-area: auto;

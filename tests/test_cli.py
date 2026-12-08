@@ -164,7 +164,8 @@ class CojamCliTest(unittest.TestCase):
         result = output.getvalue()
         for marker in ("◆ 你", "● Claude · AI", "● Codex · AI", "○ Lee · 成员", "─ 系统"):
             self.assertIn(marker, result)
-        self.assertEqual(result.count("**原文**"), 3)
+        # Only 系统 preserves literal Markdown markers; 你, human members, and AI all render Markdown.
+        self.assertEqual(result.count("**原文**"), 1)
 
     @unittest.skipUnless(importlib.util.find_spec("textual"), "install the cli extra to test the terminal UI")
     def test_terminal_board_tab_and_completion(self):
@@ -345,6 +346,9 @@ class CojamCliTest(unittest.TestCase):
                 with patch.object(app, "submit") as submit:
                     app.state["running"] = ["codex"]
                     app.composer.set_text("/")
+                    await pilot.press("escape")
+                    submit.assert_not_called()
+                    # First Esc arms stop confirmation; second Esc within window confirms stop.
                     await pilot.press("escape")
                     submit.assert_not_called()
                     await pilot.press("escape")

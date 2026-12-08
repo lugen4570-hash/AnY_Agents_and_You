@@ -1,4 +1,17 @@
 (() => {
+  const rootEl = document.documentElement;
+  const darkMedia = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)') : null;
+  const effectiveTheme = () => {
+    const explicit = rootEl.dataset.theme;
+    if (explicit === 'dark' || explicit === 'light') return explicit;
+    return darkMedia?.matches ? 'dark' : 'light';
+  };
+  const syncStartupTheme = () => {
+    window.anyDesktop?.syncTheme?.(effectiveTheme());
+  };
+  syncStartupTheme();
+  darkMedia?.addEventListener?.('change', syncStartupTheme);
+
   const statusLine = document.getElementById('status');
   const heading = document.getElementById('startupHeading');
   const subTitle = document.getElementById('startupSub');

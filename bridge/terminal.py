@@ -3,6 +3,7 @@ import asyncio
 import os
 import re
 import secrets
+import time
 from contextlib import suppress
 from typing import Any
 
@@ -24,7 +25,7 @@ from textual.widgets.option_list import Option
 
 from . import cli_updater
 from .cli import CliError, room_path
-from .terminal_account import ACCOUNT_LABELS, AccountScreen, account_state
+from .terminal_account import ACCOUNT_LABELS, AccountScreen, account_label, account_state
 from .terminal_brand import (
     AGENT_FALLBACKS, CORAL, GOLD, INK, MINT, MUTED_TEXT,
     PAPER, RAISED, RED, SILVER, TERMINAL_THEME, Splash, WelcomeMark, splash_enabled,
@@ -133,7 +134,7 @@ def transcript_entry(message, agents, colors, members):
         return Padding(Group(header, *(Padding(item, (0, 0, 0, 2)) for item in body_items)), (0, 2, 1, 2))
 
     is_human = agent.get("kind") == "user" or members.get(speaker, {}).get("transport") == "human"
-    body_items = _message_body_items(message, markdown=(speaker != "你" and not is_human))
+    body_items = _message_body_items(message, markdown=True)
     content = Group(*body_items) if body_items else Text("")
 
     if speaker == "你" or is_human:
@@ -308,6 +309,44 @@ class SessionPicker(ModalScreen):
 
     def action_cancel(self):
         self.dismiss()
+
+
+class ConfirmModal(ModalScreen[bool]):
+    BINDINGS = [
+        ("escape", "cancel", "取消"),
+        ("n", "cancel", "取消"),
+        ("y", "confirm", "确认"),
+    ]
+
+    def __init__(self, title: str, body: str, *, confirm_label: str = "确认", danger: bool = False):
+        super().__init__()
+        self._title = title
+        self._body = body
+        self._confirm_label = confirm_label
+        self._danger = danger
+
+    def compose(self):
+        with Vertical(id="confirm-box"):
+            yield Label(plain(self._title), classes="heading")
+            yield Static(plain(self._body), id="confirm-body", markup=False)
+            with Horizontal(id="confirm-actions"):
+                yield Button(
+                    self._confirm_label,
+                    id="confirm-ok",
+                    variant="error" if self._danger else "primary",
+                )
+                yield Button("取消", id="confirm-cancel")
+
+    def on_mount(self):
+        self.query_one("#confirm-ok", Button).focus()
+
+    @on(Button.Pressed, "#confirm-ok")
+    def action_confirm(self):
+        self.dismiss(True)
+
+    @on(Button.Pressed, "#confirm-cancel")
+    def action_cancel(self):
+        self.dismiss(False)
 
 
 class CreateForm(ModalScreen):
@@ -501,13 +540,17 @@ class AnYTerminal(App):
     #status { width: 1fr; }
     #terminal-account { dock: right; }
     #activity { max-height: 4; }
+    #live-preview { display: none; height: auto; max-height: 8; padding: 0 2; background: $surface; border-top: solid $panel; color: $text; }
     #composer { height: auto; padding: 0 1; }
     #message { height: 3; border: round #46576b; background: $background; }
     #message:focus { border: round #9f7523; }
     #completion { display: none; width: 100%; padding: 0; background: $surface; border: round $panel; }
     #completion > .option-list--option-highlighted { background: $primary 30%; color: $text; }
     #prompt-hint { padding: 0 1; height: 1; color: $text-muted; text-overflow: ellipsis; }
-    CreateForm, SessionPicker, DebateForm { align: center middle; }
+    ConfirmModal, CreateForm, SessionPicker, DebateForm { align: center middle; }
+    #confirm-box { width: 64; max-width: 95%; height: auto; max-height: 85%; border: round #9f7523; background: $surface; padding: 1 2; }
+    #confirm-body { margin: 1 0; height: auto; max-height: 16; overflow-y: auto; }
+    #confirm-actions { height: auto; }
     #session-picker { width: 72; max-width: 95%; height: 18; max-height: 90%; border: round #9f7523; background: $surface; }
     #session-results { height: 1fr; border: none; }
     #new-form { width: 62; max-width: 95%; height: auto; border: round #9f7523; background: $surface; padding: 1 2; }
@@ -547,6 +590,7 @@ class AnYTerminal(App):
         self._transcript_records: list[dict[str, Any] | None] = []
         self._recalled_ids: set[int] = set()
         self._transcript_width: int | None = None
+        self._esc_stop_until: float = 0.0
         self.splash_active = False
         self.updating_cli = False
 
@@ -584,6 +628,7 @@ class AnYTerminal(App):
                         yield Static("你", id="roster", markup=False)
                     yield Button("看板 Tab", id="show-members", compact=True, classes="link-button")
                 yield RichLog(id="transcript", wrap=True, auto_scroll=False, max_lines=4000, min_width=10)
+                yield Static(id="live-preview", markup=False)
                 yield ReplyActivity(id="activity", markup=False)
                 yield Composer(self.complete_argument)
             with Vertical(id="details-pane"):
@@ -661,6 +706,8 @@ class AnYTerminal(App):
         self.update_masthead()
         self.composer.size_completion_menu()
         self.call_after_refresh(self._sync_transcript_width)
+        if self.show_details and self.state:
+            self.call_after_refresh(self._refresh_details_layout)
 
     @on(Button.Pressed, "#back-projects")
     def action_show_projects(self):
@@ -708,6 +755,29 @@ class AnYTerminal(App):
         self.show_details = visible
         self.query_one("#layout").set_class(visible, "expanded")
         self.focus_main()
+        if visible and self.state:
+            self.call_after_refresh(self._refresh_details_layout)
+        elif not visible:
+            self.call_after_refresh(self._sync_transcript_width)
+
+    def _details_wrap_width(self) -> int:
+        width = 0
+        with suppress(Exception):
+            details_widget = self.query_one("#details", Static)
+            region_w = getattr(details_widget.content_region, "width", 0) or 0
+            if region_w > 0:
+                width = region_w
+        if width <= 0:
+            total = max(40, getattr(self.size, "width", 100) or 100)
+            if self.show_details and total < 100:
+                width = total - 4
+            else:
+                width = min(42, int(total * 0.44)) - 5
+        return max(20, width - 1)
+
+    def _refresh_details_layout(self):
+        if self.show_details and self.state:
+            self.render_state(self.state)
         self.call_after_refresh(self._sync_transcript_width)
 
     def focus_main(self):
@@ -788,11 +858,12 @@ class AnYTerminal(App):
 
     @work(exclusive=True, group="account-status")
     async def refresh_account(self):
+        caps = {}
         try:
-            state, _ = await account_state(self.client)
+            state, caps = await account_state(self.client)
         except CliError:
             state = "unavailable"
-        self.screen_stack[0].query_one("#terminal-account", Button).label = ACCOUNT_LABELS[state] + " F4"
+        self.screen_stack[0].query_one("#terminal-account", Button).label = account_label(state, caps) + " F4"
 
     def action_resume(self):
         self.push_screen(SessionPicker(self.rooms, self.projects, self.room), self.resume_room)
@@ -820,6 +891,12 @@ class AnYTerminal(App):
         return super().check_action(action, parameters)
 
     def action_interrupt(self):
+        now = time.monotonic()
+        if now > self._esc_stop_until:
+            self._esc_stop_until = now + 2.5
+            self.notify("再次按 Esc（2.5 秒内）确认停止当前全部进行中的回复", severity="warning", timeout=3)
+            return
+        self._esc_stop_until = 0.0
         self.submit(room_path(self.room, "stop"), {})
 
     @on(Button.Pressed, "#home-new")
@@ -924,7 +1001,9 @@ class AnYTerminal(App):
         self._transcript_records.clear()
         self._recalled_ids.clear()
         self._transcript_width = None
+        self._esc_stop_until = 0.0
         self.query_one("#transcript", RichLog).clear()
+        self._render_live_preview({})
         title = next((item["title"] for item in self.rooms if item["id"] == room), room)
         self.query_one("#title", Static).update(plain(title or "AnY"))
         self.query_one(ReplyActivity).show([])
@@ -1034,6 +1113,7 @@ class AnYTerminal(App):
         )
 
         details = Text()
+        wrap_w = self._details_wrap_width()
         pending_approvals = self._pending_approvals()
         first_section = True
         if pending_approvals:
@@ -1047,7 +1127,7 @@ class AnYTerminal(App):
                 _append_wrapped_row(
                     details, "  ! ", f"bold {CORAL}",
                     f"{names.get(member, member)}：{approval.get('title', '')}{rem_tag}", PAPER,
-                    cont_indent="    ",
+                    cont_indent="    ", total_width=wrap_w,
                 )
             details.append("\n  F7 或 /approve 批准 · F8 或 /reject 拒绝", style=f"bold {CORAL}")
 
@@ -1055,7 +1135,7 @@ class AnYTerminal(App):
         append_details_header(details, "会议目标", SILVER, first=first_section)
         announcement = (state.get("announcement") or "").strip()
         if announcement:
-            _append_wrapped_row(details, "  ▌ ", f"bold {SILVER}", announcement, f"bold {PAPER}", cont_indent="  ▌ ")
+            _append_wrapped_row(details, "  ▌ ", f"bold {SILVER}", announcement, f"bold {PAPER}", cont_indent="  ▌ ", total_width=wrap_w)
         else:
             details.append("  ▌ ", style=f"dim {SILVER}")
             details.append("用 /announce 设置会议目标", style=f"dim {MUTED_TEXT}")
@@ -1068,7 +1148,7 @@ class AnYTerminal(App):
                     details.append("\n")
                 _append_wrapped_row(
                     details, "  [ ] ", f"bold {SILVER}", item["text"], PAPER,
-                    id_prefix=f"#{item['id']} ", id_style=f"bold {SILVER}", cont_indent="      ",
+                    id_prefix=f"#{item['id']} ", id_style=f"bold {SILVER}", cont_indent="      ", total_width=wrap_w,
                 )
         else:
             details.append("  暂无", style=f"dim {MUTED_TEXT}")
@@ -1081,7 +1161,7 @@ class AnYTerminal(App):
                     details.append("\n")
                 _append_wrapped_row(
                     details, "  › ", f"bold {SILVER}", item["text"], PAPER,
-                    id_prefix=f"#{item['id']} ", id_style=f"bold {SILVER}", cont_indent="    ",
+                    id_prefix=f"#{item['id']} ", id_style=f"bold {SILVER}", cont_indent="    ", total_width=wrap_w,
                 )
         else:
             details.append("  暂无", style=f"dim {MUTED_TEXT}")
@@ -1094,7 +1174,7 @@ class AnYTerminal(App):
                     details.append("\n")
                 _append_wrapped_row(
                     details, "  [x] ", f"dim {SILVER}", f"#{item['id']} {item['text']}", f"dim strike {MUTED_TEXT}",
-                    cont_indent="      ",
+                    cont_indent="      ", total_width=wrap_w,
                 )
         else:
             details.append("  暂无", style=f"dim {MUTED_TEXT}")
@@ -1108,7 +1188,7 @@ class AnYTerminal(App):
                     details.append("\n")
                 _append_wrapped_row(
                     details, "  ▸ ", f"bold {MUTED_TEXT}", f"{claim['shown']} · {claim['who']}", PAPER,
-                    cont_indent="    ",
+                    cont_indent="    ", total_width=wrap_w,
                 )
 
         # 6. 论道
@@ -1118,7 +1198,7 @@ class AnYTerminal(App):
             phase = {"running": "进行中", "summarizing": "总结中", "completed": "已完成", "interrupted": "已中断",
                      "cancelled": "已取消", "failed": "未完成"}.get(debate_state, "")
             append_details_header(details, "论道", GOLD, right_note=phase)
-            _append_wrapped_row(details, "  ▌ ", f"bold {GOLD}", debate["topic"], f"bold {PAPER}", cont_indent="  ▌ ")
+            _append_wrapped_row(details, "  ▌ ", f"bold {GOLD}", debate["topic"], f"bold {PAPER}", cont_indent="  ▌ ", total_width=wrap_w)
             details.append(f"\n  已完成 {debate.get('completed_rounds', 0)} 轮", style=GOLD)
 
         # 7. 成员
@@ -1168,6 +1248,37 @@ class AnYTerminal(App):
         )
         self.composer.refresh_completion()
 
+    def _render_live_preview(self, live_map):
+        widget = self.query_one("#live-preview", Static)
+        if not isinstance(live_map, dict):
+            widget.update("")
+            widget.display = False
+            return
+        names = {a["id"]: a["label"] for a in self.state.get("agents", [])}
+        colors = agent_colors(self.state)
+        blocks = Text()
+        shown = 0
+        for member, entry in live_map.items():
+            if not isinstance(entry, dict):
+                continue
+            answer = plain(entry.get("answer") or "").strip()
+            if not answer:
+                continue
+            if shown:
+                blocks.append("\n")
+            label = plain(names.get(member, member))
+            color = colors.get(member) or GOLD
+            secs = elapsed_text(entry.get("secs"))
+            blocks.append(f"● {label} · 输出中 {secs}\n", style=f"bold {color}")
+            tail_lines = answer.splitlines()[-5:]
+            snippet = "\n".join(tail_lines)
+            if len(snippet) > 400:
+                snippet = "…" + snippet[-399:]
+            blocks.append("  " + snippet.replace("\n", "\n  "), style=PAPER)
+            shown += 1
+        widget.update(blocks)
+        widget.display = shown > 0
+
     def render_messages(self, batch):
         log = self.query_one("#transcript", RichLog)
         if batch["next"] < self.cursor:
@@ -1210,6 +1321,7 @@ class AnYTerminal(App):
             self._append_transcript(transcript_entry(message, agents, colors, members), scroll_end=False, message=message)
         if follow and batch["messages"]:
             log.scroll_end(animate=False)
+        self._render_live_preview(batch.get("live") or {})
         self.cursor = batch["next"]
 
     @work(exclusive=True, group="refresh")
@@ -1251,7 +1363,7 @@ class AnYTerminal(App):
                                 self.render_state(state)
                             last_state_room, state_due = room, now + 2
                     if self.room == room:
-                        batch = await self.request(room_path(room, f"messages?since={self.cursor}"))
+                        batch = await self.request(room_path(room, f"messages?since={self.cursor}&live=1"))
                         if not self.is_running:
                             break
                         if self.room == room:
@@ -1292,7 +1404,8 @@ class AnYTerminal(App):
             if index == 0:
                 return {pid: label for pid, label in participants.items()
                         if any(models.get(pid, {}).get(key) for key in ("model_supported", "effort_supported"))}, " "
-            model = models.get(args[0], {})
+            member_arg = args[0].lstrip("@")
+            model = models.get(member_arg, {})
             if index == 1 and (model.get("model_supported") or model.get("effort_supported")):
                 hints = model.get("model_labels", {})
                 return {"default": "由 Agent 决定", **{name: hints.get(name, "模型") for name in model.get("models", [])}}, " "
@@ -1386,7 +1499,8 @@ class AnYTerminal(App):
             self.show_skills(argument.strip().lstrip("@"))
             return
         if command == "model" and len(argument.split()) < 2:
-            self.composer.set_text("/model " + (argument + " " if argument else ""))
+            cleaned = argument.strip().lstrip("@")
+            self.composer.set_text("/model " + (cleaned + " " if cleaned else ""))
             if not self.composer.menu.display:
                 self.notify("请选择可配置的成员，或输入 /model 成员 模型 [强度]。", severity="warning")
             return
@@ -1395,8 +1509,87 @@ class AnYTerminal(App):
         except CliError as error:
             self.notify(str(error), severity="warning")
             return
-        self.submit(room_path(self.room, action), data, draft=event.text,
-                    handoff=argument if command == "handoff" else None)
+        if command == "undo":
+            self._confirm_undo(data["step"], draft=event.text)
+            return
+        if command == "recall":
+            self._confirm_recall(data["id"], draft=event.text)
+            return
+        if command == "wrapup":
+            self._confirm_wrapup(draft=event.text)
+            return
+        handoff_target = argument.strip().lstrip("@") if command == "handoff" else None
+        self.submit(room_path(self.room, action), data, draft=event.text, handoff=handoff_target)
+
+    @work(group="confirm-undo")
+    async def _confirm_undo(self, seq: int, *, draft: str):
+        room = self.room
+        if not room:
+            return
+        try:
+            preview = await self.request(room_path(room, "undo/preview"), {"step": seq})
+        except CliError as error:
+            self.notify(plain(error), severity="error", markup=False)
+            return
+        if self.room != room:
+            return
+        if not preview.get("ok"):
+            self.notify(plain(preview.get("error") or "无法撤回此步骤。"), severity="warning", markup=False)
+            return
+        plan = preview.get("plan") or {}
+        lines = [f"将撤回第 #{seq} 步（{plan.get('ai') or 'AI'}）："]
+        for item in (plan.get("items") or [])[:15]:
+            lines.append(f"  · [{item.get('act', '')}] {item.get('path', '')}")
+        extra = len(plan.get("items") or []) - 15
+        if extra > 0:
+            lines.append(f"  … 另有 {extra} 个文件")
+        outside = plan.get("outside") or []
+        if outside:
+            lines.append(f"注意：以下工作区外文件不会自动撤回：{', '.join(outside[:5])}")
+
+        def on_confirm(confirmed: bool | None):
+            if confirmed and self.room == room:
+                self.submit(room_path(room, "undo"), {"step": seq}, draft=draft)
+
+        self.push_screen(
+            ConfirmModal("确认撤回文件修改", "\n".join(lines), confirm_label="确认撤回", danger=True),
+            on_confirm,
+        )
+
+    def _confirm_recall(self, mid: int, *, draft: str):
+        room = self.room
+        if not room:
+            return
+        target = next((rec for rec in reversed(self._transcript_records) if rec and rec.get("id") == mid), None)
+        snippet = plain((target or {}).get("text") or "").strip().replace("\n", " ")
+        if len(snippet) > 80:
+            snippet = snippet[:79] + "…"
+        body = f"确认撤回消息 #{mid}？\n撤回后会停止该消息触发的进行中回复，并将原文回填到输入框。"
+        if snippet:
+            body += f"\n\n原文预览：{snippet}"
+
+        def on_confirm(confirmed: bool | None):
+            if confirmed and self.room == room:
+                self.submit(room_path(room, "recall"), {"id": mid}, draft=draft, restore_recall_draft=True)
+
+        self.push_screen(
+            ConfirmModal("确认撤回消息", body, confirm_label="确认撤回", danger=True),
+            on_confirm,
+        )
+
+    def _confirm_wrapup(self, *, draft: str):
+        room = self.room
+        if not room:
+            return
+
+        def on_confirm(confirmed: bool | None):
+            if confirmed and self.room == room:
+                self.submit(room_path(room, "wrapup"), {}, draft=draft)
+
+        self.push_screen(
+            ConfirmModal("确认整理并落盘", "将把本场会话的结论与待办整理并落盘到工作区。确认继续？", confirm_label="确认落盘"),
+            on_confirm,
+        )
 
     def show_status(self):
         if self.room:
@@ -1448,7 +1641,7 @@ class AnYTerminal(App):
         if command == "debate-finish":
             return "debate/finish", {}
         if command in ("stop", "compact"):
-            return command, {"ai": argument}
+            return command, {"ai": argument.strip().lstrip("@")}
         if command in ("approve", "reject"):
             _, approval = self._resolve_approval_target(argument, command)
             return "turn/approval", {"id": approval["id"], "decision": "allow" if command == "approve" else "deny"}
@@ -1484,28 +1677,37 @@ class AnYTerminal(App):
                 mid = int(mine[0]["id"])
             return "recall", {"id": mid}
         if command in ("handoff", "return"):
-            if not argument:
+            target = argument.strip().lstrip("@")
+            if not target:
                 raise CliError(f"用法 /{command} 成员ID")
-            return "handoff", {"ai": argument, "on": command == "handoff"}
+            return "handoff", {"ai": target, "on": command == "handoff"}
         if command == "model":
             parts = argument.split()
             if len(parts) not in (2, 3):
                 raise CliError("用法 /model 成员 模型 [强度]，default 使用默认值。")
             member, model, effort = (parts + [""])[:3]
+            member = member.lstrip("@")
             return "models", {"ai": member, "model": "" if model == "default" else model,
                               "effort": "" if effort == "default" else effort}
         if command == "mode":
-            if argument not in ("discuss", "work"):
-                raise CliError("用法 /mode discuss 或 /mode work")
-            return "mode", {"mode": argument}
+            raw_mode = argument.strip().lower()
+            if not raw_mode:
+                next_mode = "discuss" if self.state.get("mode") == "work" else "work"
+                return "mode", {"mode": next_mode}
+            mode_aliases = {"讨论": "discuss", "干活": "work"}
+            resolved_mode = mode_aliases.get(raw_mode, raw_mode)
+            if resolved_mode not in ("discuss", "work"):
+                raise CliError("用法 /mode [discuss|work]")
+            return "mode", {"mode": resolved_mode}
         if command == "invite":
-            contact = next((a for a in self.state.get("agents", []) if a["id"] == argument and a["enabled"]), None)
+            target = argument.strip().lstrip("@")
+            contact = next((a for a in self.state.get("agents", []) if a["id"] == target and a["enabled"]), None)
             if contact is None:
                 raise CliError("请用 /agents 查看已启用的联系人 ID。")
-            if argument in self.state.get("participants", []):
+            if target in self.state.get("participants", []):
                 raise CliError("此联系人已经加入会话。")
             permissions = {"read": True, "post": True, "trigger": True, **contact.get("default_permissions", {})}
-            return "invite", {"contact": argument, "permissions": permissions}
+            return "invite", {"contact": target, "permissions": permissions}
         if command == "announce":
             return "announcement", {"text": argument}
         if command == "todo":
@@ -1519,7 +1721,8 @@ class AnYTerminal(App):
         return "send", {"text": value}
 
     @work(group="send")
-    async def submit(self, path, data, *, draft=None, created=False, project_created=False, handoff=None):
+    async def submit(self, path, data, *, draft=None, created=False, project_created=False, handoff=None,
+                     restore_recall_draft=False):
         if self.sending:
             return
         self.sending = True
@@ -1534,6 +1737,13 @@ class AnYTerminal(App):
                     self.composer.set_text("")
                 elif room != self.room and self.drafts.get(room) == draft:
                     self.drafts[room] = ""
+            if restore_recall_draft and isinstance(result, dict):
+                restored_text = str((result.get("draft") or {}).get("text") or "")
+                if restored_text:
+                    if room == self.room and not self.composer.prompt.text.strip():
+                        self.composer.set_text(restored_text)
+                    elif room != self.room and not (self.drafts.get(room) or "").strip():
+                        self.drafts[room] = restored_text
             if project_created:
                 project = result["project"]
                 self.render_rooms(await self.request("/api/rooms"))

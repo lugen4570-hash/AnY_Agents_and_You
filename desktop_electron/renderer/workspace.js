@@ -113,11 +113,22 @@
     overlay.innerHTML = '<div class="any-drop-card"><div class="any-drop-title">松开鼠标，将文件添加到当前会话</div><div class="any-drop-sub">支持拖拽多份文件或图片直接上传</div></div>';
     document.body.appendChild(overlay);
 
-    window.addEventListener('drop', event => {
+    window.addEventListener('drop', () => {
       overlay.classList.remove('active');
-      const files = event.dataTransfer?.files;
-      if (files && files.length > 0) {
-        showToast(`已添加 ${files.length} 个附件`, 'ok');
+    });
+
+    window.addEventListener('any:upload-result', event => {
+      const detail = event?.detail || {};
+      if (detail.noRoom) {
+        showToast('请先进入一个会话后再拖入附件', 'warn', 3200);
+        return;
+      }
+      const ok = Number(detail.succeeded || 0);
+      const fail = Number(detail.failed || 0);
+      if (ok > 0 && fail === 0) {
+        showToast(`已添加 ${ok} 个附件`, 'ok');
+      } else if (ok > 0 && fail > 0) {
+        showToast(`已添加 ${ok} 个附件，${fail} 个上传失败`, 'warn', 3400);
       }
     });
   }
@@ -137,21 +148,6 @@
     window.addEventListener('keydown', event => {
       const mod = event.ctrlKey || event.metaKey;
       const key = event.key;
-
-      // Ctrl/Cmd + K: expand sidebar if collapsed, then focus & select #navSearch
-      if (mod && !event.shiftKey && !event.altKey && (key === 'k' || key === 'K')) {
-        const search = document.getElementById('navSearch');
-        if (!search) return;
-        event.preventDefault();
-        if (document.body.classList.contains('nav-collapsed')) {
-          document.getElementById('navToggle')?.click();
-        }
-        requestAnimationFrame(() => {
-          search.focus();
-          search.select?.();
-        });
-        return;
-      }
 
       // Ctrl/Cmd + Shift + L: open local core logs
       if (mod && event.shiftKey && !event.altKey && (key === 'l' || key === 'L')) {
@@ -187,7 +183,7 @@
     };
 
     try {
-      const saved = localStorage.getItem(NAV_COLLAPSE_KEY) ?? localStorage.getItem(LEGACY_NAV_KEY);
+      const saved = localStorage.getItem(LEGACY_NAV_KEY) ?? localStorage.getItem(NAV_COLLAPSE_KEY);
       if (saved === '1' && isDesktopWidth() && !document.body.classList.contains('nav-collapsed')) {
         document.getElementById('navClose')?.click();
       }

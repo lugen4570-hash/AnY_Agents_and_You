@@ -1,5 +1,6 @@
 const { app, BrowserWindow, Menu, dialog, ipcMain, net, protocol, session, shell } = require('electron');
 const { randomBytes } = require('node:crypto');
+const fsSync = require('node:fs');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -239,6 +240,31 @@ async function closeWindow(event) {
   window.close();
 }
 
+function desktopPrefsPath() {
+  return path.join(app.getPath('userData'), 'desktop-prefs.json');
+}
+
+function readDesktopPrefs() {
+  try {
+    const raw = fsSync.readFileSync(desktopPrefsPath(), 'utf8');
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+async function writeDesktopPrefs(patch) {
+  try {
+    const next = { ...readDesktopPrefs(), ...patch };
+    const file = desktopPrefsPath();
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, JSON.stringify(next, null, 2), 'utf8');
+  } catch {
+    // Ignore non-fatal preference persistence errors.
+  }
+}
+
 function captionOverlay(theme) {
   const dark = theme === 'dark';
   return {
@@ -273,7 +299,9 @@ function registerIpc() {
     });
   }
   ipcMain.on('desktop:titlebar-theme', (event, theme) => {
-    if (!workspaceEventAllowed(event, '/') || (theme !== 'light' && theme !== 'dark')) return;
+    const allowed = workspaceEventAllowed(event, '/') || workspaceEventAllowed(event, '/renderer/startup.html');
+    if (!allowed || (theme !== 'light' && theme !== 'dark')) return;
+    writeDesktopPrefs({ theme });
     if (window && !window.isDestroyed() && typeof window.setTitleBarOverlay === 'function') {
       try { window.setTitleBarOverlay(captionOverlay(theme)); } catch { /* unsupported on this platform */ }
     }
@@ -331,12 +359,14 @@ else {
         event.preventDefault();
       }
     });
+    const initialPrefs = readDesktopPrefs();
+    const initialTheme = initialPrefs.theme === 'dark' ? 'dark' : 'light';
     window = new BrowserWindow({
       title: 'AnY', width: 1280, height: 860, minWidth: 800, minHeight: 600,
-      backgroundColor: '#f4f3f0',
+      backgroundColor: initialTheme === 'dark' ? '#121110' : '#f4f3f0',
       autoHideMenuBar: true,
       titleBarStyle: 'hidden',
-      titleBarOverlay: captionOverlay('light'),
+      titleBarOverlay: captionOverlay(initialTheme),
       webPreferences: { session: profile, preload: path.join(__dirname, 'preload.cjs'),
         contextIsolation: true, sandbox: true, nodeIntegration: false },
     });

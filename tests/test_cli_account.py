@@ -95,7 +95,7 @@ class TerminalAccountTests(unittest.TestCase):
             def call(self, path, data=None):
                 if path == "/api/rooms":
                     return {"rooms": [], "projects": []}
-                if path.endswith("/messages?since=0"):
+                if "/messages?" in path:
                     return {"messages": [], "next": 0}
                 if path != "/api/cloud/account":
                     return {}
@@ -152,7 +152,7 @@ class TerminalAccountTests(unittest.TestCase):
                         await pilot.press("enter")
                         code = screen.query_one("#account-code", Input)
                         await wait_for(lambda: code.display)
-                        self.assertTrue(code.password)
+                        self.assertFalse(code.password)
                         code.value = "12345678"
                         await pilot.press("enter")
                         await wait_for(lambda: "已登录" in str(entry.label))

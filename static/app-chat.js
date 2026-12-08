@@ -446,8 +446,20 @@ document.addEventListener('dragover',e=>{if([...(e.dataTransfer||{}).types||[]].
 document.addEventListener('drop',async e=>{
   if(!e.dataTransfer||!e.dataTransfer.files.length)return;
   e.preventDefault();dragN=0;document.body.classList.remove('drag');
+  const files=[...e.dataTransfer.files];
   const rid=RID;
-  await Promise.all([...e.dataTransfer.files].map(f=>upload(f,rid)));
+  if(!rid){
+    if(typeof dispatchEvent==='function'&&typeof CustomEvent==='function'){
+      dispatchEvent(new CustomEvent('any:upload-result',{detail:{total:files.length,succeeded:0,failed:0,noRoom:true}}));
+    }
+    return;
+  }
+  const results=await Promise.all(files.map(f=>upload(f,rid)));
+  const succeeded=results.filter(Boolean).length;
+  const failed=results.length-succeeded;
+  if(typeof dispatchEvent==='function'&&typeof CustomEvent==='function'){
+    dispatchEvent(new CustomEvent('any:upload-result',{detail:{total:results.length,succeeded,failed,noRoom:false}}));
+  }
 });
 // 引用回复
 let quote=null;

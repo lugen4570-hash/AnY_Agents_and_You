@@ -8,22 +8,22 @@
 
 ## 一、桌面端现存 UI/UX 问题与毛刺（修 / 改）
 
-- [ ] **D1. 新建会话忽略 Agent 的 `default_join` 默认勾选配置**
+- [x] **D1. 新建会话忽略 Agent 的 `default_join` 默认勾选配置**（2026-12-08 第一批已修：`openNew()` 仅预选显式 `default_join === true` 的联系人，保持推荐默认不强勾选）
   - 位置：`static/workspace.js`（`L308`）、`static/agent-settings.js`（`L63`）
   - 现象：Agent 高级设置提供「新建会话时默认邀请（默认勾选此 Agent）」，但 `openNew()` 传给 `memberPermissionRow` 的 `selected` 硬编码为 `false`。每次建房都要重新手动勾选常用 AI，新手也易建出 0 成员空房间。
-- [ ] **D2. 快捷键冲突、Tooltip 误导与 macOS 键标错配**
+- [x] **D2. 快捷键冲突、Tooltip 误导与 macOS 键标错配**（2026-12-08 第一批已修：统一 `Ctrl/⌘+B` 开关侧栏与提示文案、macOS 自动显示 `⌘ K`/`⌘B`、移除 Electron 重复 `Ctrl+K` 监听）
   - 位置：`index.html`（`L27, L30, L43`）、`static/workspace.js`（`L679-L680`）、`desktop_electron/renderer/workspace.js`（`L142-L154`）
   - 现象：`#navClose` / `#navToggle` 的 tooltip 写 `Ctrl+K`，但 `Ctrl+K` 实际只展开侧栏并聚焦搜索框、从不收起侧栏，缺少标准侧栏开关快捷键（如 `Ctrl/⌘+B`）；Electron 侧与 Web 侧重复监听 `Ctrl+K`，且 Electron 侧未判断 `#modal` 是否打开、未从联系人视图切回会话视图；macOS 下搜索框 `<kbd>` 仍写死 `Ctrl K` 未切为 `⌘ K`。
-- [ ] **D3. 右侧详情栏「固定」存在三套断点打架**
+- [x] **D3. 右侧详情栏「固定」存在三套断点打架**（2026-12-08 第一批已修：统一 JS 与 CSS 固定/按钮断点至 `1100px`）
   - 位置：`static/app-meeting.js`（`L130`）、`static/harness-ui.css`（`L142-L143, L2402-L2408`）
   - 现象：JS 在 `1100px` 启用 `meeting-side-docked`，`#sidePin` 按钮在 `1200px` 才显示，网格规则在 `850px` 生效。窗口宽 `1100–1199px` 时面板已被固定但看不到「取消固定」按钮。
-- [ ] **D4. 深色模式启动闪白 + 启动页标题栏按钮配色不联动**
+- [x] **D4. 深色模式启动闪白 + 启动页标题栏按钮配色不联动**（2026-12-08 第一批已修：`desktop-prefs.json` 记忆主题、`BrowserWindow` 按主题初始化、`titlebar-theme` 放行启动页、`startup.css`/`startup.js` 支持深色联动）
   - 位置：`desktop_electron/main.cjs`（`L275-L279, L334-L339`）、`desktop_electron/renderer/startup.html`、`desktop_electron/renderer/startup.js`
   - 现象：`BrowserWindow` 写死浅色 `backgroundColor: '#f4f3f0'` 与浅色 `titleBarOverlay`；`desktop:titlebar-theme` 白名单仅放行 `/` 不放行 `/renderer/startup.html`，导致深色模式用户启动闪白且启动页右上角窗口按钮配色冲突。
-- [ ] **D5. 干活模式顶部安全警示视觉被覆盖**
+- [x] **D5. 干活模式顶部安全警示视觉被覆盖**（2026-12-08 第一批已修：恢复 `body.work` 顶栏警戒线与 `#modeTag` 胶囊高亮）
   - 位置：`static/app.css`（`L34`）、`static/harness-ui.css`（`L1427-L1430, L2473`）
   - 现象：`body.work header` 原本的警戒色线被 `box-shadow: none !important` 覆盖，切到干活模式后主画布视觉风险区分度偏弱。
-- [ ] **D6. 拖拽上传虚假成功 Toast & Electron 样式重复**
+- [x] **D6. 拖拽上传虚假成功 Toast & Electron 样式重复**（2026-12-08 第一批已修：通过 `any:upload-result` 按真实上传结果反馈并清理 `workspace.css` 重复块）
   - 位置：`desktop_electron/renderer/workspace.js`（`L116-L122`）、`desktop_electron/renderer/workspace.css`（`L40-L106, L266-L318`）
   - 现象：`window.drop` 立即弹绿色「已添加 N 个附件」，未等待 `upload()` 结果（无会话、超 25MB、上传失败均误报成功）；`workspace.css` 内存在滚动条、状态胶囊、Toast 多段重复定义。
 
@@ -65,12 +65,12 @@
 
 | 编号 | 功能项 | 桌面端现状 | CLI 现状 | 相关代码 |
 | --- | --- | --- | --- | --- |
-| **P1** | 端口占用自动回退与发现 | 扫描 `8765–8799` 自动避让并发现已有核心 | 写死单端口 `8765`，冲突即报错且连不上桌面端回退端口 | `desktop_electron/core.cjs#L169-L186` vs `bridge/cli_autostart.py#L63-L75` |
-| **P2** | 流式回复上屏 | 轮询 `messages?live=1` 渲染 `live[ai].answer` | 未带 `live=1`，不显示流式正文 | `static/app-runtime.js#L27` vs `bridge/terminal.py#L1254` |
+| **P1** ✅ | 端口占用自动回退与发现 | 扫描 `8765–8799` 自动避让并发现已有核心 | 2026-12-08 第一批已同步 `discover_port` 35 端口扫描与回退发现 | `desktop_electron/core.cjs#L169-L186` & `bridge/cli_autostart.py` |
+| **P2** ✅ | 流式回复上屏 | 轮询 `messages?live=1` 渲染 `live[ai].answer` | 2026-12-08 第一批已同步 `messages?live=1` 与 `#live-preview` 实时流式预览 | `static/app-runtime.js#L27` & `bridge/terminal.py` |
 | **P3** | 失败重试（含撤回后重试） | 失败卡片支持 `/turn/retry` 与 `/turn/retry/preview` | 成员栏标「执行失败」，无 `/retry` 命令 | `static/harness-ui.js#L1446-L1453` vs `bridge/terminal.py#L1010-L1011` |
-| **P4** | 改动 Diff 审阅与撤回预览 | 「改动」Tab 看 `/step/diff`；撤回前调 `/undo/preview` 并确认 | 无 diff 查看；`/undo` 无预览无确认直接改磁盘 | `static/app-meeting.js#L385-L394` vs `bridge/terminal.py#L1462-L1473` |
-| **P5** | 撤回消息确认与草稿回填 | 确认后撤回并自动回填原文/附件/引用到输入框 | `/recall` 无确认且不回填原文 | `static/app-chat.js#L146-L199` vs `bridge/terminal.py#L1474-L1485` |
-| **P6** | 用户/人类消息 Markdown 渲染 | 自己、人类成员、AI 全员启用 Markdown | 仅 AI 启用，用户与人类成员仍纯文本 | `static/app-chat.js#L89` vs `bridge/terminal.py#L136` |
+| **P4**（部分） | 改动 Diff 审阅与撤回预览 | 「改动」Tab 看 `/step/diff`；撤回前调 `/undo/preview` 并确认 | 2026-12-08 第一批已补齐 `/undo/preview` 清单与确认弹窗；`/diff` 审阅留第二批 | `static/app-meeting.js#L385-L394` & `bridge/terminal.py` |
+| **P5** ✅ | 撤回消息确认与草稿回填 | 确认后撤回并自动回填原文/附件/引用到输入框 | 2026-12-08 第一批已补齐 `/recall` 确认弹窗与原文草稿自动回填 | `static/app-chat.js#L146-L199` & `bridge/terminal.py` |
+| **P6** ✅ | 用户/人类消息 Markdown 渲染 | 自己、人类成员、AI 全员启用 Markdown | 2026-12-08 第一批已同步全员（除系统消息）启用 Markdown 渲染 | `static/app-chat.js#L89` & `bridge/terminal.py` |
 | **P7** | 引用回复与附件上传 | 支持整条/片段引用、多文件上传与预览 | 仅静态显示 `📎 文件名`，无引用与上传入口 | `bridge/terminal.py#L78-L79` |
 | **P8** | 会话与项目完整生命周期 | 归档、删除进回收站、移动项目、回收站恢复/清空、编辑/删项目 | 仅支持新建项目/会话与改名 | `bridge/terminal.py` |
 | **P9** | 文件护栏操作（占锁/解锁） | 支持「我在改…」占锁与「放开」强制解锁 | 右侧栏仅只读展示锁列表，无占锁/解锁命令 | `bridge/terminal.py#L1103-L1112` |
@@ -79,20 +79,20 @@
 | **P12** | 技能/MCP 配置与 `/` 技能补全 | `/skills` 可开关 MCP/插件/技能；`/` 菜单补全 Agent 技能 | `/skills` 只打印数量；`/` 仅补全内置命令 | `bridge/terminal.py#L1405-L1420`、`bridge/terminal_input.py#L288-L308` |
 | **P13** | 重开 Agent 会话与执行端切换 | 支持 `/session/reset` 与 CLI/桌面端执行切换 | 无对应命令 | `static/app-meeting.js#L548-L563` |
 | **P14** | 外部协作交互 | 访客邀请、桌面 MCP、外部隔离干活审批、确认分享结果 | TUI 内均无对应入口（`/connect` 仅本机 `cli/acp`） | `bridge/terminal.py#L1360-L1366` |
-| **P15** | 云账号身份、TUI 验证码明文与设备管理 | 显示真实邮箱/昵称；完整设备列表/配对/下线 | `any account status` 与 TUI 仅写「已登录」；TUI 验证码框仍 `password=True`、`cloud-recover --email` 仍 `getpass` 盲打；TUI 账号弹窗仅登录/退出 | `bridge/cli_account.py#L159-L160`、`bridge/terminal_account.py#L32, L69`、`bridge/cli.py#L221` |
-| **P16** | 非交互命令输出格式 | `any account devices/pair` 已默认中文 + `--json` | `any device *`、`any rooms` 等直接输出 `ensure_ascii=True` 原始 JSON（中文转义为 `\uXXXX`） | `bridge/cli.py#L317` |
+| **P15**（部分） | 云账号身份、TUI 验证码明文与设备管理 | 显示真实邮箱/昵称；完整设备列表/配对/下线 | 2026-12-08 第一批已同步真实账号身份展示与 TUI/`cloud-recover` 明文验证码；TUI 内设备列表/配对留后续批次 | `bridge/cli_account.py`、`bridge/terminal_account.py`、`bridge/cli.py` |
+| **P16** ✅ | 非交互命令输出格式 | `any account devices/pair` 已默认中文 + `--json` | 2026-12-08 第一批已改为 `json.dumps(..., ensure_ascii=False)` 正常输出 UTF-8 中文 | `bridge/cli.py` |
 
 ---
 
 ## 四、CLI 自身 UI/UX 问题与优化建议
 
 ### 需优先修复的毛刺
-- [ ] **C1. 多个命令未剥离参数前导 `@` & 别名不对齐**
+- [x] **C1. 多个命令未剥离参数前导 `@` & 别名不对齐**（2026-12-08 第一批已修：剥离成员参数前导 `@`，补 `/停`、`/exit` 别名，`/mode` 无参切换模式）
   - `bridge/terminal.py`（`L1450-L1508`）：`/stop`、`/compact`、`/handoff`、`/return`、`/model`、`/invite` 未对成员参数 `.lstrip("@")`，输入 `/compact @claude` 等会失败。
   - `bridge/terminal_input.py`（`L94-L129`）：缺 `/停`（目前仅 `/停止`）、缺 `/exit`，且 `/mode` 无参数时报错而非切换模式。
-- [ ] **C2. 破坏性操作缺少防误触确认**
+- [x] **C2. 破坏性操作缺少防误触确认**（2026-12-08 第一批已修：`Esc` 2.5s 双按确认停止；`/undo` 调 `undo/preview` 并弹窗确认；`/recall` 弹窗确认并回填草稿；`/wrapup` 弹窗确认）
   - `bridge/terminal.py`（`L817-L823, L1455-L1485`）：生成中按一次 `Esc` 立即全房 `/stop`；`/undo`、`/recall`、`/wrapup` 均无确认，极易误触中断长任务或改写文件。
-- [ ] **C3. 右侧详情面板换行宽度硬编码 35 列**
+- [x] **C3. 右侧详情面板换行宽度硬编码 35 列**（2026-12-08 第一批已修：`_details_wrap_width()` 按实际面板/视口宽度动态计算并在缩放/展开时重排）
   - `bridge/terminal.py`（`L193, L486`）：`_append_wrapped_row(..., total_width=35)` 在窄屏全宽展开时造成大面积右侧留白，极窄终端下折行错乱，应按实际面板宽度动态计算。
 - [ ] **C4. 审批倒计时非实时 & 易被 `#activity` 4 行高度截断**
   - `bridge/terminal.py`（`L503, L1045-L1046`）：倒计时随 2s 状态轮询才变；多 AI 并发时 4 行状态区易截断审批提示；多条待审批时 `F7/F8` 只报 warning 需手输成员 ID。
