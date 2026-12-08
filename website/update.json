@@ -1,11 +1,11 @@
 {
   "app": "AnY",
-  "version": "2.8.59",
-  "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-Setup-2.8.59.exe",
-  "sha256": "877719b451e06cbe09a4ae0c4a9ddce57151141f04981ca234f1190de886ab41",
-  "size": 155009509,
-  "notes": "桌面端与 CLI 全量 UI/UX 协同升级：桌面端支持系统原生通知与任务栏防漏 90 秒审批、窗口尺寸记忆、最小化到托盘、视图缩放与标准快捷键（Ctrl/⌘+B/\\/N/,/F/K 命令面板）、顶栏本机核心状态浮层与成员态势胶囊、@ 提及自动补全、流式 Markdown 与代码块高亮、会话内全文搜索与回到底部浮条、非 Git 干活提醒、Diff 行号与大窗放大、建房模板、会话置顶、Markdown 导出、深色无闪白启动；CLI 同步 35 端口自动发现与流式预览、独立置顶审批条、防误触确认、/diff /retry /claim /attach /reply /copy /find /theme 与 any doctor 诊断。Windows 安装包未签名。",
-  "windows_release": "v2.8.59-unsigned-windows",
+  "version": "2.8.60",
+  "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-Setup-2.8.60.exe",
+  "sha256": "8c70b656a7614ade1ea7d0954786ebf0c054a9749d3ab6bc214141e6c26b5c8a",
+  "size": 155062866,
+  "notes": "模型直显、全 Agent 上下文与交互体验升级：所有 Agent 接入直接显示具体生效模型与思考强度并自动拉取模型索引（不再显示「跟随接入设置」「由 Agent 决定」）；全面接入 Antigravity、Cursor、OpenCode、Qoder CLI、Gemini、ACP、HTTP 与成员连接端的真实上下文用量采集与窗口识别；侧边栏新增项目与会话多维筛选器（范围/状态/模式/项目/成员/排序），项目会话数量右对齐并与悬浮操作按钮平滑切换；设备配置新增连接有效期设置（同步 CLI any device config --ttl）；聊天顶栏色点胶囊升级为上下文进度圆弧圈 + 工作/空闲/断联状态内芯 + 悬浮轻量详情卡（不再点击弹出配置大窗）；重构设置页使用教学视觉排版。Windows 安装包未签名。",
+  "windows_release": "v2.8.60-unsigned-windows",
   "companion_version": "2.8.50",
   "macos_version": "2.8.59",
   "macos_release": "v2.8.59-macos-electron"
