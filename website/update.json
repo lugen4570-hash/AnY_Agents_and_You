@@ -1,12 +1,12 @@
 {
   "app": "AnY",
-  "version": "2.8.58",
-  "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-Setup-2.8.58.exe",
-  "sha256": "8065e0d0f9966b7116afaa813e26b7509217230e1b9257f109c31c55c7bd8068",
-  "size": 154963351,
-  "notes": "切换讨论 / 干活模式后，会话里的 AI 每轮都会拿到最新模式，不再出现嘴上说只读、实际在改文件，或误切回去后停在讨论模式；AI 回复中模式按钮自动锁定。思考过程改为「› 工作中 23s」实时计时，回复上方折叠显示「› 已工作 1m 18s」，点开可看过程。修复已登记浏览器的识别。Windows 安装包未签名。",
-  "windows_release": "v2.8.58-unsigned-windows",
+  "version": "2.8.59",
+  "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-Setup-2.8.59.exe",
+  "sha256": "877719b451e06cbe09a4ae0c4a9ddce57151141f04981ca234f1190de886ab41",
+  "size": 155009509,
+  "notes": "桌面端与 CLI 全量 UI/UX 协同升级：桌面端支持系统原生通知与任务栏防漏 90 秒审批、窗口尺寸记忆、最小化到托盘、视图缩放与标准快捷键（Ctrl/⌘+B/\\/N/,/F/K 命令面板）、顶栏本机核心状态浮层与成员态势胶囊、@ 提及自动补全、流式 Markdown 与代码块高亮、会话内全文搜索与回到底部浮条、非 Git 干活提醒、Diff 行号与大窗放大、建房模板、会话置顶、Markdown 导出、深色无闪白启动；CLI 同步 35 端口自动发现与流式预览、独立置顶审批条、防误触确认、/diff /retry /claim /attach /reply /copy /find /theme 与 any doctor 诊断。Windows 安装包未签名。",
+  "windows_release": "v2.8.59-unsigned-windows",
   "companion_version": "2.8.50",
-  "macos_version": "2.8.58",
-  "macos_release": "v2.8.58-macos-electron"
+  "macos_version": "2.8.59",
+  "macos_release": "v2.8.59-macos-electron"
 }
