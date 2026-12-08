@@ -69,20 +69,39 @@ COMMANDS = {
     "reject": Command("拒绝等待确认的工具操作", "[成员]", optional=True),
     "wrapup": Command("整理本场结论并落盘"),
     "undo": Command("撤回最近一步干活文件修改", "[步骤号]", optional=True),
+    "diff": Command("查看步骤改动差异", "[步骤号 [路径]]", optional=True),
+    "retry": Command("重试失败的回复", "[成员]", optional=True),
     "recall": Command("撤回最近一条自己发出的消息", "[消息ID]", optional=True),
     "rename": Command("修改当前会话名称", "新名称"),
+    "archive": Command("归档当前会话"),
+    "delete": Command("删除当前会话（移入回收站）"),
+    "trash": Command("查看或恢复回收站会话", "[restore ID]", optional=True),
     "skills": Command("查看当前会话成员启用的技能与工具", "[成员]", optional=True),
     "compact": Command("压缩成员上下文", "[成员]", optional=True),
     "agents": Command("查看已配置的联系人"),
     "scan": Command("查找本机 CLI / ACP Harness"),
     "connect": Command("接入并检查本机 Harness", "成员 cli|acp"),
     "invite": Command("将联系人加入当前会话", "成员"),
+    "kick": Command("将成员移出当前会话", "成员"),
+    "perm": Command("查看或修改成员权限", "成员 [work|files|board|trigger] [on|off]", optional=True),
+    "claim": Command("占锁文件（防 AI 并发改写）", "路径 [原因]"),
+    "unclaim": Command("放开文件锁", "[路径关键词或编号]", optional=True),
     "handoff": Command("交给 Harness 的原生终端", "成员"),
     "return": Command("从原生终端收回会话", "成员"),
     "project": Command("新建项目"),
     "announce": Command("更新或清空会议目标", "[目标]", optional=True),
+    "note": Command("添加看板公告", "内容"),
     "todo": Command("添加看板待办", "内容"),
     "done": Command("完成看板待办", "编号"),
+    "undone": Command("取消看板待办完成状态", "编号"),
+    "board-del": Command("删除看板条目", "编号"),
+    "attach": Command("上传本地文件作为下次发言的附件", "文件路径|clear"),
+    "reply": Command("引用指定消息回复", "[消息ID|clear]", optional=True),
+    "copy": Command("复制最近 AI 回复或指定消息到剪贴板", "[消息ID]", optional=True),
+    "find": Command("在当前会话中搜索消息", "关键词"),
+    "session-reset": Command("重置成员底层上下文会话", "成员"),
+    "endpoint": Command("切换成员执行端（cli / desktop）", "成员 cli|desktop"),
+    "theme": Command("切换终端主题（dark / light / ansi）", "[dark|light|ansi]", optional=True),
     "account": Command("查看 AnY 账号状态"),
     "login": Command("登录 AnY 账号"),
     "logout": Command("退出 AnY 账号"),
@@ -106,21 +125,40 @@ COMMAND_ALIASES = {
     "拒绝": "reject",
     "落盘": "wrapup",
     "撤回": "undo",
+    "差异": "diff",
+    "重试": "retry",
     "撤回消息": "recall",
     "改名": "rename",
+    "归档": "archive",
+    "删除": "delete",
+    "回收站": "trash",
     "技能": "skills",
     "压缩": "compact",
     "成员": "agents",
     "扫描": "scan",
     "接入": "connect",
     "邀请": "invite",
+    "移出": "kick",
+    "权限": "perm",
+    "占锁": "claim",
+    "解锁": "unclaim",
     "交终端": "handoff",
     "收回": "return",
     "项目": "project",
     "目标": "announce",
     "公告": "announce",
+    "看板公告": "note",
     "待办": "todo",
     "完成": "done",
+    "取消完成": "undone",
+    "删看板": "board-del",
+    "附件": "attach",
+    "引用": "reply",
+    "复制": "copy",
+    "搜索": "find",
+    "重置会话": "session-reset",
+    "执行端": "endpoint",
+    "主题": "theme",
     "账号": "account",
     "登录": "login",
     "退出账号": "logout",
@@ -213,6 +251,7 @@ class Composer(Vertical):
         self.history_index = None
         self.before_recall = ""
         self.recalled = None
+        self.extra_skills: list[tuple[str, str]] = []
 
     @property
     def prompt(self):
@@ -300,10 +339,15 @@ class Composer(Vertical):
                     (key for key in COMMANDS if key.startswith(name) or key in alias_set),
                     key=lambda key: key != canonical,
                 )
-                return [Completion(f"/{key}", COMMANDS[key].description,
-                                   f"/{key}" + (" " if COMMANDS[key].arguments else ""),
-                                   not COMMANDS[key].arguments or (key == canonical and COMMANDS[key].optional))
-                        for key in matched]
+                items = [Completion(f"/{key}", COMMANDS[key].description,
+                                    f"/{key}" + (" " if COMMANDS[key].arguments else ""),
+                                    not COMMANDS[key].arguments or (key == canonical and COMMANDS[key].optional))
+                         for key in matched]
+                if self.extra_skills:
+                    for sname, sdesc in self.extra_skills:
+                        if not name or sname.lower().startswith(name):
+                            items.append(Completion(f"/{sname}", sdesc or "Agent 技能", f"/{sname} ", False))
+                return items
             canonical = resolve_command_name(name)
             if canonical in COMMANDS:
                 return self.complete_argument(canonical, argument)

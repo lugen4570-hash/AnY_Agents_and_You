@@ -959,6 +959,34 @@
     };
   }
 
+  function parseMentionQuery(text, cursor) {
+    const pos = typeof cursor === 'number' ? cursor : String(text || '').length;
+    const before = String(text || '').slice(0, pos);
+    const m = before.match(/(?:^|[\s(（[【,，。！？：;；])@([\w\u4e00-\u9fa5.-]*)$/);
+    if (!m) return null;
+    const prefix = m[1] || '';
+    const start = pos - prefix.length - 1;
+    return { prefix, start, end: pos };
+  }
+
+  function buildMentionItems(prefix, state, contacts) {
+    const q = String(prefix || '').trim().toLowerCase();
+    const parts = Array.isArray(state?.participants) ? state.participants : [];
+    const byId = new Map();
+    [...(Array.isArray(state?.agents) ? state.agents : []), ...(Array.isArray(contacts) ? contacts : [])].forEach(a => {
+      if (a && a.id && !byId.has(a.id)) byId.set(a.id, a);
+    });
+    const ais = (state && state.ais) || {};
+    const running = new Set(Array.isArray(state?.running) ? state.running : []);
+    return parts.map(id => {
+      const meta = byId.get(id) || { id, label: id, kind: 'ai' };
+      const label = meta.label || id;
+      const info = ais[id] || {};
+      const status = info.approval ? '待确认' : running.has(id) ? '回复中' : info.handed_off ? '终端中' : info.busy ? '排队' : '在线';
+      return { kind: 'mention', id, name: id, label, status, role: meta.kind === 'user' ? '成员' : 'AI' };
+    }).filter(item => !q || item.id.toLowerCase().includes(q) || item.label.toLowerCase().includes(q));
+  }
+
   // ===== Export pure API for Node unit tests =====
   const exported = {
     applyTheme,
@@ -971,6 +999,8 @@
     extractExplicitMentions,
     resolveComposerTarget,
     composerMention,
+    parseMentionQuery,
+    buildMentionItems,
     buildModelChipState,
     blockedWorkTargets,
     buildOnboardingState,
@@ -1283,16 +1313,36 @@
           output.textContent = data.reason || data.error || '这份文件没有可显示的差异。';
           return;
         }
+        const rawLines = data.diff.split('\n');
+        let addCount = 0, delCount = 0;
         const pre = document.createElement('pre');
         pre.tabIndex = 0;
-        for (const line of data.diff.split('\n')) {
+        let lineNum = 0;
+        for (const line of rawLines) {
+          lineNum += 1;
           const span = document.createElement('span');
-          if (line.startsWith('+') && !line.startsWith('+++')) span.className = 'diff-add';
-          else if (line.startsWith('-') && !line.startsWith('---')) span.className = 'diff-remove';
-          span.textContent = line || '\u00a0';
+          if (line.startsWith('+') && !line.startsWith('+++')) { span.className = 'diff-add'; addCount += 1; }
+          else if (line.startsWith('-') && !line.startsWith('---')) { span.className = 'diff-remove'; delCount += 1; }
+          const ln = document.createElement('i');
+          ln.className = 'diff-ln';
+          ln.textContent = String(lineNum).padStart(3, ' ');
+          span.appendChild(ln);
+          span.appendChild(document.createTextNode(line || '\u00a0'));
           pre.appendChild(span);
         }
-        output.replaceChildren(pre);
+        const bar = document.createElement('div');
+        bar.className = 'diff-stats';
+        bar.innerHTML = '<span><b class="diff-add-n">+' + addCount + '</b> <b class="diff-del-n">-' + delCount + '</b></span><button type="button" class="diff-expand-btn">放大查看</button>';
+        bar.querySelector('.diff-expand-btn').onclick = () => {
+          if (typeof showModal === 'function') {
+            showModal('<h3>' + esc(button.dataset.changeFile) + '（+' + addCount + ' -' + delCount + '）</h3><div class="change-diff change-diff-modal"></div><div class="btns"><button type="button" id="diffModalClose">关闭</button></div>');
+            const mount = document.querySelector('.change-diff-modal');
+            if (mount) mount.appendChild(pre.cloneNode(true));
+            const closeBtn = document.getElementById('diffModalClose');
+            if (closeBtn) closeBtn.onclick = hideModal;
+          }
+        };
+        output.replaceChildren(bar, pre);
       };
     });
   }
@@ -1995,7 +2045,18 @@
     if (!taEl || !menu || !S || !S.meeting) return closeSlashMenu();
     const roomId = RID, value = taEl.value, cursor = taEl.selectionStart;
     const slash = parseSlashQuery(value, cursor);
-    if (!slash) return closeSlashMenu();
+    if (!slash) {
+      const mention = parseMentionQuery(value, cursor);
+      if (!mention) return closeSlashMenu();
+      const items = buildMentionItems(mention.prefix, S, typeof CONTACTS !== 'undefined' ? CONTACTS : []);
+      if (!items.length) return closeSlashMenu();
+      slashActiveIndex = Math.min(slashActiveIndex, items.length - 1);
+      slashState = { items, mention, isMention: true };
+      menu.innerHTML = '<div class="slash-section-head"><span>@ 提及成员</span><span class="slash-section-meta">' + items.length + ' 位</span></div>'
+        + items.map((item, idx) => '<button type="button" class="slash-item' + (idx === slashActiveIndex ? ' active' : '') + '" role="option" aria-selected="' + String(idx === slashActiveIndex) + '" data-slash-idx="' + idx + '"><span class="slash-name">@' + esc(item.id) + '</span><span class="slash-desc">' + esc(item.label) + ' · ' + esc(item.role) + ' · ' + esc(item.status) + '</span></button>').join('');
+      menu.hidden = false;
+      return;
+    }
     const revision = ++slashRevision;
     const target = resolveComposerTarget(value, S);
     const needIds = (target.mode === 'single' ? [target.aiId] : target.aiIds).filter(id => !isDesktopManaged(S, id));
@@ -2057,6 +2118,18 @@
     const taEl = document.getElementById('ta');
     if (!taEl) return;
     const item = slashState.items[idx];
+    if (item.kind === 'mention' && slashState.mention) {
+      const before = taEl.value.slice(0, slashState.mention.start);
+      const after = taEl.value.slice(slashState.mention.end);
+      const inserted = '@' + item.id + (after.startsWith(' ') ? '' : ' ');
+      taEl.value = before + inserted + after;
+      const pos = before.length + inserted.length;
+      taEl.setSelectionRange?.(pos, pos);
+      taEl.focus?.();
+      closeSlashMenu();
+      syncComposerBar();
+      return;
+    }
     const currentSlash = slashState.slash;
     const currentTarget = slashState.target;
     if (item.kind === 'command') {
@@ -2132,6 +2205,7 @@
     const theme = getThemePref();
     const lang = getLangPref();
     const seg = (attr, val, cur, label) => '<button type="button" data-' + attr + '="' + val + '" aria-pressed="' + String(val === cur) + '">' + esc(label) + '</button>';
+    const hasTrayPrefs = Boolean(typeof window !== 'undefined' && window.anyDesktop && typeof window.anyDesktop.getPrefs === 'function');
     return '<div class="settings-group"><h4>' + esc(t('settings.theme')) + '</h4><p class="hint">' + esc(t('settings.themeHint')) + '</p>'
       + '<div class="settings-segmented">'
       + seg('theme-choice', 'system', theme, t('settings.themeSystem'))
@@ -2142,8 +2216,12 @@
       + '<div class="settings-segmented">'
       + seg('lang-choice', 'auto', lang, t('settings.langAuto'))
       + seg('lang-choice', 'zh-CN', lang, t('settings.langZh'))
-      + seg('lang-choice', 'en', lang, t('settings.langEn'))
-      + '</div></div>';
+      + seg('lang-choice', 'en', lang, 'English (Beta)')
+      + '</div></div>'
+      + (hasTrayPrefs
+        ? '<div class="settings-group"><h4>桌面常驻与后台运行</h4><p class="hint">开启后点击关闭按钮将最小化到系统托盘，保持长任务与手机远程连接不中断。</p>'
+          + '<label class="agent-check"><input type="checkbox" id="desktopMinimizeToTray"> 关闭窗口时最小化到系统托盘</label></div>'
+        : '');
   }
 
   function renderAgentsTab() {
@@ -2226,11 +2304,25 @@
   }
 
   function renderAboutTab() {
+    const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || '');
+    const mod = isMac ? '⌘' : 'Ctrl';
+    const rows = [
+      [`${mod}+K`, '命令面板 / 搜索会话'],
+      [`${mod}+B`, '展开 / 收起左侧栏'],
+      [`${mod}+\\`, '展开 / 收起右侧详情栏'],
+      [`${mod}+N`, '新建会话'],
+      [`${mod}+F`, '会话内全文搜索'],
+      [`${mod}+,`, '打开设置'],
+      [`${mod}+ / - / 0`, '界面缩放与重置'],
+      ['Alt+↑ / ↓', '切换上一场 / 下一场会话'],
+    ];
     return '<div class="settings-group"><h4>AnY · Agents and You</h4>'
       + '<p class="hint" id="aboutVersionText">正在读取版本信息…</p>'
       + '<div class="btns" style="justify-content:flex-start;margin-top:12px">'
       + '<button type="button" class="pri" id="aboutCheckUpdate">检查更新</button></div>'
       + '<div id="aboutUpdateStatus" class="hint" style="margin-top:10px" aria-live="polite"></div></div>'
+      + '<div class="settings-group"><h4>快捷键一览</h4>'
+      + '<div class="shortcuts-table">' + rows.map(([k, desc]) => '<div class="shortcut-row"><kbd>' + esc(k) + '</kbd><span>' + esc(desc) + '</span></div>').join('') + '</div></div>'
       + '<div class="settings-group"><h4>' + esc(t('settings.tutorial')) + '</h4>'
       + '<div id="aboutTutorialMount" class="about-tutorial"></div></div>';
   }
@@ -2253,6 +2345,15 @@
           openAppSettings('general');
         };
       });
+      const trayCheck = document.getElementById('desktopMinimizeToTray');
+      if (trayCheck && window.anyDesktop?.getPrefs) {
+        window.anyDesktop.getPrefs().then(prefs => {
+          if (trayCheck.isConnected) trayCheck.checked = Boolean(prefs && prefs.minimizeToTray);
+        }).catch(() => {});
+        trayCheck.onchange = () => {
+          window.anyDesktop?.setPrefs?.({ minimizeToTray: trayCheck.checked }).catch(() => {});
+        };
+      }
     } else if (tab === 'personal') {
       const devices = document.getElementById('settingsPersonalDevices');
       if (devices) devices.onclick = () => {
@@ -2547,6 +2648,69 @@
     };
   }
 
+  const dismissedNonGitRooms = new Set();
+  function syncNonGitBanner() {
+    const feedEl = document.getElementById('feed');
+    if (!feedEl || !feedEl.parentNode) return;
+    let banner = document.getElementById('nonGitBanner');
+    const shouldShow = Boolean(S && S.meeting && S.mode === 'work' && S.workdir && !S.git && !dismissedNonGitRooms.has(S.meeting));
+    if (!shouldShow) {
+      if (banner) banner.hidden = true;
+      return;
+    }
+    if (!banner) {
+      banner = document.createElement('div');
+      banner.id = 'nonGitBanner';
+      banner.className = 'non-git-banner';
+      banner.setAttribute('role', 'status');
+      banner.innerHTML = '<span>当前工作目录不是 Git 仓库，干活模式将无法自动快照与按步撤回。建议切换到 Git 项目目录或在目录中运行 <code>git init</code>。</span><button type="button" id="nonGitDismiss" aria-label="忽略提示">知道了</button>';
+      feedEl.parentNode.insertBefore(banner, feedEl);
+      banner.querySelector('#nonGitDismiss').onclick = () => {
+        if (S && S.meeting) dismissedNonGitRooms.add(S.meeting);
+        banner.hidden = true;
+      };
+    }
+    banner.hidden = false;
+  }
+
+  function syncHeaderRosterPills() {
+    const heading = document.querySelector('.chat-toolbar .room-heading');
+    if (!heading) return;
+    let box = document.getElementById('headerRosterPills');
+    const parts = (S && S.meeting && Array.isArray(S.participants)) ? S.participants : [];
+    const ais = (S && S.ais) || {};
+    const running = new Set((S && S.running) || []);
+    const agents = Array.isArray(S?.agents) ? S.agents : (typeof CONTACTS !== 'undefined' ? CONTACTS : []);
+    const aiParts = parts.filter(id => {
+      const m = agents.find(a => a && a.id === id);
+      return !m || m.kind !== 'user';
+    });
+    if (!aiParts.length) {
+      if (box) box.hidden = true;
+      return;
+    }
+    if (!box) {
+      box = document.createElement('div');
+      box.id = 'headerRosterPills';
+      box.className = 'header-roster-pills';
+      box.addEventListener('click', e => {
+        const btn = e.target.closest('[data-header-ai]');
+        if (btn && typeof openAi === 'function') openAi(btn.dataset.headerAi);
+      });
+      heading.appendChild(box);
+    }
+    box.hidden = false;
+    box.innerHTML = aiParts.slice(0, 5).map(id => {
+      const meta = agents.find(a => a && a.id === id) || { label: id, color: '#888' };
+      const info = ais[id] || {};
+      const ctx = info.ctx || {};
+      const pct = ctx.used && ctx.window ? Math.min(100, Math.round(ctx.used * 100 / ctx.window)) : null;
+      const cls = ['hr-pill', running.has(id) ? 'is-run' : '', info.approval ? 'is-ap' : '', info.failure != null ? 'is-fail' : '', pct != null && pct >= 80 ? 'is-ctx-hi' : ''].filter(Boolean).join(' ');
+      const stateText = info.approval ? '待确认' : running.has(id) ? '运行中' : info.handed_off ? '终端' : (pct != null ? pct + '%' : '');
+      return '<button type="button" class="' + cls + '" data-header-ai="' + esc(id) + '" title="' + esc((meta.label || id) + (info.model?.label ? ' · ' + info.model.label : '')) + '"><span class="hr-dot" style="background:' + esc(meta.color || '#888') + '"></span><span>' + esc(meta.label || id) + '</span>' + (stateText ? '<small>' + esc(stateText) + '</small>' : '') + '</button>';
+    }).join('');
+  }
+
   function syncHarnessUi() {
     syncComposerBar();
     setSideTab(currentSideTab);
@@ -2554,6 +2718,8 @@
     syncVerificationBanner();
     syncRoomFeedback();
     syncEmptyGreetGuide();
+    syncHeaderRosterPills();
+    syncNonGitBanner();
   }
 
   root.syncHarnessUi = syncHarnessUi;

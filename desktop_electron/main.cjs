@@ -1,4 +1,5 @@
-const { app, BrowserWindow, Menu, dialog, ipcMain, net, protocol, session, shell } = require('electron');
+const { app, BrowserWindow, Menu, Notification, Tray, dialog, ipcMain, nativeImage, net, protocol, screen, session, shell } = require('electron');
+const { spawn } = require('node:child_process');
 const { randomBytes } = require('node:crypto');
 const fsSync = require('node:fs');
 const fs = require('node:fs/promises');
@@ -35,8 +36,11 @@ let heartbeat;
 let heartbeatTimer;
 let closing = false;
 let mayClose = false;
+let forceQuit = false;
 let updating = false;
 let updatePoll = null;
+let tray = null;
+let boundsSaveTimer = null;
 let workspaceQuery = `?owner_tab=${tab}&native_shell=1`;
 
 function setStatus(phase, message) {
@@ -210,9 +214,17 @@ function external(value) {
 async function closeWindow(event) {
   if (mayClose) return;
   if (updating) { mayClose = true; return; }
+  const prefs = readDesktopPrefs();
+  if (prefs.minimizeToTray && !forceQuit) {
+    event.preventDefault();
+    ensureTray();
+    window?.hide();
+    return;
+  }
   event.preventDefault();
   if (closing) return;
   closing = true;
+  await saveWindowBounds();
   await heartbeat;
   let busy;
   if (status.phase === 'ready') {
@@ -236,8 +248,89 @@ async function closeWindow(event) {
   await connection;
   clearInterval(heartbeatTimer);
   await core?.lease(tab, 'close').catch(() => {});
+  destroyTray();
   mayClose = true;
   window.close();
+}
+
+function resolveWindowBounds(saved, displays) {
+  const fallback = { width: 1280, height: 860, maximized: false };
+  if (!saved || typeof saved !== 'object') return fallback;
+  const width = Math.max(800, Math.min(3840, Number(saved.width) || 1280));
+  const height = Math.max(600, Math.min(2160, Number(saved.height) || 860));
+  const maximized = Boolean(saved.maximized);
+  const x = Number(saved.x);
+  const y = Number(saved.y);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) {
+    return { width, height, maximized };
+  }
+  const areas = (Array.isArray(displays) ? displays : [])
+    .map(d => d && d.workArea)
+    .filter(a => a && Number.isFinite(a.x) && Number.isFinite(a.y) && a.width > 0 && a.height > 0);
+  if (!areas.length) return { x, y, width, height, maximized };
+  const visible = areas.some(area => {
+    const overlapW = Math.min(x + width, area.x + area.width) - Math.max(x, area.x);
+    const overlapH = Math.min(y + height, area.y + area.height) - Math.max(y, area.y);
+    return overlapW >= 100 && overlapH >= 80;
+  });
+  return visible ? { x, y, width, height, maximized } : { ...fallback, maximized };
+}
+
+function scheduleSaveWindowBounds() {
+  clearTimeout(boundsSaveTimer);
+  boundsSaveTimer = setTimeout(() => { saveWindowBounds(); }, 400);
+}
+
+async function saveWindowBounds() {
+  if (!window || window.isDestroyed()) return;
+  try {
+    const normal = typeof window.getNormalBounds === 'function' ? window.getNormalBounds() : window.getBounds();
+    await writeDesktopPrefs({
+      windowBounds: {
+        x: Math.round(normal.x),
+        y: Math.round(normal.y),
+        width: Math.round(normal.width),
+        height: Math.round(normal.height),
+        maximized: window.isMaximized(),
+      },
+    });
+  } catch {
+    // Ignore non-fatal bounds save errors.
+  }
+}
+
+function showMainWindow() {
+  if (!window || window.isDestroyed()) return;
+  if (window.isMinimized()) window.restore();
+  window.show();
+  window.focus();
+}
+
+function destroyTray() {
+  if (tray) {
+    try { tray.destroy(); } catch {}
+    tray = null;
+  }
+}
+
+function ensureTray() {
+  if (tray) return tray;
+  try {
+    const iconFile = path.join(assets, 'static', 'icon-192.png');
+    const img = nativeImage.createFromPath(iconFile);
+    tray = new Tray(img.isEmpty() ? img : img.resize({ width: 16, height: 16 }));
+    tray.setToolTip('AnY · 本地多 AI 协作工作台');
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: '显示 AnY 窗口', click: () => showMainWindow() },
+      { type: 'separator' },
+      { label: '退出 AnY', click: () => { forceQuit = true; window?.close(); } },
+    ]));
+    tray.on('click', () => showMainWindow());
+    tray.on('double-click', () => showMainWindow());
+  } catch {
+    tray = null;
+  }
+  return tray;
 }
 
 function desktopPrefsPath() {
@@ -311,6 +404,53 @@ function registerIpc() {
     watchUpdateState(state);
   });
   handle('status', () => status);
+  handle('core-info', () => ({
+    phase: status.phase,
+    message: status.message,
+    port: core?.port || null,
+    logPath: core?.log || '',
+    dataDir: core?.log ? path.dirname(core.log) : '',
+  }), '/');
+  handle('get-prefs', () => {
+    const prefs = readDesktopPrefs();
+    return { minimizeToTray: Boolean(prefs.minimizeToTray) };
+  }, '/');
+  ipcMain.handle('desktop:set-prefs', async (event, patch) => {
+    if (!workspaceEventAllowed(event, '/')) throw Error('此窗口无法调用 AnY 桌面功能。');
+    const next = {};
+    if (patch && typeof patch.minimizeToTray === 'boolean') {
+      next.minimizeToTray = patch.minimizeToTray;
+      if (patch.minimizeToTray) ensureTray();
+      else destroyTray();
+    }
+    await writeDesktopPrefs(next);
+    const merged = readDesktopPrefs();
+    return { minimizeToTray: Boolean(merged.minimizeToTray) };
+  });
+  ipcMain.on('desktop:notify', (event, payload) => {
+    if (!workspaceEventAllowed(event, '/') || !payload || typeof payload !== 'object') return;
+    if (!window || window.isDestroyed()) return;
+    const unfocused = !window.isFocused() || window.isMinimized() || !window.isVisible();
+    if (!unfocused) return;
+    const title = String(payload.title || 'AnY').slice(0, 120);
+    const body = String(payload.body || '').slice(0, 240);
+    const roomId = typeof payload.roomId === 'string' ? payload.roomId : '';
+    const urgent = Boolean(payload.urgent);
+    try {
+      if (Notification.isSupported()) {
+        const n = new Notification({ title, body, urgency: urgent ? 'critical' : 'normal' });
+        n.on('click', () => {
+          showMainWindow();
+          if (roomId && window && !window.isDestroyed()) {
+            window.webContents.send('desktop:focus-room', roomId);
+          }
+        });
+        n.show();
+      }
+    } catch { /* ignore notification failures */ }
+    try { window.flashFrame(true); } catch {}
+    try { app.dock?.bounce?.(urgent ? 'critical' : 'informational'); } catch {}
+  });
   handle('window-state', () => ({
     maximized: window.isMaximized(),
     fullScreen: window.isFullScreen(),
@@ -321,6 +461,48 @@ function registerIpc() {
     const result = await shell.openPath(core.log);
     if (result) await dialog.showMessageBox(window, { message: '暂时没有可打开的本机日志。' });
     return !result;
+  });
+  handle('open-data-dir', async () => {
+    if (!core?.log) return false;
+    const dir = path.dirname(core.log);
+    const result = await shell.openPath(dir);
+    return !result;
+  }, '/');
+  ipcMain.handle('desktop:open-path', async (event, targetPath) => {
+    if (!workspaceEventAllowed(event, '/')) throw Error('此窗口无法调用 AnY 桌面功能。');
+    if (typeof targetPath !== 'string' || !targetPath.trim() || !path.isAbsolute(targetPath)) return false;
+    const stat = await fs.stat(targetPath).catch(() => null);
+    if (!stat) return false;
+    if (stat.isDirectory()) {
+      const err = await shell.openPath(targetPath);
+      return !err;
+    }
+    shell.showItemInFolder(targetPath);
+    return true;
+  });
+  ipcMain.handle('desktop:open-terminal', async (event, targetPath) => {
+    if (!workspaceEventAllowed(event, '/')) throw Error('此窗口无法调用 AnY 桌面功能。');
+    if (typeof targetPath !== 'string' || !targetPath.trim() || !path.isAbsolute(targetPath)) return false;
+    const stat = await fs.stat(targetPath).catch(() => null);
+    if (!stat) return false;
+    const dir = stat.isDirectory() ? targetPath : path.dirname(targetPath);
+    try {
+      if (process.platform === 'win32') {
+        const child = spawn('cmd.exe', ['/c', 'start', '""', 'powershell.exe', '-NoExit'], {
+          cwd: dir, detached: true, stdio: 'ignore', windowsHide: true,
+        });
+        child.unref();
+      } else if (process.platform === 'darwin') {
+        const child = spawn('open', ['-a', 'Terminal', dir], { detached: true, stdio: 'ignore' });
+        child.unref();
+      } else {
+        const child = spawn('x-terminal-emulator', [], { cwd: dir, detached: true, stdio: 'ignore' });
+        child.unref();
+      }
+      return true;
+    } catch {
+      return false;
+    }
   });
   async function pick(property) {
     const result = await dialog.showOpenDialog(window, { properties: [property] });
@@ -345,9 +527,9 @@ function registerIpc() {
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', () => {
-    if (window?.isMinimized()) window.restore();
-    window?.focus();
+    showMainWindow();
   });
+  app.on('before-quit', () => { forceQuit = true; });
   app.on('window-all-closed', () => app.quit());
   app.whenReady().then(async () => {
     const profile = session.fromPartition('persist:any-desktop');
@@ -361,8 +543,13 @@ else {
     });
     const initialPrefs = readDesktopPrefs();
     const initialTheme = initialPrefs.theme === 'dark' ? 'dark' : 'light';
+    const initialBounds = resolveWindowBounds(initialPrefs.windowBounds, screen.getAllDisplays());
     window = new BrowserWindow({
-      title: 'AnY', width: 1280, height: 860, minWidth: 800, minHeight: 600,
+      title: 'AnY',
+      width: initialBounds.width,
+      height: initialBounds.height,
+      ...(Number.isFinite(initialBounds.x) && Number.isFinite(initialBounds.y) ? { x: initialBounds.x, y: initialBounds.y } : {}),
+      minWidth: 800, minHeight: 600,
       backgroundColor: initialTheme === 'dark' ? '#121110' : '#f4f3f0',
       autoHideMenuBar: true,
       titleBarStyle: 'hidden',
@@ -370,15 +557,27 @@ else {
       webPreferences: { session: profile, preload: path.join(__dirname, 'preload.cjs'),
         contextIsolation: true, sandbox: true, nodeIntegration: false },
     });
+    if (initialBounds.maximized) window.maximize();
+    if (initialPrefs.minimizeToTray) ensureTray();
     window.setMenuBarVisibility(false);
-    window.on('maximize', sendWindowState);
-    window.on('unmaximize', sendWindowState);
+    window.on('focus', () => { try { window.flashFrame(false); } catch {} });
+    window.on('resize', scheduleSaveWindowBounds);
+    window.on('move', scheduleSaveWindowBounds);
+    window.on('maximize', () => { sendWindowState(); scheduleSaveWindowBounds(); });
+    window.on('unmaximize', () => { sendWindowState(); scheduleSaveWindowBounds(); });
     window.on('enter-full-screen', sendWindowState);
     window.on('leave-full-screen', sendWindowState);
     Menu.setApplicationMenu(Menu.buildFromTemplate([
       ...(process.platform === 'darwin' ? [{ role: 'appMenu' }] : []),
       { label: '编辑', submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' },
         { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] },
+      { label: '视图', submenu: [
+        { role: 'resetZoom', label: '实际大小' },
+        { role: 'zoomIn', label: '放大' },
+        { role: 'zoomOut', label: '缩小' },
+        { type: 'separator' },
+        { role: 'togglefullscreen', label: '全屏' },
+      ] },
       { label: '窗口', submenu: [{ role: 'minimize' }, { role: 'close' }] },
     ]));
     window.on('page-title-updated', event => event.preventDefault());

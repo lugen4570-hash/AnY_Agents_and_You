@@ -21,7 +21,7 @@ if(connRetryBtn)connRetryBtn.onclick=async()=>{
 async function poll(){
   if(!RID||(polling&&polling.rid===RID&&polling.generation===roomViewGeneration))return;
   const rid=RID, generation=roomViewGeneration, request={rid,generation};polling=request;
-  let needStateSync=false, hadError=false;
+  let needStateSync=false, hadError=false, polledMessages=[];
   try{
     if(!S)await loadState();if(rid!==RID||generation!==roomViewGeneration)return;
     const r=await fetch(api('messages')+'?since='+since+'&live=1',{cache:'no-store'});
@@ -32,6 +32,7 @@ async function poll(){
     if(typeof syncConnectionBanner==='function')syncConnectionBanner(false);
     if(j.meeting!==curMeeting){curMeeting=j.meeting;feed.innerHTML='';if(since!==0||j.messages.length<j.next){since=0;if(polling===request)polling=null;return poll()}}
     const atBottom=feed.scrollHeight-feed.scrollTop-feed.clientHeight<60;
+    polledMessages=j.messages||[];
     for(let i=0;i<j.messages.length;i++){
       if(rid!==RID||generation!==roomViewGeneration)return;
       add(j.messages[i]);
@@ -41,6 +42,7 @@ async function poll(){
     if((j.recalled?.length||0)!==recallCount){recallCount=j.recalled?.length||0;applyMessageRecalls(j.recalled)}
     syncUndo();since=j.next;
     if(j.messages.length&&atBottom)feed.scrollTop=feed.scrollHeight;
+    else if(j.messages.length&&typeof syncScrollBottomPill==='function')syncScrollBottomPill(j.messages.length);
     const prevRun=JSON.stringify(lastRun);
     lastRun={running:j.running||[],queued:j.queued||0};
     if(j.live&&S)S.live=j.live;
@@ -51,12 +53,61 @@ async function poll(){
   }catch(e){hadError=true;if(typeof syncConnectionBanner==='function')syncConnectionBanner(true);}
   finally{if(polling===request)polling=null}
   if(rid!==RID||hadError)return;
-  if(needStateSync)await loadState();
+  if(needStateSync)await loadState(polledMessages);
   drawStatus();
 }
 let stateRequestSeq=0, stateAppliedSeq=0;   // 并发的 /state 晚到的旧响应不能盖掉新状态
 function discardPendingStates(){stateAppliedSeq=Math.max(stateAppliedSeq,stateRequestSeq)}
-async function loadState(){
+const notifiedApprovalIds=new Set();
+let prevRunningSet=new Set();
+function dispatchDesktopAlert(detail){
+  if(typeof dispatchEvent==='function'&&typeof CustomEvent==='function'){
+    dispatchEvent(new CustomEvent('any:desktop-alert',{detail}));
+  }
+}
+function checkDesktopAlerts(state,newMessages){
+  if(!state||!RID)return;
+  const unfocused=(typeof document!=='undefined')&&(document.hidden||(typeof document.hasFocus==='function'&&!document.hasFocus()));
+  const label=id=>(typeof agentMeta==='function'?(agentMeta(id)||{}).label:null)||id;
+  for(const [id,info] of Object.entries(state.ais||{})){
+    const ap=info&&info.approval;
+    if(ap&&ap.id&&!notifiedApprovalIds.has(ap.id)){
+      notifiedApprovalIds.add(ap.id);
+      if(unfocused){
+        dispatchDesktopAlert({
+          title:'待确认工具操作（'+(ap.remaining?ap.remaining+'s 超时':'90s 超时')+'）',
+          body:label(id)+'：'+(ap.title||'请求执行操作'),
+          roomId:RID,
+          urgent:true,
+        });
+      }
+    }
+  }
+  const curRunning=new Set(state.running||[]);
+  if(unfocused&&prevRunningSet.size){
+    const finished=[...prevRunningSet].filter(id=>!curRunning.has(id)&&!id.startsWith('compact:'));
+    if(finished.length){
+      const failed=finished.find(id=>state.ais?.[id]?.failure!=null);
+      if(failed){
+        dispatchDesktopAlert({
+          title:'AnY · '+(state.title||'会话'),
+          body:label(failed)+' 执行失败，点击查看详情',
+          roomId:RID,
+          urgent:true,
+        });
+      }else if(Array.isArray(newMessages)&&newMessages.some(m=>m&&m.speaker!=='你'&&m.speaker!=='系统')){
+        dispatchDesktopAlert({
+          title:'AnY · '+(state.title||'会话'),
+          body:finished.map(label).join('、')+' 已完成回复',
+          roomId:RID,
+          urgent:false,
+        });
+      }
+    }
+  }
+  prevRunningSet=curRunning;
+}
+async function loadState(newMessages){
   if(!RID)return;const generation=roomViewGeneration, seq=++stateRequestSeq;
   try{
     const r=await fetch(api('state'),{cache:'no-store'});
@@ -75,6 +126,7 @@ async function loadState(){
     lastStateSyncAt=Date.now();
     if(typeof syncConnectionBanner==='function')syncConnectionBanner(false);
     S=j;drawState();
+    checkDesktopAlerts(j,newMessages);
   }catch(e){if(typeof syncConnectionBanner==='function')syncConnectionBanner(true);}
 }
 // ===== 几场会议：切换、列表、谁在跑、哪场在等你 =====
@@ -100,7 +152,7 @@ function resetRoomView(){
   if(typeof closeComposerSlashMenu==='function')closeComposerSlashMenu();
   since=0;recallCount=0;curMeeting=undefined;S=null;feed.innerHTML='';
   for(const k in msgById)delete msgById[k];
-  restoreDraft();lastRun={running:[],queued:0};
+  restoreDraft();lastRun={running:[],queued:0};prevRunningSet=new Set();
   if(typeof liveCards!=='undefined')liveCards.clear();
   annVal='';showAnn();boardSig='';closeEdit();
   if(typeof closeToc==='function')closeToc();

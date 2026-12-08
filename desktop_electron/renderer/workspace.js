@@ -53,21 +53,96 @@
       pill.dataset.core = corePhase;
       if (corePhase === 'error') {
         labelEl.textContent = '核心异常';
-        pill.title = `${coreMessage}（点击打开本机日志）`;
+        pill.title = `${coreMessage}（点击查看核心状态）`;
       } else if (corePhase === 'starting') {
         labelEl.textContent = '重连核心…';
-        pill.title = `${coreMessage}（点击打开本机日志）`;
+        pill.title = `${coreMessage}（点击查看核心状态）`;
       } else if (!online) {
         labelEl.textContent = '网络离线 · 本机可用';
-        pill.title = '系统报告网络离线，本机核心与本地会话仍可用（点击打开本机日志）';
+        pill.title = '系统报告网络离线，本机核心与本地会话仍可用（点击查看核心状态）';
       } else {
         labelEl.textContent = '本机核心';
-        pill.title = '本机核心运行正常（点击打开本机日志）';
+        pill.title = '本机核心运行正常（点击查看核心状态）';
       }
     }
 
-    pill.addEventListener('click', () => {
-      window.anyDesktop?.openLogs?.().catch(() => {});
+    let popover = null;
+    function closePopover() {
+      if (popover) {
+        popover.remove();
+        popover = null;
+        pill.setAttribute('aria-expanded', 'false');
+      }
+    }
+
+    async function toggleCorePopover() {
+      if (popover && popover.isConnected) {
+        closePopover();
+        return;
+      }
+      const info = await window.anyDesktop?.getCoreInfo?.().catch(() => null) || {};
+      const version = document.querySelector('meta[name="rt-version"]')?.content || '';
+      const online = navigator.onLine !== false;
+      const runningCount = typeof ROOMS !== 'undefined' && Array.isArray(ROOMS)
+        ? ROOMS.reduce((sum, r) => sum + ((r.running || []).length || 0), 0)
+        : 0;
+      const box = document.createElement('div');
+      box.id = 'anyDesktopCorePopover';
+      box.className = 'any-core-popover';
+      box.setAttribute('role', 'dialog');
+      box.setAttribute('aria-label', '本机核心状态');
+      const portText = info.port ? `127.0.0.1:${info.port}` : '连接中';
+      box.innerHTML = `<div class="any-core-pop-head"><b>AnY 本机核心</b><span>${version ? 'v' + version : ''}</span></div>`
+        + `<div class="any-core-pop-meta"><div>状态：${corePhase === 'ready' ? '运行正常' : corePhase === 'error' ? '异常' : '连接中'}</div>`
+        + `<div>地址：${portText}</div>`
+        + `<div>网络：${online ? '在线' : '离线（本地可用）'} · 运行中任务：${runningCount}</div></div>`
+        + `<div class="any-core-pop-actions">`
+        + `<button type="button" data-core-act="logs">打开日志</button>`
+        + `<button type="button" data-core-act="datadir">数据目录</button>`
+        + `<button type="button" data-core-act="copy">复制诊断</button>`
+        + `</div>`;
+      box.addEventListener('click', async ev => {
+        const btn = ev.target.closest('[data-core-act]');
+        if (!btn) return;
+        const act = btn.dataset.coreAct;
+        if (act === 'logs') {
+          window.anyDesktop?.openLogs?.().catch(() => {});
+          closePopover();
+        } else if (act === 'datadir') {
+          window.anyDesktop?.openDataDir?.().catch(() => {});
+          closePopover();
+        } else if (act === 'copy') {
+          const diag = `AnY Desktop ${version}\nPhase: ${corePhase}\nAddress: ${portText}\nOnline: ${online}\nRunning: ${runningCount}\nData: ${info.dataDir || ''}\nLog: ${info.logPath || ''}`;
+          try {
+            await navigator.clipboard.writeText(diag);
+            showToast('已复制诊断信息', 'ok', 1800);
+          } catch {
+            showToast('复制诊断信息失败', 'warn');
+          }
+          closePopover();
+        }
+      });
+      document.body.appendChild(box);
+      const rect = pill.getBoundingClientRect?.();
+      if (rect && rect.right) {
+        box.style.top = Math.round(rect.bottom + 8) + 'px';
+        box.style.right = Math.max(12, Math.round((window.innerWidth || 1280) - rect.right)) + 'px';
+      }
+      popover = box;
+      pill.setAttribute('aria-expanded', 'true');
+    }
+
+    pill.setAttribute('aria-haspopup', 'dialog');
+    pill.setAttribute('aria-expanded', 'false');
+    pill.addEventListener('click', ev => {
+      ev.stopPropagation();
+      toggleCorePopover();
+    });
+    document.addEventListener('pointerdown', ev => {
+      if (popover && !popover.contains(ev.target) && !pill.contains(ev.target)) closePopover();
+    });
+    document.addEventListener('keydown', ev => {
+      if (ev.key === 'Escape' && popover) closePopover();
     });
 
     if (sideToggle && sideToggle.parentNode === actions) {
@@ -267,8 +342,18 @@
     };
     window.anyDesktop?.getWindowState?.().then(applyWindowState).catch(() => {});
     const unsubscribeWindowState = window.anyDesktop?.onWindowState?.(applyWindowState);
+    const unsubscribeFocusRoom = window.anyDesktop?.onFocusRoom?.(roomId => {
+      if (roomId && typeof switchRoom === 'function') switchRoom(roomId);
+    });
+    window.addEventListener('any:desktop-alert', event => {
+      const detail = event?.detail;
+      if (detail && window.anyDesktop?.notify) {
+        window.anyDesktop.notify(detail);
+      }
+    });
     window.addEventListener('beforeunload', () => {
       if (typeof unsubscribeWindowState === 'function') unsubscribeWindowState();
+      if (typeof unsubscribeFocusRoom === 'function') unsubscribeFocusRoom();
     });
   }
 

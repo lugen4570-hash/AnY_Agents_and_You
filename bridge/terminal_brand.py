@@ -34,6 +34,16 @@ TERMINAL_THEME = Theme(
     warning=CORAL, error=RED, foreground=PAPER,
     background=INK, surface=RAISED, panel="#283442",
 )
+TERMINAL_LIGHT_THEME = Theme(
+    name="any-light", primary="#1d1c1a", accent="#8f6505", success="#2c6e49",
+    warning="#9a5b13", error="#c24e3a", foreground="#1d1c1a",
+    background="#ffffff", surface="#f4f3f0", panel="#dcdad3", dark=False,
+)
+TERMINAL_ANSI_THEME = Theme(
+    name="any-ansi", primary="ansi_cyan", accent="ansi_yellow", success="ansi_green",
+    warning="ansi_yellow", error="ansi_red", foreground="ansi_default",
+    background="ansi_default", surface="ansi_default", panel="ansi_bright_black",
+)
 
 # Logo geometry in the SVG's 256-space (design/brand/any-logo-t2).
 # The brand A is vertically squashed (x0.85 around y=105): apex y 44 -> 53.15, crossbar

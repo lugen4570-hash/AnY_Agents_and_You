@@ -1,7 +1,37 @@
+function highlightCode(code,lang){
+  const safe=esc(code);
+  if(!lang||lang.length>24)return safe;
+  const kw=/\b(async|await|break|case|catch|class|const|continue|def|default|elif|else|enum|export|extends|false|finally|fn|for|from|func|function|if|impl|import|in|interface|let|match|new|null|None|package|pass|private|pub|public|raise|return|self|static|struct|switch|this|throw|true|True|False|try|type|typeof|var|void|while|with|yield)\b/g;
+  const out=[];
+  let idx=0;
+  const tok=/(\/\/[^\n]*|#[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)/g;
+  let m;
+  while((m=tok.exec(safe))){
+    if(m.index>idx){
+      const plain=safe.slice(idx,m.index);
+      out.push(plain.replace(kw,'<span class="tok-kw">$1</span>').replace(/\b(\d+(?:\.\d+)?)\b/g,'<span class="tok-num">$1</span>'));
+    }
+    const seg=m[0];
+    const isComment=seg.startsWith('//')||seg.startsWith('#')||seg.startsWith('/*');
+    out.push('<span class="'+(isComment?'tok-com':'tok-str')+'">'+seg+'</span>');
+    idx=tok.lastIndex;
+  }
+  if(idx<safe.length){
+    const tail=safe.slice(idx);
+    out.push(tail.replace(kw,'<span class="tok-kw">$1</span>').replace(/\b(\d+(?:\.\d+)?)\b/g,'<span class="tok-num">$1</span>'));
+  }
+  return out.join('');
+}
 function render(t,md){
   const parts=t.split('```');let h='';
   parts.forEach((p,i)=>{
-    if(i%2){h+='<pre>'+esc(p.replace(/^[^\n]*\n/,''))+'</pre>'}
+    if(i%2){
+      const nl=p.indexOf('\n');
+      const rawLang=nl>=0?p.slice(0,nl).trim().split(/\s+/)[0]:'';
+      const lang=/^[a-zA-Z0-9_+#.-]{1,24}$/.test(rawLang)?rawLang:'';
+      const body=nl>=0?p.slice(nl+1):p;
+      h+='<pre'+(lang?' data-lang="'+esc(lang)+'"':'')+'>'+(lang?'<span class="code-lang">'+esc(lang)+'</span>':'')+'<code>'+highlightCode(body,lang)+'</code></pre>';
+    }
     else h+=md?mdBlock(p):esc(p);
   });
   return h;
@@ -694,3 +724,89 @@ tocQ.addEventListener('input',drawToc);
 document.addEventListener('pointerdown',e=>{if(tocEl.classList.contains('on')&&!tocEl.contains(e.target)&&!e.target.closest('#jToc'))closeToc()});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&tocEl.classList.contains('on'))closeToc()});
 addEventListener('resize',()=>{if(tocEl.classList.contains('on'))placeToc()});
+
+// D16: 会话内全文搜索（Ctrl/Cmd+F）+ 向上翻看时的「回到底部 / 新消息」浮条
+let roomSearchMatches=[], roomSearchIdx=-1;
+function ensureRoomSearchBar(){
+  let bar=document.getElementById('roomSearchBar');
+  if(bar)return bar;
+  bar=document.createElement('div');
+  bar.id='roomSearchBar';
+  bar.className='room-search-bar';
+  bar.hidden=true;
+  bar.innerHTML='<input id="roomSearchInput" type="search" placeholder="搜索本会话全部消息…" aria-label="搜索本会话消息"><span id="roomSearchCount" class="room-search-count"></span><button type="button" id="roomSearchPrev" title="上一条 (Shift+Enter)">↑</button><button type="button" id="roomSearchNext" title="下一条 (Enter)">↓</button><button type="button" id="roomSearchClose" aria-label="关闭搜索">×</button>';
+  feed?.parentNode?.insertBefore(bar,feed);
+  const inp=bar.querySelector('#roomSearchInput');
+  const cnt=bar.querySelector('#roomSearchCount');
+  const runSearch=(jump)=>{
+    const q=inp.value.trim().toLowerCase();
+    roomSearchMatches=[];roomSearchIdx=-1;
+    if(!q){cnt.textContent='';return}
+    const nodes=[...feed.querySelectorAll('.msg[data-id]')];
+    for(const el of nodes){
+      const m=msgById[+el.dataset.id];
+      if(!m||m.recalled)continue;
+      const hay=((m.speaker||'')+' '+(m.text||'')).toLowerCase();
+      if(hay.includes(q))roomSearchMatches.push(el);
+    }
+    if(!roomSearchMatches.length){cnt.textContent='0 条';return}
+    roomSearchIdx=roomSearchMatches.length-1;
+    cnt.textContent=(roomSearchIdx+1)+' / '+roomSearchMatches.length;
+    if(jump)goTo(roomSearchMatches[roomSearchIdx]);
+  };
+  const step=delta=>{
+    if(!roomSearchMatches.length)return;
+    roomSearchIdx=(roomSearchIdx+delta+roomSearchMatches.length)%roomSearchMatches.length;
+    cnt.textContent=(roomSearchIdx+1)+' / '+roomSearchMatches.length;
+    goTo(roomSearchMatches[roomSearchIdx]);
+  };
+  inp.addEventListener('input',()=>runSearch(true));
+  inp.addEventListener('keydown',e=>{
+    if(e.key==='Escape'){e.preventDefault();bar.hidden=true;ta?.focus()}
+    else if(e.key==='Enter'){e.preventDefault();step(e.shiftKey?-1:1)}
+  });
+  bar.querySelector('#roomSearchPrev').onclick=()=>step(-1);
+  bar.querySelector('#roomSearchNext').onclick=()=>step(1);
+  bar.querySelector('#roomSearchClose').onclick=()=>{bar.hidden=true;ta?.focus()};
+  return bar;
+}
+function openRoomSearch(){
+  if(!RID)return;
+  const bar=ensureRoomSearchBar();
+  bar.hidden=false;
+  const inp=bar.querySelector('#roomSearchInput');
+  inp.focus();inp.select();
+}
+
+let unseenBelowCount=0;
+function ensureScrollBottomPill(){
+  let pill=document.getElementById('scrollBottomPill');
+  if(pill)return pill;
+  pill=document.createElement('button');
+  pill.type='button';
+  pill.id='scrollBottomPill';
+  pill.className='scroll-bottom-pill';
+  pill.hidden=true;
+  pill.onclick=()=>{
+    unseenBelowCount=0;
+    scrollFeed(feed.scrollHeight);
+    pill.hidden=true;
+  };
+  const footer=document.querySelector('footer');
+  if(footer&&footer.parentNode)footer.parentNode.insertBefore(pill,footer);
+  return pill;
+}
+function syncScrollBottomPill(addedCount=0){
+  if(!feed)return;
+  const pill=ensureScrollBottomPill();
+  const dist=feed.scrollHeight-feed.scrollTop-feed.clientHeight;
+  if(dist<120){
+    unseenBelowCount=0;
+    pill.hidden=true;
+    return;
+  }
+  if(addedCount>0)unseenBelowCount+=addedCount;
+  pill.textContent=unseenBelowCount>0?('↓ 有 '+unseenBelowCount+' 条新消息'):'↓ 回到底部';
+  pill.hidden=false;
+}
+feed?.addEventListener?.('scroll',()=>syncScrollBottomPill(0));

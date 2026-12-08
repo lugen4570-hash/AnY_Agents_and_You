@@ -38,6 +38,23 @@ function tickAgentProgress(){
   for(const card of liveCards.values())if(card.startAt)card.label.textContent='工作中 '+fmtElapsed((Date.now()-card.startAt)/1000);
   if(!liveCards.size&&progressTicker){clearInterval(progressTicker);progressTicker=0}
 }
+function renderLiveAnswer(card,answer){
+  if(card.lastAnswer===answer)return;
+  card.lastAnswer=answer;
+  const now=Date.now();
+  const apply=()=>{
+    card.renderTimer=null;
+    card.lastRenderAt=Date.now();
+    if(typeof render==='function')card.answerBody.innerHTML=render(card.lastAnswer||'',true);
+    else card.answerBody.textContent=card.lastAnswer||'';
+  };
+  if(!card.lastRenderAt||now-card.lastRenderAt>=120){
+    if(card.renderTimer){clearTimeout(card.renderTimer);card.renderTimer=null}
+    apply();
+  }else if(!card.renderTimer){
+    card.renderTimer=setTimeout(apply,120-(now-card.lastRenderAt));
+  }
+}
 function drawLiveCards(running,live){
   for(const id of liveCards.keys())if(!running.includes(id))settleAgentProgress(id);
   const atBottom=feed.scrollHeight-feed.scrollTop-feed.clientHeight<60;
@@ -54,7 +71,7 @@ function drawLiveCards(running,live){
     const answer=String(entry.answer||'');
     if(answer){
       card.answerNode.hidden=false;
-      if(card.answerBody.textContent!==answer)card.answerBody.textContent=answer;
+      renderLiveAnswer(card,answer);
     }else{
       card.answerNode.hidden=true;
     }
@@ -244,20 +261,47 @@ function drawState(){
   drawMeetingDetails();
   if(typeof syncHarnessUi==='function')syncHarnessUi();
 }
+function joinWorkdirPath(base,rel){
+  if(!base||!rel)return '';
+  if(/^[a-zA-Z]:[\\/]|^\//.test(rel))return rel;
+  const sep=base.includes('\\')?'\\':'/';
+  return base.replace(/[\\/]+$/,'')+sep+rel.replace(/^[\\/]+/,'').replace(/[\\/]/g,sep);
+}
+function pathActionsHtml(targetPath,isDir){
+  if(!targetPath)return '';
+  const hasDesktop=typeof window!=='undefined'&&window.anyDesktop&&typeof window.anyDesktop.openPath==='function';
+  return '<div class="path-actions">'
+    +'<button type="button" data-copy-path="'+esc(targetPath)+'">复制路径</button>'
+    +(hasDesktop?'<button type="button" data-open-path="'+esc(targetPath)+'">'+(isDir?'打开目录':'定位文件')+'</button>':'')
+    +(hasDesktop&&isDir&&typeof window.anyDesktop.openTerminal==='function'?'<button type="button" data-open-terminal="'+esc(targetPath)+'">终端打开</button>':'')
+    +'</div>';
+}
 function drawMeetingDetails(){
   const state=S||{},ais=Object.entries(state.ais||{}),empty=text=>'<p class="hint">'+esc(text)+'</p>';
   const label=id=>(agentMeta(id)||{}).label||id;
   const put=(id,html)=>{const el=document.getElementById(id);if(el&&el.innerHTML!==html)el.innerHTML=html};
   const git=state.git;
-  put('envBox',state.workdir?'<p class="detail-path">'+esc(state.workdir)+'</p><p class="hint">'+(git?'分支 '+esc(git.branch)+' · '+esc(git.changed)+' 处未提交改动'+(git.track?' · '+esc(git.track):''):'此工作目录未提供 Git 状态')+'</p>':empty('尚未选择会议工作目录。'));
+  put('envBox',state.workdir?'<p class="detail-path">'+esc(state.workdir)+'</p>'+pathActionsHtml(state.workdir,true)+'<p class="hint">'+(git?'分支 '+esc(git.branch)+' · '+esc(git.changed)+' 处未提交改动'+(git.track?' · '+esc(git.track):''):'此工作目录未提供 Git 状态')+'</p>':empty('尚未选择会议工作目录。'));
   put('ctxBox',ais.map(([id,x])=>'<div class="detail-agent"><b>'+esc(label(id))+'</b><p class="hint">'+esc(ctxTitle(x))+'</p><button data-detail-agent="'+esc(id)+'">模型与执行端</button></div>').join('')||empty('邀请 Agent 后可查看其上下文状态。'));
   const steps=(state.steps||[]).filter(step=>!step.undone&&step.files&&step.files.length);
-  const files=steps.slice(-8).reverse().map(step=>'<div class="detail-agent"><b>'+esc(label(step.ai))+' · 第 '+esc(step.seq)+' 步</b>'+step.files.map(file=>'<p class="detail-path">'+esc(file.st)+' · '+esc(file.path)+'</p>').join('')+'</div>').join('');
+  const files=steps.slice(-8).reverse().map(step=>'<div class="detail-agent"><b>'+esc(label(step.ai))+' · 第 '+esc(step.seq)+' 步</b>'+step.files.map(file=>{const full=joinWorkdirPath(state.workdir,file.path);return '<div class="detail-file-row"><p class="detail-path">'+esc(file.st)+' · '+esc(file.path)+'</p>'+pathActionsHtml(full||file.path,false)+'</div>'}).join('')+'</div>').join('');
   put('outBox',files||empty('暂无已记录的文件改动；共享附件请在消息中查看。'));
   document.getElementById('outN').textContent=steps.length?steps.length+' 步':'';
   document.getElementById('claimN').textContent=(state.claims||[]).length||'';
   if(typeof drawSideAgentsPane==='function')drawSideAgentsPane();
 }
+meetingSide?.addEventListener?.('click',async e=>{
+  const copyBtn=e.target.closest?.('[data-copy-path]');
+  if(copyBtn){
+    const val=copyBtn.dataset.copyPath;
+    try{await navigator.clipboard?.writeText?.(val);const old=copyBtn.textContent;copyBtn.textContent='已复制';setTimeout(()=>{if(copyBtn.isConnected)copyBtn.textContent=old},1400);}catch{}
+    return;
+  }
+  const openBtn=e.target.closest?.('[data-open-path]');
+  if(openBtn){window.anyDesktop?.openPath?.(openBtn.dataset.openPath).catch(()=>{});return;}
+  const termBtn=e.target.closest?.('[data-open-terminal]');
+  if(termBtn){window.anyDesktop?.openTerminal?.(termBtn.dataset.openTerminal).catch(()=>{});return;}
+});
 function openRename(rid,title,after=loadState){
   setMeetingSide(false);
   const canBack=typeof hasModalBack==='function'&&hasModalBack();
@@ -280,6 +324,36 @@ function openRename(rid,title,after=loadState){
   };
 }
 document.getElementById('bRename').onclick=()=>{if(S&&S.meeting===RID)openRename(RID,S.title)};
+
+function exportRoomMarkdown(){
+  if(!S||!S.meeting)return;
+  const msgs=Object.values(msgById||{}).filter(m=>m&&!m.recalled).sort((a,b)=>Number(a.id)-Number(b.id));
+  const lines=['# '+(S.title||S.meeting),''];
+  if(S.announcement&&S.announcement.trim()){
+    lines.push('> 目标：'+S.announcement.trim().replace(/\n+/g,' '),'');
+  }
+  if(S.workdir)lines.push('- 工作目录：`'+S.workdir+'`');
+  lines.push('- 导出时间：'+new Date().toLocaleString(),'','---','');
+  for(const m of msgs){
+    const label=(typeof agentMeta==='function'?(agentMeta(m.speaker)||{}).label:null)||m.speaker;
+    lines.push('### '+label+(m.time?' ('+m.time+')':''),'');
+    if(m.text)lines.push(m.text,'');
+  }
+  const blob=new Blob([lines.join('\n')],{type:'text/markdown;charset=utf-8'});
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement('a');
+  const safeName=(S.title||S.meeting).replace(/[\\/:*?"<>|]+/g,'_').slice(0,48)||'session';
+  a.href=url;a.download=safeName+'.md';
+  document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+const sideActionsBar=document.querySelector('#side .side-actions');
+if(sideActionsBar&&!document.getElementById('bExportMd')){
+  const expBtn=document.createElement('button');
+  expBtn.type='button';expBtn.id='bExportMd';expBtn.textContent='导出 MD';expBtn.title='将本场会话记录导出为 Markdown 文件';
+  expBtn.onclick=exportRoomMarkdown;
+  sideActionsBar.appendChild(expBtn);
+}
 
 const debateBtn=document.getElementById('debateBtn');
 function canContinueDebate(){

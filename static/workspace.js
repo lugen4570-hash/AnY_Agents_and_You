@@ -196,12 +196,14 @@ function drawRoomIdentity(){
 }
 function drawRooms(){
   const live=ROOMS.filter(m=>!m.archived||m.id===RID),query=document.getElementById('navSearch').value.trim().toLocaleLowerCase();
+  const pinned=(()=>{try{const arr=JSON.parse((typeof localStorage!=='undefined'?localStorage.getItem('any_pinned_rooms'):'[]')||'[]');return new Set(Array.isArray(arr)?arr:[])}catch(e){return new Set()}})();
+  const sortPinned=arr=>[...arr].sort((a,b)=>(pinned.has(b.id)?1:0)-(pinned.has(a.id)?1:0));
   drawRoomIdentity();
   const roomCanMove=m=>(!m.project&&PROJECTS.length>0)||PROJECTS.length>1;
-  const row=m=>{const b=roomBadge(m),move=roomCanMove(m);return '<li class="'+(m.id===RID?'cur':'')+'"><a href="?r='+encodeURIComponent(m.id)+'" data-id="'+esc(m.id)+'" draggable="'+move+'"'+(move?' title="拖到其他项目可移动会话"':'')+(m.id===RID?' aria-current="page"':'')+'>'+uiIcon('message')+'<span class="dot '+(b?(b[0]||'new'):'')+'"></span><span class="t">'+esc(m.title)+'</span>'+(b?'<span class="b '+b[0]+'">'+esc(b[1])+'</span>':'')+'</a></li>'};
+  const row=m=>{const b=roomBadge(m),move=roomCanMove(m),isPin=pinned.has(m.id);return '<li class="'+(m.id===RID?'cur':'')+(isPin?' is-pinned':'')+'"><a href="?r='+encodeURIComponent(m.id)+'" data-id="'+esc(m.id)+'" draggable="'+move+'"'+(move?' title="拖到其他项目可移动会话"':'')+(m.id===RID?' aria-current="page"':'')+'>'+uiIcon('message')+'<span class="dot '+(b?(b[0]||'new'):'')+'"></span>'+(isPin?'<span class="pin-mark" aria-label="已置顶">📌</span>':'')+'<span class="t">'+esc(m.title)+'</span>'+(b?'<span class="b '+b[0]+'">'+esc(b[1])+'</span>':'')+'</a></li>'};
   const standaloneAll=live.filter(m=>!m.project&&(m.standalone||!legacyProject(m.workdir)));
   const standaloneMatches='独立会话'.includes(query);
-  const standaloneRooms=standaloneAll.filter(m=>!query||standaloneMatches||m.title.toLocaleLowerCase().includes(query));
+  const standaloneRooms=sortPinned(standaloneAll.filter(m=>!query||standaloneMatches||m.title.toLocaleLowerCase().includes(query)));
   let standaloneHtml='';
   if(standaloneRooms.length){
     const expanded=!!query||!collapsedProjects.has('__standalone__');
@@ -209,7 +211,7 @@ function drawRooms(){
   }
   const projectHtml=PROJECTS.map(p=>{
     const matchesProject=p.name.toLocaleLowerCase().includes(query);
-    const rooms=live.filter(m=>(m.project||(m.standalone?'':legacyProject(m.workdir)))===p.id&&(matchesProject||m.title.toLocaleLowerCase().includes(query)));
+    const rooms=sortPinned(live.filter(m=>(m.project||(m.standalone?'':legacyProject(m.workdir)))===p.id&&(matchesProject||m.title.toLocaleLowerCase().includes(query))));
     if(query&&!matchesProject&&!rooms.length)return '';
     const expanded=!!query||!collapsedProjects.has(p.id);
     const isRemote=typeof agCat!=='undefined'&&agCat&&agCat.local_workspace===false;
@@ -306,7 +308,22 @@ async function openNew(first,projectId){
   const hasExplicit=projectId!==undefined;
   const selected=hasExplicit?(projectId||''):(S?(S.project||(S.standalone?'':legacyProject(S.workdir))):(PROJECTS[0]?.id||''));
   const members=CONTACTS.filter(a=>a.enabled).map(a=>memberPermissionRow(a,a.default_join===true,a.default_permissions||{})).join('');
-  showModal('<h3>新建会话</h3><label>所属项目<select id="nProject"><option value=""'+(selected===''?' selected':'')+'>独立会话（不绑定项目）</option>'+PROJECTS.map(p=>'<option value="'+esc(p.id)+'"'+(selected===p.id?' selected':'')+'>'+esc(p.name)+'</option>').join('')+'</select></label><label>会话标题<input id="nTitle" maxlength="60" placeholder="这次想做什么？"></label><label>目标<textarea id="nAnn" placeholder="描述目标，可稍后修改"></textarea></label><h4>邀请联系人和设置权限</h4><div id="nContacts">'+(members||'<p class="hint">可以先创建空会话。</p>')+'</div><div class="btns"><button type="button" id="nCancel">取消</button><button type="button" id="nOk" class="pri">创建会话</button></div>');
+  const ROOM_TEMPLATES=[
+    {label:'代码评审',title:'代码评审与重构',goal:'请各位 AI 分别审阅当前改动，指出潜在 bug、性能隐患和可维护性改进，再给出统一修改建议。'},
+    {label:'Bug 排查',title:'Bug 定位与修复',goal:'先复现并定位根因，列出候选方案与风险，确认后再进入干活模式编写最小修复与回归测试。'},
+    {label:'方案对比',title:'架构与方案对比',goal:'围绕需求约束先各自提出方案，再交叉质疑利弊，最终输出可执行落地方案。'},
+  ];
+  const tplHtml='<div class="room-templates" aria-label="快捷场景模板"><span>场景模板：</span>'+ROOM_TEMPLATES.map((t,i)=>'<button type="button" data-room-tpl="'+i+'">'+esc(t.label)+'</button>').join('')+'</div>';
+  showModal('<h3>新建会话</h3>'+tplHtml+'<label>所属项目<select id="nProject"><option value=""'+(selected===''?' selected':'')+'>独立会话（不绑定项目）</option>'+PROJECTS.map(p=>'<option value="'+esc(p.id)+'"'+(selected===p.id?' selected':'')+'>'+esc(p.name)+'</option>').join('')+'</select></label><label>会话标题<input id="nTitle" maxlength="60" placeholder="这次想做什么？"></label><label>目标<textarea id="nAnn" placeholder="描述目标，可稍后修改"></textarea></label><h4>邀请联系人和设置权限</h4><div id="nContacts">'+(members||'<p class="hint">可以先创建空会话。</p>')+'</div><div class="btns"><button type="button" id="nCancel">取消</button><button type="button" id="nOk" class="pri">创建会话</button></div>');
+  document.querySelectorAll?.('[data-room-tpl]').forEach(btn=>{
+    btn.onclick=()=>{
+      const tpl=ROOM_TEMPLATES[Number(btn.dataset.roomTpl)];
+      if(!tpl)return;
+      const tEl=document.getElementById('nTitle'),aEl=document.getElementById('nAnn');
+      if(tEl)tEl.value=tpl.title;
+      if(aEl)aEl.value=tpl.goal;
+    };
+  });
   const rows=[...document.getElementById('nContacts').querySelectorAll('[data-member]')];
   const projectChoice=document.getElementById('nProject'),createButton=document.getElementById('nOk');
   let workspaceChoice,workdirInput;
@@ -683,11 +700,26 @@ document.addEventListener('keydown',e=>{
   if(key==='k'){
     e.preventDefault();
     if(isDesktopNav())setNavCollapsed(false);else document.body.classList.add('nav-open');
-    showContactsNav(false);navSearch.focus();navSearch.select();
+    showContactsNav(false);
+    if(typeof openCommandPalette==='function'&&typeof showModal==='function'){openCommandPalette();return;}
+    navSearch.focus();navSearch.select();
   }else if(key==='b'){
     e.preventDefault();
     if(isDesktopNav())setNavCollapsed(!document.body.classList.contains('nav-collapsed'));
     else document.body.classList.toggle('nav-open');
+  }else if(key==='\\'){
+    e.preventDefault();
+    document.getElementById('sideToggleBtn')?.click();
+  }else if(key==='n'){
+    e.preventDefault();
+    if(typeof openNew==='function')openNew();
+  }else if(key===','){
+    e.preventDefault();
+    document.getElementById('openSettingsBtn')?.click();
+  }else if(key==='f'){
+    e.preventDefault();
+    if(typeof openRoomSearch==='function')openRoomSearch();
+    else if(typeof openToc==='function')openToc();
   }
 });
 const isMacNav=/Mac|iPhone|iPad/.test(navigator.platform||'');
@@ -746,6 +778,12 @@ function bindRoomContextMenu(list){
       const sep=document.createElement('div');sep.className='cm-sep';menu.appendChild(sep);
     }
     if(typeof openRename==='function')addBtn('改名',()=>openRename(room.id,room.title));
+    const readPins=()=>{try{const arr=JSON.parse((typeof localStorage!=='undefined'?localStorage.getItem('any_pinned_rooms'):'[]')||'[]');return new Set(Array.isArray(arr)?arr:[])}catch(e){return new Set()}};
+    addBtn(readPins().has(room.id)?'取消置顶':'置顶会话',()=>{
+      const set=readPins();if(set.has(room.id))set.delete(room.id);else set.add(room.id);
+      try{localStorage.setItem('any_pinned_rooms',JSON.stringify([...set]))}catch(e){}
+      if(typeof drawRooms==='function')drawRooms();
+    });
     addBtn(room.archived?'取消归档':'归档',async()=>{
       const [ok,res]=await post('/api/rooms/archive',{id:room.id,on:!room.archived});
       if(!ok)return await wsAlert((res&&res.error)||'失败',{title:'操作失败'});
@@ -770,6 +808,41 @@ function bindRoomContextMenu(list){
   });
 }
 bindRoomContextMenu(document.getElementById('roomList'));
+
+function openCommandPalette(){
+  if(typeof showModal!=='function')return;
+  const actions=[
+    {id:'act:new',label:'新建会话',hint:'Ctrl+N',run:()=>{hideModal();openNew()}},
+    {id:'act:mode',label:'切换讨论 / 干活模式',hint:'/mode',run:()=>{hideModal();if(typeof toggleMode==='function')toggleMode()}},
+    {id:'act:search',label:'会话内全文搜索',hint:'Ctrl+F',run:()=>{hideModal();if(typeof openRoomSearch==='function')openRoomSearch()}},
+    {id:'act:export',label:'导出当前会话为 Markdown',hint:'.md',run:()=>{hideModal();if(typeof exportRoomMarkdown==='function')exportRoomMarkdown()}},
+    {id:'act:side',label:'展开 / 收起右侧详情栏',hint:'Ctrl+\\',run:()=>{hideModal();document.getElementById('sideToggleBtn')?.click()}},
+    {id:'act:nav',label:'展开 / 收起左侧栏',hint:'Ctrl+B',run:()=>{hideModal();if(isDesktopNav())setNavCollapsed(!document.body.classList.contains('nav-collapsed'));else document.body.classList.toggle('nav-open')}},
+    {id:'act:settings',label:'打开设置',hint:'Ctrl+,',run:()=>{hideModal();document.getElementById('openSettingsBtn')?.click()}},
+  ];
+  const roomItems=(ROOMS||[]).filter(r=>!r.archived).map(r=>({
+    id:'room:'+r.id,label:'会话 · '+r.title,hint:r.id===RID?'当前':'切换',run:()=>{hideModal();if(typeof switchRoom==='function')switchRoom(r.id)},
+  }));
+  const all=[...roomItems,...actions];
+  showModal('<div class="cmd-palette"><input id="cmdPalInput" type="search" placeholder="搜索会话或命令…" aria-label="命令面板"><div id="cmdPalList" class="cmd-pal-list" role="listbox"></div></div>');
+  const inp=document.getElementById('cmdPalInput'),list=document.getElementById('cmdPalList');
+  let filtered=all,active=0;
+  const paint=()=>{
+    list.innerHTML=filtered.slice(0,18).map((it,i)=>'<button type="button" class="cmd-pal-item'+(i===active?' active':'')+'" data-pal-idx="'+i+'"><span>'+esc(it.label)+'</span><kbd>'+esc(it.hint)+'</kbd></button>').join('')||'<p class="hint">没有匹配的会话或命令。</p>';
+  };
+  list.onclick=e=>{const b=e.target.closest('[data-pal-idx]');if(b&&filtered[+b.dataset.palIdx])filtered[+b.dataset.palIdx].run()};
+  inp.oninput=()=>{
+    const q=inp.value.trim().toLowerCase();
+    filtered=q?all.filter(it=>it.label.toLowerCase().includes(q)||it.hint.toLowerCase().includes(q)):all;
+    active=0;paint();
+  };
+  inp.onkeydown=e=>{
+    if(e.key==='ArrowDown'){e.preventDefault();if(filtered.length){active=(active+1)%Math.min(18,filtered.length);paint()}}
+    else if(e.key==='ArrowUp'){e.preventDefault();if(filtered.length){active=(active-1+Math.min(18,filtered.length))%Math.min(18,filtered.length);paint()}}
+    else if(e.key==='Enter'){e.preventDefault();if(filtered[active])filtered[active].run()}
+  };
+  paint();inp.focus();
+}
 
 const NAV_WIDTH_KEY='any_nav_width';
 function applyNavWidth(px){

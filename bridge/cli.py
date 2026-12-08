@@ -78,6 +78,46 @@ class LocalClient:
             raise CliError("AnY 返回了无法识别的响应。")
         return payload
 
+    def upload(self, room, file_path):
+        from pathlib import Path
+        p = Path(file_path).expanduser().resolve()
+        if not p.is_file():
+            raise CliError(f"找不到文件：{p}")
+        size = p.stat().st_size
+        if size <= 0 or size > 25 * 1024 * 1024:
+            raise CliError("附件必须大于 0 字节且不超过 25 MB。")
+        with self._lock:
+            if not self._token:
+                status, headers, _ = self._request("/")
+                cookie = SimpleCookie()
+                try:
+                    cookie.load(headers.get("Set-Cookie", ""))
+                except CookieError as error:
+                    raise CliError("无法读取 AnY 本机会话。") from error
+                if status != 200 or "rt_owner" not in cookie:
+                    raise CliError("这个端口没有可用的 AnY 本机会话。")
+                self._token = cookie["rt_owner"].value
+            token = self._token
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+        try:
+            headers = {"X-RT-Token": token, "Content-Type": "application/octet-stream"}
+            path = room_path(room, "upload?name=" + quote(p.name, safe=""))
+            conn.request("POST", path, p.read_bytes(), headers)
+            response = conn.getresponse()
+            raw = response.read()
+        except (OSError, http.client.HTTPException) as error:
+            raise CliError(f"上传失败：{error}") from error
+        finally:
+            conn.close()
+        try:
+            payload = json.loads(raw)
+        except (ValueError, UnicodeError):
+            payload = None
+        if not 200 <= response.status < 300 or not isinstance(payload, dict):
+            detail = payload.get("error") if isinstance(payload, dict) else None
+            raise CliError(detail or f"上传失败（HTTP {response.status}）。", response.status)
+        return payload
+
 
 def port_number(value):
     message = "端口应为 1 到 65535 之间的整数"
@@ -88,6 +128,35 @@ def port_number(value):
     if not 1 <= port <= 65535:
         raise argparse.ArgumentTypeError(message)
     return port
+
+
+def _run_doctor(port, *, as_json=False):
+    import platform
+    import shutil
+    from .cli_autostart import data_directory, discover_port
+
+    state, found_port = discover_port(port)
+    tools = {name: shutil.which(name) or "" for name in ("claude", "codex", "gemini", "opencode", "git")}
+    report = {
+        "cli_version": CLI_VERSION,
+        "core_version": VERSION,
+        "python": platform.python_version(),
+        "platform": f"{platform.system()} {platform.machine()}",
+        "data_dir": str(data_directory()),
+        "backend": {"state": state, "port": found_port},
+        "tools": tools,
+    }
+    if as_json:
+        print(json.dumps(report, ensure_ascii=False))
+        return 0
+    print(f"AnY CLI v{CLI_VERSION} · Python {report['python']} ({report['platform']})")
+    print(f"数据目录：{report['data_dir']}")
+    b_desc = f"运行中 (127.0.0.1:{found_port})" if state == "ready" else (f"未启动（可用端口 {found_port}）" if state == "free" else "端口段被占用")
+    print(f"本机核心：{b_desc}")
+    print("本机工具检测：")
+    for name, found in tools.items():
+        print(f"  - {name:<10} {'✓ ' + found if found else '✗ 未在 PATH 中找到'}")
+    return 0
 
 
 def _run_cli_update(*, check_only: bool, as_json: bool) -> int:
@@ -264,7 +333,12 @@ def main(argv=None):
     upd = commands.add_parser("update", help="检查或更新 AnY CLI（与桌面端更新分离）")
     upd.add_argument("--check", action="store_true", help="只检查是否有 CLI 新版本")
     upd.add_argument("--json", action="store_true", help="以 JSON 输出结果")
+    doc = commands.add_parser("doctor", help="一键诊断本机 AnY CLI 与 Harness 环境")
+    doc.add_argument("--json", action="store_true", help="以 JSON 输出结果")
     args = parser.parse_args(argv)
+
+    if args.command == "doctor":
+        return _run_doctor(args.port, as_json=args.json)
 
     if args.command == "update":
         return _run_cli_update(check_only=args.check, as_json=args.json)

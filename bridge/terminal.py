@@ -28,7 +28,8 @@ from .cli import CliError, room_path
 from .terminal_account import ACCOUNT_LABELS, AccountScreen, account_label, account_state
 from .terminal_brand import (
     AGENT_FALLBACKS, CORAL, GOLD, INK, MINT, MUTED_TEXT,
-    PAPER, RAISED, RED, SILVER, TERMINAL_THEME, Splash, WelcomeMark, splash_enabled,
+    PAPER, RAISED, RED, SILVER, TERMINAL_ANSI_THEME, TERMINAL_LIGHT_THEME, TERMINAL_THEME,
+    Splash, WelcomeMark, splash_enabled,
 )
 from .terminal_input import COMMANDS, Completion, Composer, plain, resolve_command_name
 from .version import CLI_VERSION
@@ -311,6 +312,32 @@ class SessionPicker(ModalScreen):
         self.dismiss()
 
 
+class HelpModal(ModalScreen):
+    BINDINGS = [("escape", "close", "关闭"), ("q", "close", "关闭"), ("f1", "close", "关闭")]
+
+    def compose(self):
+        lines = [
+            "快捷键：",
+            "  F1 帮助弹窗 · F2 会话列表 · F3/Tab 右侧看板 · F4 云账号 · Ctrl+R 搜索切换",
+            "  Ctrl+N 新建会话 · Ctrl+F 会话内搜索 · PageUp/PageDown 翻看历史",
+            "  首页：Enter/→ 打开 · a 归档 · x 删除进回收站",
+            "  会话内：Enter 发送 · Shift+Enter 换行 · F7 批准 / F8 拒绝 · 双按 Esc 停止",
+            "",
+            "常用命令：",
+        ]
+        for name, spec in COMMANDS.items():
+            args = f" {spec.arguments}" if spec.arguments else ""
+            lines.append(f"  /{name}{args}  —  {spec.description}")
+        with VerticalScroll(id="help-box"):
+            yield Label("AnY CLI 快捷键与命令速查", classes="heading")
+            yield Static("\n".join(lines), id="help-body", markup=False)
+            yield Button("关闭 (Esc)", id="help-close", variant="primary")
+
+    @on(Button.Pressed, "#help-close")
+    def action_close(self):
+        self.dismiss()
+
+
 class ConfirmModal(ModalScreen[bool]):
     BINDINGS = [
         ("escape", "cancel", "取消"),
@@ -352,11 +379,12 @@ class ConfirmModal(ModalScreen[bool]):
 class CreateForm(ModalScreen):
     BINDINGS = [("escape", "cancel", "取消")]
 
-    def __init__(self, projects, current_project, *, create_project=False):
+    def __init__(self, projects, current_project, *, create_project=False, contacts=None):
         super().__init__()
         self.projects = projects
         self.current_project = current_project
         self.create_project = create_project
+        self.contacts = [c for c in (contacts or []) if isinstance(c, dict) and c.get("enabled")]
 
     def compose(self) -> ComposeResult:
         with Vertical(id="new-form"):
@@ -365,6 +393,14 @@ class CreateForm(ModalScreen):
             if not self.create_project:
                 choices = [("独立会话（不绑定项目）", "")] + [(plain(p["name"]), p["id"]) for p in self.projects]
                 yield Select(choices, value=self.current_project, allow_blank=False, id="new-project")
+                yield Input(placeholder="会话目标（可选）", id="new-goal")
+                if self.contacts:
+                    items = [
+                        (f"{plain(c.get('label') or c['id'])} (@{c['id']})", c["id"], c.get("default_join") is True)
+                        for c in self.contacts
+                    ]
+                    yield Label("邀请成员（空格勾选）")
+                    yield SelectionList[str](*items, id="new-members")
             yield Input(os.getcwd(), placeholder="工作目录", id="new-directory")
             with Horizontal(id="new-actions"):
                 yield Button("创建", id="create", variant="primary")
@@ -378,6 +414,7 @@ class CreateForm(ModalScreen):
         self.query_one("#new-directory", Input).disabled = bool(event.value)
 
     @on(Input.Submitted, "#new-title")
+    @on(Input.Submitted, "#new-goal")
     @on(Button.Pressed, "#create")
     def submit(self):
         title = self.query_one("#new-title", Input).value.strip()
@@ -394,7 +431,14 @@ class CreateForm(ModalScreen):
             self.dismiss({"name": title, "workdir": folder})
             return
         project = self.query_one("#new-project", Select).value
-        body = {"title": title, "project": project}
+        body: dict[str, Any] = {"title": title, "project": project}
+        goal = self.query_one("#new-goal", Input).value.strip()
+        if goal:
+            body["announcement"] = goal
+        if self.contacts:
+            chosen = list(self.query_one("#new-members", SelectionList).selected)
+            if chosen:
+                body["participants"] = chosen
         if not project and folder:
             body["workdir"] = folder
         self.dismiss(body)
@@ -492,6 +536,11 @@ class AnYTerminal(App):
         Binding("left", "switch_to_rooms", show=False),
         Binding("right", "switch_to_chat", show=False),
         Binding("ctrl+n", "new_room", show=False), Binding("ctrl+l", "compose_message", show=False),
+        Binding("ctrl+f", "find_in_room", show=False),
+        Binding("pageup", "scroll_transcript_up", show=False, priority=True),
+        Binding("pagedown", "scroll_transcript_down", show=False, priority=True),
+        Binding("a", "home_archive", show=False),
+        Binding("x", "home_delete", show=False),
         Binding("escape", "interrupt", show=False), Binding("f1", "help", show=False),
         Binding("f7", "approve_pending", show=False), Binding("f8", "reject_pending", show=False),
     ]
@@ -540,14 +589,21 @@ class AnYTerminal(App):
     #status { width: 1fr; }
     #terminal-account { dock: right; }
     #activity { max-height: 4; }
+    #approval-bar { display: none; height: auto; padding: 0 2; background: $surface; border-top: solid #d97557; align-vertical: middle; }
+    #approval-text { width: 1fr; height: auto; color: #f6b39b; }
+    #approval-allow, #approval-deny { min-width: 8; height: 1; margin-left: 1; }
     #live-preview { display: none; height: auto; max-height: 8; padding: 0 2; background: $surface; border-top: solid $panel; color: $text; }
+    #quote-bar { display: none; height: auto; padding: 0 2; background: $surface; color: $text-muted; border-top: solid $panel; }
+    #new-members { height: auto; max-height: 6; margin-bottom: 1; }
     #composer { height: auto; padding: 0 1; }
     #message { height: 3; border: round #46576b; background: $background; }
     #message:focus { border: round #9f7523; }
     #completion { display: none; width: 100%; padding: 0; background: $surface; border: round $panel; }
     #completion > .option-list--option-highlighted { background: $primary 30%; color: $text; }
     #prompt-hint { padding: 0 1; height: 1; color: $text-muted; text-overflow: ellipsis; }
-    ConfirmModal, CreateForm, SessionPicker, DebateForm { align: center middle; }
+    HelpModal, ConfirmModal, CreateForm, SessionPicker, DebateForm { align: center middle; }
+    #help-box { width: 78; max-width: 96%; height: 28; max-height: 92%; border: round #9f7523; background: $surface; padding: 1 2; }
+    #help-body { margin: 1 0; height: auto; }
     #confirm-box { width: 64; max-width: 95%; height: auto; max-height: 85%; border: round #9f7523; background: $surface; padding: 1 2; }
     #confirm-body { margin: 1 0; height: auto; max-height: 16; overflow-y: auto; }
     #confirm-actions { height: auto; }
@@ -570,7 +626,11 @@ class AnYTerminal(App):
     def __init__(self, client, room=None):
         super().__init__()
         self.register_theme(TERMINAL_THEME)
-        self.theme = TERMINAL_THEME.name
+        self.register_theme(TERMINAL_LIGHT_THEME)
+        self.register_theme(TERMINAL_ANSI_THEME)
+        theme_pref = (os.environ.get("ANY_CLI_THEME") or "").strip().lower()
+        theme_map = {"dark": "any", "light": "any-light", "ansi": "any-ansi"}
+        self.theme = theme_map.get(theme_pref, TERMINAL_THEME.name)
         self.client = client
         self.room = room
         self.cursor = 0
@@ -591,6 +651,11 @@ class AnYTerminal(App):
         self._recalled_ids: set[int] = set()
         self._transcript_width: int | None = None
         self._esc_stop_until: float = 0.0
+        self._approval_deadlines: dict[str, float] = {}
+        self._notified_approvals: set[str] = set()
+        self._pending_reply: int | None = None
+        self._pending_attachments: list[dict[str, Any]] = []
+        self._trimmed_notice_shown = False
         self.splash_active = False
         self.updating_cli = False
 
@@ -629,6 +694,11 @@ class AnYTerminal(App):
                     yield Button("看板 Tab", id="show-members", compact=True, classes="link-button")
                 yield RichLog(id="transcript", wrap=True, auto_scroll=False, max_lines=4000, min_width=10)
                 yield Static(id="live-preview", markup=False)
+                with Horizontal(id="approval-bar"):
+                    yield Static("", id="approval-text", markup=False)
+                    yield Button("F7 批准", id="approval-allow", compact=True, variant="primary")
+                    yield Button("F8 拒绝", id="approval-deny", compact=True, variant="error")
+                yield Static(id="quote-bar", markup=False)
                 yield ReplyActivity(id="activity", markup=False)
                 yield Composer(self.complete_argument)
             with Vertical(id="details-pane"):
@@ -650,6 +720,7 @@ class AnYTerminal(App):
         self.refresh_backend()
         self.refresh_account()
         self.set_interval(15, self.refresh_account)
+        self.set_interval(1, self._tick_approval_bar)
         if self.room is None and motion_enabled(self) and splash_enabled(self):
             self.splash_active = True
 
@@ -795,13 +866,38 @@ class AnYTerminal(App):
             self.focus_main()
 
     def action_help(self):
+        self.push_screen(HelpModal())
+
+    def action_find_in_room(self):
         if self.room is None:
-            self.notify("↑↓ 选择会话，Enter / → 打开；Ctrl+R 搜索，Ctrl+N 新建，F4 打开账号。", timeout=6)
+            self.action_resume()
             return
-        self.write("输入 / 查看命令，输入 @ 选择成员（支持同时 @ 多位）。Tab 切换看板，有候选时补全，↑↓ 浏览候选或历史，Ctrl+R 搜索会话。\n"
-                   "空输入框按 ← 返回会话列表（会话列表按 → 进入会话）。Enter 发送，Shift+Enter 或 Alt+Enter 换行。生成中按 Esc 停止。\n"
-                   "等待工具确认时可按 F7 批准、F8 拒绝，或输入 /approve [成员] / /reject [成员]。", "cyan")
-        self.write("\n".join(f"/{name} {spec.arguments}  {spec.description}" for name, spec in COMMANDS.items()))
+        self.composer.set_text("/find ")
+        self.composer.prompt.focus()
+
+    def action_scroll_transcript_up(self):
+        if self.room is not None and self.screen is self.default_screen:
+            self.query_one("#transcript", RichLog).scroll_page_up(animate=False)
+
+    def action_scroll_transcript_down(self):
+        if self.room is not None and self.screen is self.default_screen:
+            self.query_one("#transcript", RichLog).scroll_page_down(animate=False)
+
+    def action_home_archive(self):
+        if self.room is not None or self.screen is not self.default_screen:
+            return
+        opt = self.query_one("#rooms", OptionList).highlighted_option
+        if opt and opt.id:
+            title = next((r["title"] for r in self.rooms if r["id"] == opt.id), opt.id)
+            self._confirm_archive(opt.id, title)
+
+    def action_home_delete(self):
+        if self.room is not None or self.screen is not self.default_screen:
+            return
+        opt = self.query_one("#rooms", OptionList).highlighted_option
+        if opt and opt.id:
+            title = next((r["title"] for r in self.rooms if r["id"] == opt.id), opt.id)
+            self._confirm_delete_room(opt.id, title)
 
     def _pending_approvals(self):
         pending = []
@@ -914,7 +1010,8 @@ class AnYTerminal(App):
             self.push_screen(CreateForm([], "", create_project=True), self.create_project)
 
     def open_room_form(self, project):
-        self.push_screen(CreateForm(self.projects, project), self.create_room)
+        contacts = self.state.get("agents") or []
+        self.push_screen(CreateForm(self.projects, project, contacts=contacts), self.create_room)
 
     def create_room(self, data):
         if data is not None:
@@ -943,6 +1040,9 @@ class AnYTerminal(App):
         if len(self._transcript_items) > 1000:
             del self._transcript_items[:-1000]
             del self._transcript_records[:-1000]
+            if not self._trimmed_notice_shown:
+                self._trimmed_notice_shown = True
+                self.notify("当前会话已超过 1000 条，较早记录已自动折叠以保持流畅。", timeout=4)
         log = self.query_one("#transcript", RichLog)
         width = log.scrollable_content_region.width
         if width > 0:
@@ -1002,8 +1102,15 @@ class AnYTerminal(App):
         self._recalled_ids.clear()
         self._transcript_width = None
         self._esc_stop_until = 0.0
+        self._approval_deadlines.clear()
+        self._pending_reply = None
+        self._pending_attachments.clear()
+        self._trimmed_notice_shown = False
+        self.composer.extra_skills = []
         self.query_one("#transcript", RichLog).clear()
         self._render_live_preview({})
+        self._sync_approval_bar()
+        self._sync_quote_bar()
         title = next((item["title"] for item in self.rooms if item["id"] == room), room)
         self.query_one("#title", Static).update(plain(title or "AnY"))
         self.query_one(ReplyActivity).show([])
@@ -1201,6 +1308,21 @@ class AnYTerminal(App):
             _append_wrapped_row(details, "  ▌ ", f"bold {GOLD}", debate["topic"], f"bold {PAPER}", cont_indent="  ▌ ", total_width=wrap_w)
             details.append(f"\n  已完成 {debate.get('completed_rounds', 0)} 轮", style=GOLD)
 
+        # 6.5 工作区与 Git 状态
+        git_info = state.get("git")
+        workdir = state.get("workdir") or ""
+        if workdir or git_info:
+            append_details_header(details, "环境与 Git", SILVER)
+            if git_info:
+                branch = plain(git_info.get("branch") or "HEAD")
+                changed = git_info.get("changed", 0)
+                details.append(f"  ⎇ {branch}", style=f"bold {MINT}")
+                details.append(f"  ·  {changed} 处改动", style=GOLD if changed else f"dim {MUTED_TEXT}")
+                if workdir:
+                    details.append("\n")
+            if workdir:
+                _append_wrapped_row(details, "  ▸ ", f"dim {MUTED_TEXT}", os.path.basename(workdir.rstrip("\\/")) or workdir, f"dim {MUTED_TEXT}", cont_indent="    ", total_width=wrap_w)
+
         # 7. 成员
         append_details_header(details, "成员", MINT, count=1 + len(member_rows))
         details.append("  ◆ ", style=f"bold {SILVER}")
@@ -1216,11 +1338,23 @@ class AnYTerminal(App):
                 if meta:
                     details.append(f"  {meta}", style=status_color)
                 if model:
-                    details.append(f"\n  {plain(model)}", style=f"dim {MUTED_TEXT}")
+                    details.append(f"\n    {plain(model)}", style=f"dim {MUTED_TEXT}")
+                ctx = (state.get("ais", {}).get(member) or {}).get("ctx") or {}
+                used = ctx.get("used") or 0
+                win = ctx.get("window") or 0
+                if used and win:
+                    pct = min(100, max(0, round(used * 100 / win)))
+                    filled = min(10, max(0, round(pct / 10)))
+                    bar = "█" * filled + "░" * (10 - filled)
+                    ctx_style = f"bold {RED}" if pct >= 80 else (GOLD if pct >= 60 else f"dim {MUTED_TEXT}")
+                    used_k = f"{used / 1000:.0f}k" if used < 1_000_000 else f"{used / 1_000_000:.1f}M"
+                    win_k = f"{win / 1000:.0f}k" if win < 1_000_000 else f"{win / 1_000_000:.1f}M"
+                    details.append(f"\n    上下文 {pct}% [{bar}] {used_k}/{win_k}", style=ctx_style)
         else:
             details.append("\n  用 /agents 查看并邀请联系人", style=f"dim {MUTED_TEXT}")
 
         self.query_one("#details", Static).update(details)
+        self._sync_approval_bar()
         live = [f"{names.get(member, member)} · 工作中 {elapsed_text(entry.get('secs'))} · {entry['text']}"
                 for member, entry in state.get("live", {}).items() if entry.get("text")]
         if pending_approvals:
@@ -1247,6 +1381,56 @@ class AnYTerminal(App):
             leading=bool(pending_approvals or running or state.get("queued")),
         )
         self.composer.refresh_completion()
+
+    def _sync_approval_bar(self):
+        with suppress(Exception):
+            bar = self.query_one("#approval-bar")
+            text_widget = self.query_one("#approval-text", Static)
+            pending = self._pending_approvals() if self.room else []
+            if not pending:
+                bar.display = False
+                text_widget.update("")
+                return
+            now = time.monotonic()
+            names = {a["id"]: a["label"] for a in self.state.get("agents", [])}
+            lines = []
+            for member, ap in pending:
+                aid = str(ap.get("id") or "")
+                rem = ap.get("remaining")
+                if aid and isinstance(rem, (int, float)):
+                    self._approval_deadlines[aid] = now + max(0.0, float(rem))
+                if aid and aid not in self._notified_approvals:
+                    self._notified_approvals.add(aid)
+                    self._ring_terminal_alert(f"待确认：{names.get(member, member)} {ap.get('title', '')}")
+                left = max(0, int(round(self._approval_deadlines.get(aid, now) - now))) if aid in self._approval_deadlines else rem
+                rem_tag = f"（剩 {left}s）" if isinstance(left, int) else ""
+                lines.append(f"! 等待确认 · {names.get(member, member)}：{plain(ap.get('title', ''))}{rem_tag}")
+            extra = f"（共 {len(pending)} 项，用 /approve 成员ID 区分）" if len(pending) > 1 else ""
+            text_widget.update(lines[0] + extra)
+            bar.display = True
+
+    def _tick_approval_bar(self):
+        if self.room and self._pending_approvals():
+            self._sync_approval_bar()
+
+    def _ring_terminal_alert(self, message: str):
+        try:
+            import sys as _sys
+            if _sys.stdout and _sys.stdout.isatty():
+                _sys.stdout.write("\a")
+                _sys.stdout.write(f"\033]9;{plain(message)[:120]}\007")
+                _sys.stdout.flush()
+        except OSError:
+            # Expected: non-interactive or redirected stdout may reject terminal control writes
+            pass
+
+    @on(Button.Pressed, "#approval-allow")
+    def _click_approval_allow(self):
+        self.action_approve_pending()
+
+    @on(Button.Pressed, "#approval-deny")
+    def _click_approval_deny(self):
+        self.action_reject_pending()
 
     def _render_live_preview(self, live_map):
         widget = self.query_one("#live-preview", Static)
@@ -1425,13 +1609,20 @@ class AnYTerminal(App):
             if command == "invite":
                 return {row["id"]: row["label"] for row in self.state.get("agents", [])
                         if row["enabled"] and row["id"] not in participants}, ""
-            if command in ("handoff", "return", "stop", "compact", "skills"):
+            if command in ("handoff", "return", "stop", "compact", "skills", "retry", "kick", "perm", "session-reset", "endpoint"):
                 return participants, ""
+            if command == "theme":
+                return {"dark": "深色主题", "light": "浅色主题", "ansi": "终端原生 ANSI"}, ""
             if command in ("approve", "reject"):
                 return {member: approval.get("title", "等待确认") for member, approval in self._pending_approvals()}, ""
-            if command == "done":
-                return {str(row["id"]): row["text"] for row in self.state.get("board", [])
-                        if row["kind"] == "todo" and not row["done"]}, ""
+            if command in ("done", "undone", "board-del"):
+                if command == "done":
+                    return {str(row["id"]): row["text"] for row in self.state.get("board", [])
+                            if row["kind"] == "todo" and not row["done"]}, ""
+                if command == "undone":
+                    return {str(row["id"]): row["text"] for row in self.state.get("board", [])
+                            if row["kind"] == "todo" and row["done"]}, ""
+                return {str(row["id"]): row["text"] for row in self.state.get("board", [])}, ""
         return {}, ""
 
     @on(Composer.Submitted)
@@ -1498,6 +1689,74 @@ class AnYTerminal(App):
             self.composer.set_text("")
             self.show_skills(argument.strip().lstrip("@"))
             return
+        if command == "theme":
+            self.composer.set_text("")
+            self._switch_theme(argument.strip().lower())
+            return
+        if command == "find":
+            self.composer.set_text("")
+            self._run_find(argument.strip())
+            return
+        if command == "copy":
+            self.composer.set_text("")
+            self._run_copy(argument.strip())
+            return
+        if command == "reply":
+            self.composer.set_text("")
+            self._set_reply(argument.strip())
+            return
+        if command == "attach":
+            self.composer.set_text("")
+            self._run_attach(argument.strip())
+            return
+        if command == "session-reset":
+            target = argument.strip().lstrip("@")
+            if not target or target not in self.state.get("participants", []):
+                self.notify("用法 /session-reset 成员ID", severity="warning")
+                return
+            self._confirm_session_reset(target, draft=event.text)
+            return
+        if command == "endpoint":
+            parts = argument.split()
+            if len(parts) != 2 or parts[1].lower() not in ("cli", "desktop"):
+                self.notify("用法 /endpoint 成员ID cli|desktop", severity="warning")
+                return
+            target = parts[0].lstrip("@")
+            cur_ver = int(((self.state.get("execution") or {}).get(target) or {}).get("version") or 0)
+            self.submit(room_path(self.room, "execution"),
+                        {"ai": target, "endpoint": parts[1].lower(), "version": cur_ver}, draft=event.text)
+            return
+        if command == "diff":
+            self.composer.set_text("")
+            self._run_diff(argument.strip())
+            return
+        if command == "trash":
+            self.composer.set_text("")
+            self._run_trash(argument.strip())
+            return
+        if command == "claim":
+            self._run_claim(argument.strip(), draft=event.text)
+            return
+        if command == "unclaim":
+            self._run_unclaim(argument.strip(), draft=event.text)
+            return
+        if command == "archive":
+            self._confirm_archive(self.room, self.state.get("title") or self.room, draft=event.text)
+            return
+        if command == "delete":
+            self._confirm_delete_room(self.room, self.state.get("title") or self.room, draft=event.text)
+            return
+        if command == "kick":
+            target = argument.strip().lstrip("@")
+            if not target or target not in self.state.get("participants", []):
+                self.notify("用法 /kick 成员ID（成员需在当前会话中）。", severity="warning")
+                return
+            self._confirm_kick(target, draft=event.text)
+            return
+        if command == "perm" and len(argument.split()) <= 1:
+            self.composer.set_text("")
+            self._show_permissions(argument.strip().lstrip("@"))
+            return
         if command == "model" and len(argument.split()) < 2:
             cleaned = argument.strip().lstrip("@")
             self.composer.set_text("/model " + (cleaned + " " if cleaned else ""))
@@ -1519,7 +1778,8 @@ class AnYTerminal(App):
             self._confirm_wrapup(draft=event.text)
             return
         handoff_target = argument.strip().lstrip("@") if command == "handoff" else None
-        self.submit(room_path(self.room, action), data, draft=event.text, handoff=handoff_target)
+        self.submit(room_path(self.room, action), data, draft=event.text, handoff=handoff_target,
+                    clear_pending_send=(action == "send"))
 
     @work(group="confirm-undo")
     async def _confirm_undo(self, seq: int, *, draft: str):
@@ -1591,9 +1851,330 @@ class AnYTerminal(App):
             on_confirm,
         )
 
+    @work(group="diff")
+    async def _run_diff(self, argument: str):
+        room = self.room
+        if not room:
+            return
+        parts = argument.split(maxsplit=1) if argument else []
+        undone = set(self.state.get("steps_undone") or [])
+        steps = [s for s in (self.state.get("steps") or []) if s.get("seq") not in undone]
+        seq = None
+        target_path = ""
+        if parts and parts[0].isdecimal():
+            seq = int(parts[0])
+            target_path = parts[1].strip() if len(parts) > 1 else ""
+        else:
+            if not steps:
+                self.write("当前会话暂无可查看的文件改动步骤。", MUTED_TEXT)
+                return
+            seq = int(steps[-1]["seq"])
+            target_path = argument.strip()
+        try:
+            info = await self.request(room_path(room, "step/info"), {"step": seq})
+            step = info.get("step") or {}
+            files = [f.get("path") for f in (step.get("files") or []) if f.get("path")]
+            chosen = [target_path] if target_path else files[:3]
+            if not chosen:
+                self.write(f"第 #{seq} 步没有可展示的文本文件改动。", MUTED_TEXT)
+                return
+            out = Text()
+            out.append(f"─ 第 #{seq} 步文件差异（{step.get('ai') or 'AI'}）", style=f"bold {GOLD}")
+            for fpath in chosen:
+                res = await self.request(room_path(room, "step/diff"), {"step": seq, "path": fpath})
+                out.append(f"\n── {plain(fpath)} ──\n", style=f"bold {SILVER}")
+                diff_text = str(res.get("diff") or res.get("reason") or "（无文本差异）")
+                for line in diff_text.splitlines()[:120]:
+                    if line.startswith("+") and not line.startswith("+++"):
+                        out.append(plain(line) + "\n", style=MINT)
+                    elif line.startswith("-") and not line.startswith("---"):
+                        out.append(plain(line) + "\n", style=CORAL)
+                    elif line.startswith("@@"):
+                        out.append(plain(line) + "\n", style=GOLD)
+                    else:
+                        out.append(plain(line) + "\n", style=MUTED_TEXT)
+            if not target_path and len(files) > 3:
+                out.append(f"… 共 {len(files)} 个文件，输入 /diff {seq} <路径> 查看其余文件。", style=f"dim {MUTED_TEXT}")
+            self._append_transcript(out, scroll_end=True)
+        except CliError as error:
+            self.notify(plain(error), severity="error", markup=False)
+
+    @work(group="trash")
+    async def _run_trash(self, argument: str):
+        parts = argument.split(maxsplit=1) if argument else []
+        try:
+            if len(parts) == 2 and parts[0].lower() in ("restore", "恢复"):
+                tid = parts[1].strip()
+                res = await self.request("/api/trash/restore", {"id": tid})
+                if not res.get("ok"):
+                    self.notify(plain(res.get("error") or "恢复失败"), severity="warning", markup=False)
+                    return
+                self.render_rooms(await self.request("/api/rooms"), force=True)
+                self.write(f"已从回收站恢复会话：{tid}", MINT)
+                return
+            payload = await self.request("/api/rooms")
+            trash = payload.get("trash") or []
+            if not trash:
+                self.write("回收站为空。", MUTED_TEXT)
+                return
+            lines = ["回收站会话（输入 /trash restore <ID> 恢复）："]
+            for row in trash[:20]:
+                lines.append(f"  · {row.get('id')}  ·  {row.get('title') or '未命名'}")
+            self.write("\n".join(lines), SILVER)
+        except CliError as error:
+            self.notify(plain(error), severity="error", markup=False)
+
+    @work(group="claim")
+    async def _run_claim(self, argument: str, *, draft: str):
+        if not argument:
+            self.notify("用法 /claim <路径> [原因]", severity="warning")
+            return
+        parts = argument.split(maxsplit=1)
+        raw_path = parts[0].strip().strip('"')
+        reason = parts[1].strip() if len(parts) > 1 else "用户自己在改"
+        wd = self.state.get("workdir") or os.getcwd()
+        abs_path = raw_path if os.path.isabs(raw_path) else os.path.normpath(os.path.join(wd, raw_path))
+        try:
+            res = await self.request("/api/claims/mine", {"paths": [abs_path], "reason": reason})
+            if self.composer.prompt.text == draft:
+                self.composer.set_text("")
+            claimed = res.get("claimed") or []
+            blocked = res.get("blocked") or []
+            if claimed:
+                self.write(f"已占锁：{', '.join(claimed)}", MINT)
+            if blocked:
+                self.write("占锁冲突：" + "、".join(f"{b['path']}（被 {b['by']} 占用）" for b in blocked), CORAL)
+            if self.room:
+                self.render_state(await self.request(room_path(self.room, "state")))
+        except CliError as error:
+            self.notify(plain(error), severity="error", markup=False)
+
+    @work(group="unclaim")
+    async def _run_unclaim(self, argument: str, *, draft: str):
+        claims = self.state.get("claims") or []
+        if not claims:
+            self.notify("当前没有活动中的文件锁。", severity="warning")
+            return
+        target = None
+        if not argument:
+            if len(claims) == 1:
+                target = claims[0]
+            else:
+                listing = "\n".join(f"  {i}. {c.get('shown')}（{c.get('who')}）" for i, c in enumerate(claims, 1))
+                self.write("当前文件锁（输入 /unclaim <编号或路径关键词> 解锁）：\n" + listing, SILVER)
+                return
+        elif argument.isdecimal() and 1 <= int(argument) <= len(claims):
+            target = claims[int(argument) - 1]
+        else:
+            needle = argument.casefold()
+            target = next((c for c in claims if needle in str(c.get("shown") or "").casefold()
+                           or needle == str(c.get("key") or "").casefold()), None)
+        if not target:
+            self.notify(f"未找到匹配的文件锁：{argument}", severity="warning")
+            return
+        try:
+            await self.request("/api/claims/release", {"key": target["key"]})
+            if self.composer.prompt.text == draft:
+                self.composer.set_text("")
+            self.write(f"已放开文件锁：{target.get('shown')}", MINT)
+            if self.room:
+                self.render_state(await self.request(room_path(self.room, "state")))
+        except CliError as error:
+            self.notify(plain(error), severity="error", markup=False)
+
+    def _confirm_archive(self, room_id: str, title: str, *, draft: str | None = None):
+        if not room_id:
+            return
+        def on_confirm(confirmed: bool | None):
+            if confirmed:
+                self._do_room_lifecycle("/api/rooms/archive", {"id": room_id, "on": True}, room_id, draft=draft)
+        self.push_screen(
+            ConfirmModal("确认归档会话", f"将归档会话「{title}」，归档后仍可在 Ctrl+R 中查看。", confirm_label="确认归档"),
+            on_confirm,
+        )
+
+    def _confirm_delete_room(self, room_id: str, title: str, *, draft: str | None = None):
+        if not room_id:
+            return
+        def on_confirm(confirmed: bool | None):
+            if confirmed:
+                self._do_room_lifecycle("/api/rooms/delete", {"id": room_id}, room_id, draft=draft)
+        self.push_screen(
+            ConfirmModal("确认删除会话", f"将会话「{title}」移入回收站？（可用 /trash restore 恢复）", confirm_label="移入回收站", danger=True),
+            on_confirm,
+        )
+
+    @work(group="room-lifecycle")
+    async def _do_room_lifecycle(self, endpoint: str, payload: dict[str, Any], room_id: str, *, draft: str | None = None):
+        try:
+            await self.request(endpoint, payload)
+            if draft is not None and self.composer.prompt.text == draft:
+                self.composer.set_text("")
+            if self.room == room_id:
+                self.select_room(None)
+            self.render_rooms(await self.request("/api/rooms"), force=True)
+            self.focus_main()
+        except CliError as error:
+            self.notify(plain(error), severity="error", markup=False)
+
+    def _confirm_kick(self, target: str, *, draft: str):
+        room = self.room
+        if not room:
+            return
+        def on_confirm(confirmed: bool | None):
+            if confirmed and self.room == room:
+                parts = [p for p in self.state.get("participants", []) if p != target]
+                perms = {k: v for k, v in (self.state.get("permissions") or {}).items() if k != target}
+                self.submit(room_path(room, "members"), {"participants": parts, "permissions": perms}, draft=draft)
+        self.push_screen(
+            ConfirmModal("确认移出成员", f"将 @{target} 移出当前会话？历史发言会保留。", confirm_label="确认移出", danger=True),
+            on_confirm,
+        )
+
+    def _show_permissions(self, target: str = ""):
+        perms = self.state.get("permissions") or {}
+        targets = [target] if target and target in perms else list(self.state.get("participants") or [])
+        if not targets:
+            self.write("当前会话暂无成员。", MUTED_TEXT)
+            return
+        lines = ["当前会话成员权限（修改用法：/perm 成员 work|files|board|trigger on|off）："]
+        for pid in targets:
+            p = perms.get(pid) or {}
+            flags = " ".join(f"{k}:{'✓' if p.get(k) else '✗'}" for k in ("read", "post", "trigger", "board", "files", "work"))
+            lines.append(f"  @{pid}  {flags}")
+        self.write("\n".join(lines), SILVER)
+
     def show_status(self):
         if self.room:
             self.set_details(True)
+
+    def _sync_quote_bar(self):
+        with suppress(Exception):
+            bar = self.query_one("#quote-bar", Static)
+            bits = []
+            if self._pending_reply is not None:
+                rec = next((r for r in reversed(self._transcript_records) if r and r.get("id") == self._pending_reply), None)
+                snippet = plain((rec or {}).get("text") or "").replace("\n", " ")[:48]
+                bits.append(f"引用 #{self._pending_reply}（{snippet}）  [/reply clear 取消]")
+            if self._pending_attachments:
+                names = "、".join(a.get("name") or "附件" for a in self._pending_attachments)
+                bits.append(f"附件({len(self._pending_attachments)})：{names}  [/attach clear 清空]")
+            bar.update("  ·  ".join(bits))
+            bar.display = bool(bits)
+
+    def _switch_theme(self, name: str):
+        mapping = {"dark": "any", "light": "any-light", "ansi": "any-ansi"}
+        if not name:
+            order = ["any", "any-light", "any-ansi"]
+            nxt = order[(order.index(self.theme) + 1) % len(order)] if self.theme in order else "any"
+            self.theme = nxt
+        elif name in mapping:
+            self.theme = mapping[name]
+        else:
+            self.notify("用法 /theme dark | light | ansi", severity="warning")
+            return
+        self.notify(f"已切换终端主题：{self.theme}", timeout=3)
+
+    def _run_find(self, keyword: str):
+        if not keyword:
+            self.notify("用法 /find <关键词>", severity="warning")
+            return
+        needle = keyword.casefold()
+        hits = []
+        for rec in self._transcript_records:
+            if not rec or rec.get("recalled"):
+                continue
+            text = plain(rec.get("text") or "")
+            if needle in text.casefold() or needle in str(rec.get("speaker") or "").casefold():
+                snippet = text.replace("\n", " ")
+                if len(snippet) > 72:
+                    snippet = snippet[:71] + "…"
+                hits.append(f"  #{rec.get('id')} [{rec.get('speaker')}] {snippet}")
+        if not hits:
+            self.write(f"未找到包含「{keyword}」的消息。", MUTED_TEXT)
+            return
+        self.write(f"搜索「{keyword}」共命中 {len(hits)} 条：\n" + "\n".join(hits[-20:]), SILVER)
+
+    def _run_copy(self, argument: str):
+        target = None
+        if argument.isdecimal():
+            mid = int(argument)
+            target = next((r for r in reversed(self._transcript_records) if r and r.get("id") == mid), None)
+        else:
+            target = next((r for r in reversed(self._transcript_records)
+                           if r and not r.get("recalled") and r.get("speaker") not in ("你", "系统") and r.get("text")), None)
+        if not target or not target.get("text"):
+            self.notify("没有可复制的消息内容。", severity="warning")
+            return
+        text = str(target["text"])
+        import base64
+        import subprocess
+        import sys as _sys
+        try:
+            if _sys.stdout and _sys.stdout.isatty():
+                encoded = base64.b64encode(text.encode("utf-8")).decode("ascii")
+                _sys.stdout.write(f"\033]52;c;{encoded}\007")
+                _sys.stdout.flush()
+        except OSError:
+            # Expected: non-interactive stdout may reject OSC 52 clipboard escape sequences
+            pass
+        try:
+            if os.name == "nt":
+                subprocess.run(["clip"], input=text.encode("utf-16le"), check=False, timeout=2)
+            elif _sys.platform == "darwin":
+                subprocess.run(["pbcopy"], input=text.encode("utf-8"), check=False, timeout=2)
+        except (OSError, subprocess.SubprocessError):
+            # Expected: clipboard utility may be unavailable in headless or minimal environments
+            pass
+        self.notify(f"已复制消息 #{target.get('id')}（{len(text)} 字）到剪贴板。", timeout=3)
+
+    def _set_reply(self, argument: str):
+        if argument.lower() in ("clear", "off", "取消"):
+            self._pending_reply = None
+            self._sync_quote_bar()
+            return
+        if argument.isdecimal():
+            mid = int(argument)
+        else:
+            last = next((r for r in reversed(self._transcript_records) if r and not r.get("recalled") and r.get("id") is not None), None)
+            if not last:
+                self.notify("当前没有可引用的消息。", severity="warning")
+                return
+            mid = int(last["id"])
+        self._pending_reply = mid
+        self._sync_quote_bar()
+
+    @work(group="attach")
+    async def _run_attach(self, argument: str):
+        if argument.lower() in ("clear", "清空"):
+            self._pending_attachments.clear()
+            self._sync_quote_bar()
+            return
+        if not argument or not self.room:
+            self.notify("用法 /attach <本地文件路径> 或 /attach clear", severity="warning")
+            return
+        raw_path = argument.strip().strip('"').strip("'")
+        wd = self.state.get("workdir") or os.getcwd()
+        full = raw_path if os.path.isabs(raw_path) else os.path.normpath(os.path.join(wd, raw_path))
+        try:
+            uploaded = await asyncio.to_thread(self.client.upload, self.room, full)
+            self._pending_attachments.append(uploaded)
+            self._sync_quote_bar()
+            self.notify(f"已添加附件：{uploaded.get('name') or os.path.basename(full)}", timeout=3)
+        except CliError as error:
+            self.notify(plain(error), severity="error", markup=False)
+
+    def _confirm_session_reset(self, target: str, *, draft: str):
+        room = self.room
+        if not room:
+            return
+        def on_confirm(confirmed: bool | None):
+            if confirmed and self.room == room:
+                self.submit(room_path(room, "session/reset"), {"ai": target}, draft=draft)
+        self.push_screen(
+            ConfirmModal("确认重置底层会话", f"重置 @{target} 的底层上下文会话？聊天记录保留，下轮将开启全新上下文。", confirm_label="确认重置", danger=True),
+            on_confirm,
+        )
 
     def show_skills(self, target=""):
         if not self.room:
@@ -1611,6 +2192,23 @@ class AnYTerminal(App):
             skill_n = tools.get("skills", 0)
             lines.append(f"@{ai} · MCP {mcp_n} · 插件 {plug_n} · 技能 {skill_n}")
         self.write("当前会话已启用扩展概览：\n" + "\n".join(lines), SILVER)
+        self._load_room_skills()
+
+    @work(group="skills")
+    async def _load_room_skills(self):
+        room = self.room
+        if not room:
+            return
+        try:
+            res = await self.request(room_path(room, "tools"))
+            skills = [(str(s.get("name") or ""), str(s.get("description") or ""))
+                      for s in (res.get("skills") or []) if isinstance(s, dict) and s.get("name")]
+            if self.room == room and skills:
+                self.composer.extra_skills = skills
+                self.write("可用技能（可直接输入 /<技能名> 补全）：" + "、".join("/" + n for n, _ in skills[:15]), MINT)
+        except CliError:
+            # Expected: room tools endpoint is optional when agent tools are unavailable
+            pass
 
     def open_debate(self, topic, *, resume=False):
         previous = self.state.get("debate") if resume else None
@@ -1708,8 +2306,45 @@ class AnYTerminal(App):
                 raise CliError("此联系人已经加入会话。")
             permissions = {"read": True, "post": True, "trigger": True, **contact.get("default_permissions", {})}
             return "invite", {"contact": target, "permissions": permissions}
+        if command == "retry":
+            target = argument.strip().lstrip("@")
+            ais = self.state.get("ais") or {}
+            msg_id = None
+            if target:
+                info = ais.get(target) or {}
+                if isinstance(info.get("failure"), int):
+                    msg_id = info["failure"]
+            else:
+                for info in ais.values():
+                    if isinstance((info or {}).get("failure"), int):
+                        msg_id = info["failure"]
+                        break
+            if msg_id is None:
+                raise CliError("当前没有可重试的失败任务。")
+            return "turn/retry", {"id": msg_id}
+        if command == "perm":
+            parts = argument.split()
+            if len(parts) != 3:
+                raise CliError("用法 /perm 成员 work|files|board|trigger on|off")
+            target = parts[0].lstrip("@")
+            key = parts[1].lower()
+            val_str = parts[2].lower()
+            if target not in self.state.get("participants", []):
+                raise CliError(f"成员 @{target} 不在当前会话中。")
+            if key not in ("read", "post", "trigger", "board", "files", "work"):
+                raise CliError("可调整权限项：work、files、board、trigger、read、post")
+            if val_str not in ("on", "off", "true", "false", "1", "0"):
+                raise CliError("开关请填 on 或 off。")
+            enabled = val_str in ("on", "true", "1")
+            perms = {pid: dict(cfg) for pid, cfg in (self.state.get("permissions") or {}).items()}
+            perms.setdefault(target, {"read": True, "post": True, "trigger": True})[key] = enabled
+            return "members", {"participants": list(self.state.get("participants") or []), "permissions": perms}
         if command == "announce":
             return "announcement", {"text": argument}
+        if command == "note":
+            if not argument:
+                raise CliError("用法 /note 公告内容")
+            return "board", {"op": "add", "kind": "note", "text": argument}
         if command == "todo":
             if not argument:
                 raise CliError("用法 /todo 待办内容")
@@ -1718,11 +2353,24 @@ class AnYTerminal(App):
             if not argument.isascii() or not argument.isdecimal() or len(argument) > 15:
                 raise CliError("用法 /done 待办编号")
             return "board", {"op": "done", "id": int(argument)}
-        return "send", {"text": value}
+        if command == "undone":
+            if not argument.isascii() or not argument.isdecimal() or len(argument) > 15:
+                raise CliError("用法 /undone 待办编号")
+            return "board", {"op": "undone", "id": int(argument)}
+        if command == "board-del":
+            if not argument.isascii() or not argument.isdecimal() or len(argument) > 15:
+                raise CliError("用法 /board-del 条目编号")
+            return "board", {"op": "del", "id": int(argument)}
+        payload: dict[str, Any] = {"text": value}
+        if self._pending_reply is not None:
+            payload["reply_to"] = self._pending_reply
+        if self._pending_attachments:
+            payload["attachments"] = list(self._pending_attachments)
+        return "send", payload
 
     @work(group="send")
     async def submit(self, path, data, *, draft=None, created=False, project_created=False, handoff=None,
-                     restore_recall_draft=False):
+                     restore_recall_draft=False, clear_pending_send=False):
         if self.sending:
             return
         self.sending = True
@@ -1732,6 +2380,10 @@ class AnYTerminal(App):
                 result = await self.connect_harness(data)
             else:
                 result = await self.request(path, data)
+            if clear_pending_send and room == self.room:
+                self._pending_reply = None
+                self._pending_attachments.clear()
+                self._sync_quote_bar()
             if draft is not None:
                 if room == self.room and self.composer.prompt.text == draft:
                     self.composer.set_text("")
