@@ -1,5 +1,34 @@
 # AnY 交接摘要
 
+## AnY 2.8.59 / CLI 2.8.50 · 桌面端与 CLI UI/UX 三批全量同步升级与发布（2026-12-08）
+
+- **范围与源码提交**：按 `docs/UI_UX_PARITY_AUDIT_2026-12-08.md` 完成第一批（`2c11cd4`）及第二、三批与版本递增（`9127198`，桌面端 `2.8.59` / CLI `2.8.50` / `API_REVISION = 3`），随后同步官网下载与更新清单（`9bd357e`）：
+  - **桌面端（D7–D18）**：OS 原生系统通知 + 任务栏闪烁/Dock 弹跳 + 点击直达对应会话（`desktop:notify` / `desktop:focus-room`）；窗口尺寸/位置多屏边界校验持久化（`desktop-prefs.json`）；可选最小化到系统托盘（`Tray` + 设置项）；缩放菜单与标准快捷键（`Ctrl/⌘+B`/`\`/`N`/`,`/`F`/`K`）及关于页快捷键表；顶栏核心状态浮层（端口/路径/重启/打开数据目录）；本地工作目录一键复制/打开文件夹/打开终端；顶栏紧凑成员状态胶囊；`@` 提及自动补全；流式 120ms 节流 Markdown + 代码块语言标注与轻量语法高亮；会话内全文搜索（`Ctrl/⌘+F`）与未读/回到底部悬浮条；非 Git 目录干活提示横幅与带行号、`+N -M` 统计、放大弹窗的 Diff 视图；3 套建房模板、会话置顶、Markdown 导出与全局命令面板（`Ctrl/⌘+K`），语言标注 `English (Beta)`。
+  - **CLI（P3/P4/P7–P13、C4–C10）**：新增 `/retry`、`/diff [step] [path]`（Rich 高亮）、`/archive`、`/delete`、`/trash [restore]`、`/claim`、`/unclaim`、`/note`、`/undone`、`/board-del`、`/kick`、`/perm`、建房表单目标与成员选择、`/attach` 与 `/reply`（`#quote-bar`）、`/skills` 与 `/` 技能补全、`/session-reset`（带二次确认）与 `/endpoint`；独立固定审批横幅 `#approval-bar`（本地每秒倒计时 + 终端 Bell/OSC 9 提醒）；右侧详情栏显示 Git 分支/改动摘要与 AI 上下文水位；`PageUp`/`PageDown` 滚动记录与超 1000 行裁剪提示；首页 `a`/`x` 快捷键与 `F1` 帮助弹窗；`/copy`（OSC 52 + 系统剪贴板）与 `/find`（`Ctrl+F`）；浅色/深色/ANSI 三主题（`/theme`）与 `any doctor [--json]`。
+- **测试与静态检查**：新增 `tests/test_ui_ux_batch1.py`（12 项）、`tests/test_ui_ux_batch2.py`（8 项）、`tests/test_ui_ux_batch3.py`（8 项）；修复 `bridge/terminal.py` 异常注释使 `tests/test_logging_and_errors.py` 全过（8/8）；本机与 Windows CI 完整跑通 `tests/run_all.py` 62 个模块、Electron `npm run test:smoke`、所有改动 JS/CJS `node --check`、`ruff` 与改动文件 `mypy`（0 新增错误）。
+- **跨平台构建、验证与 GitHub Release**：
+  - **Windows**（核心、安装版、便携版、桌面压缩包、成员连接端、MSIX 全量构建及 `2.8.58 -> 2.8.59` 真实安装布局覆盖升级测试通过）：[Windows CI](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48006547306) · [Windows 发布](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48007790354) · [v2.8.59-unsigned-windows](https://github.com/lugen4570-hash/AnY_Agents_and_You/releases/tag/v2.8.59-unsigned-windows)
+    - `AnY-Setup-2.8.59.exe`：`155009509` 字节，SHA-256 `877719b451e06cbe09a4ae0c4a9ddce57151141f04981ca234f1190de886ab41`
+    - `AnY-Desktop-2.8.59-win64.zip`：`173018505` 字节，SHA-256 `df972496ff706fbbd96a025a146180b2c19689a903e7b1b5c33fe4d93faf2b57`
+    - `AnY-Portable-2.8.59.exe`：`13778884` 字节，SHA-256 `270810b219b91c0813515088f01cd3574a9f748c6766340bb7e148a15d8e5ef0`
+    - `AnY-2.8.59-win64.zip`：`13531425` 字节，SHA-256 `577c8f5f16d297075c184f4d2cc89a40bf2cdf95067e69bddff586c2922ab123`
+    - `AnY-Member-2.8.59.zip`：`364929` 字节，SHA-256 `db3506650de3262e81bec78e6ebf1962931b2bed62ea2c166b232bda1cc4d949`
+  - **macOS 双架构**（Apple Silicon 与 Intel 均完成 DMG 校验、安装与窗口冒烟）：[macOS CI](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48006553184) · [macOS 发布](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48007727976) · [v2.8.59-macos-electron](https://github.com/lugen4570-hash/AnY_Agents_and_You/releases/tag/v2.8.59-macos-electron)
+    - `AnY-2.8.59-macOS-arm64.dmg`：`134241594` 字节，SHA-256 `007a476494c8dd9965d3a4e9fd2e4d69741f311b374a42e05879ad73f6d16e3f`
+    - `AnY-2.8.59-macOS-arm64.zip`：`129559811` 字节，SHA-256 `2ad5a91162dafe6344651253a9cde06907f2c0f9fabdd5d08fa0e6ef16726287`
+    - `AnY-2.8.59-macOS-x86_64.dmg`：`142347311` 字节，SHA-256 `ded9cdd135218ae0e58adad658b349c7de3ae4e795dcaa00685cd708d9ecd8c1`
+    - `AnY-2.8.59-macOS-x86_64.zip`：`137661579` 字节，SHA-256 `b5ff31ed7aa3a45db9b126f77c8854c5b602664b19b8a71cd07bd4ad17dc9fad`
+    - `AnY-2.8.59-macOS-Python.zip`：`2213096` 字节，SHA-256 `054bc7abb9f73e49f731698ab7bb8d4edfcc8cd1639b46985a54dd7e8c6cda57`
+  - **CLI 跨四端验证**（`cli-v2.8.50`，覆盖 Linux 含 Docker 隔离干活、Windows、macOS arm64、macOS x86_64）：[CLI CI](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48006543764)
+- **官网同步与线上复核**：[Pages 部署与校验](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48008371115) 组装阶段逐项核对 Windows、macOS 双架构与 CLI 归档 SHA-256，部署后自动通过 macOS 清单与下载核验；本机二次直连官网复核确认：
+  - `https://lugen4570-hash.github.io/AnY_Agents_and_You/update.json` 为 `2.8.59`、`155009509` 字节、SHA-256 与 Windows Release 一致；
+  - `https://lugen4570-hash.github.io/AnY_Agents_and_You/cli/current.json` 为 `2.8.50`，线上完整下载 `any-cli-9127198305f083d179263a5e1c34595b89daad64.tar.gz` 核对为 `616088` 字节、SHA-256 `3503e3fbe027c4b0921d4deccd1884eb9586ccf0ca7a67d712292555fb96f0af` 一致；
+  - 线上 `HEAD` 确认 `/downloads/AnY-Setup-2.8.59.exe`（`155009509`）、`/downloads/AnY-Portable-2.8.59.exe`（`13778884`）、`/downloads/AnY-macOS-arm64.dmg`（`134241594`）、`/downloads/AnY-macOS-x86_64.dmg`（`142347311`）均为 `200` 且长度与 Release 逐字节一致。
+- **未纳入本轮/待独立推进项**：
+  - `docs/UI_UX_PARITY_AUDIT_2026-12-08.md` 中 `P14`（TUI 外部访客与桌面 MCP 协作流）及 `P15` 中 TUI 内设备列表/配对界面暂未实现（对应能力目前由 `any account devices/pair` CLI 子命令与桌面端提供）；
+  - Windows MSIX（`AnY-2.8.59-win-x64.msix`）已在 Windows CI `48006547306` 完成构建与校验，但 Microsoft Store Partner Center 提审因 secrets 尚未配置仍需通过 `publish-store.yml` 或人工单独提交；
+  - 工作区内既有的无关未提交变更（如 `bridge/agent_settings.py` 等）保持原样未纳入本次提交。
+
 ## 桌面端与 CLI UI/UX 第一批同步修复落地（2026-12-08）
 
 - 按 `docs/UI_UX_PARITY_AUDIT_2026-12-08.md` 第一批计划，同步完成桌面端（Electron 壳 + Web 工作台）与终端 CLI 的跨端基础修复与体验对齐：
