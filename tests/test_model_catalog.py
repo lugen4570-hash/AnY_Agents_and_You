@@ -345,14 +345,15 @@ class ModelCatalog(unittest.TestCase):
             (qoder_home / '.models').mkdir(parents=True)
             (qoder_home / '.models' / 'default').write_text(json.dumps({'key': 'auto'}), encoding='utf-8')
 
-            for name in ('antigravity', 'cursor', 'opencode', 'qodercli'):
-                ok, msg = registry.save_agent(json.loads((presets / f'{name}.json').read_text(encoding='utf-8')))
+            with patch.object(registry, 'find_executable', return_value='C:/mock/tool.exe'):
+                for name in ('antigravity', 'cursor', 'opencode', 'qodercli'):
+                    ok, msg = registry.save_agent(json.loads((presets / f'{name}.json').read_text(encoding='utf-8')))
+                    self.assertTrue(ok, msg)
+                ok, msg = registry.save_agent({'id': 'acp-def', 'driver': 'acp', 'bin': [sys.executable], 'args': {'acp': ['fake']}})
                 self.assertTrue(ok, msg)
-            ok, msg = registry.save_agent({'id': 'acp-def', 'driver': 'acp', 'bin': [sys.executable], 'args': {'acp': ['fake']}})
-            self.assertTrue(ok, msg)
-            ok, msg = self.r.set_members(['codex', 'antigravity', 'cursor', 'opencode', 'qodercli', 'acp-def'],
-                                         {k: {} for k in ('codex', 'antigravity', 'cursor', 'opencode', 'qodercli', 'acp-def')})
-            self.assertTrue(ok, msg)
+                ok, msg = self.r.set_members(['codex', 'antigravity', 'cursor', 'opencode', 'qodercli', 'acp-def'],
+                                             {k: {} for k in ('codex', 'antigravity', 'cursor', 'opencode', 'qodercli', 'acp-def')})
+                self.assertTrue(ok, msg)
 
             # Populate cached catalogs
             model_catalog._store(model_catalog._key('antigravity', self.r), {

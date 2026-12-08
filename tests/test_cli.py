@@ -587,7 +587,7 @@ class CojamCliTest(unittest.TestCase):
         asyncio.run(run())
 
     def test_cli_and_tui_room_and_project_filtering(self):
-        from bridge import cli as cli_mod, terminal as term_mod
+        from bridge import cli as cli_mod
 
         listing = {
             "projects": [
@@ -617,12 +617,14 @@ class CojamCliTest(unittest.TestCase):
         r_combo = cli_mod.filter_rooms_listing(listing, project="AnY", agent="codex", mode="work")
         self.assertEqual([r["id"] for r in r_combo["rooms"]], ["r1"])
 
-        # TUI filter_tui_rooms structured query
-        pmap = {p["id"]: p["name"] for p in listing["projects"]}
-        self.assertEqual([r["id"] for r in term_mod.filter_tui_rooms(listing["rooms"], pmap, "p:AnY @claude m:work")], ["r1"])
-        self.assertEqual([r["id"] for r in term_mod.filter_tui_rooms(listing["rooms"], pmap, "s:archived")], ["r3"])
-        self.assertEqual([r["id"] for r in term_mod.filter_tui_rooms(listing["rooms"], pmap, "p:独立")], ["r4"])
-        self.assertEqual([r["id"] for r in term_mod.filter_tui_rooms(listing["rooms"], pmap, "s:running")], ["r1"])
+        # TUI filter_tui_rooms structured query (when optional cli extras are installed)
+        if importlib.util.find_spec("rich") and importlib.util.find_spec("textual"):
+            from bridge import terminal as term_mod
+            pmap = {p["id"]: p["name"] for p in listing["projects"]}
+            self.assertEqual([r["id"] for r in term_mod.filter_tui_rooms(listing["rooms"], pmap, "p:AnY @claude m:work")], ["r1"])
+            self.assertEqual([r["id"] for r in term_mod.filter_tui_rooms(listing["rooms"], pmap, "s:archived")], ["r3"])
+            self.assertEqual([r["id"] for r in term_mod.filter_tui_rooms(listing["rooms"], pmap, "p:独立")], ["r4"])
+            self.assertEqual([r["id"] for r in term_mod.filter_tui_rooms(listing["rooms"], pmap, "s:running")], ["r1"])
 
 
 if __name__ == "__main__":

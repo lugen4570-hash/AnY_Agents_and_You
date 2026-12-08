@@ -351,27 +351,29 @@ class ContextUsageExtractionTests(unittest.TestCase):
         self.assertEqual(r.last_ctx['cursor']['window'], 272000)
 
         # 5) CLI details helper renders used+window, ratio-only, and used-only cleanly
-        from bridge import terminal
-        self.assertIn('6%', terminal._format_ctx_line({'used': 15189, 'window': 272000})[0])
-        self.assertIn('12%', terminal._format_ctx_line({'used': 0, 'window': 0, 'ratio': 0.12142})[0])
-        self.assertIn('18k tokens', terminal._format_ctx_line({'used': 18094, 'window': 0})[0])
-        self.assertIsNone(terminal._format_ctx_line({}))
-        # /model completion should have refresh and no generic placeholder descriptions
-        fake_app = object.__new__(terminal.AnYTerminal)
-        fake_app.state = {
-            'participants': ['cursor'],
-            'ais': {
-                'cursor': {'model': {
-                    'model_supported': True, 'effort_supported': True,
-                    'models': ['gpt-5.4'], 'model_labels': {'gpt-5.4': 'GPT 5.4'},
-                    'efforts_by_model': {'gpt-5.4': ['medium', 'high']},
-                }},
-            },
-        }
-        opts_m, _ = fake_app.argument_values('model', ['cursor', ''], 1, {'cursor': 'Cursor'})
-        self.assertIn('refresh', opts_m)
-        self.assertNotIn('default', opts_m)
-        self.assertFalse(any('由 Agent 决定' in v or '跟随接入' in v for v in opts_m.values()))
+        import importlib.util
+        if importlib.util.find_spec('rich') and importlib.util.find_spec('textual'):
+            from bridge import terminal
+            self.assertIn('6%', terminal._format_ctx_line({'used': 15189, 'window': 272000})[0])
+            self.assertIn('12%', terminal._format_ctx_line({'used': 0, 'window': 0, 'ratio': 0.12142})[0])
+            self.assertIn('18k tokens', terminal._format_ctx_line({'used': 18094, 'window': 0})[0])
+            self.assertIsNone(terminal._format_ctx_line({}))
+            # /model completion should have refresh and no generic placeholder descriptions
+            fake_app = object.__new__(terminal.AnYTerminal)
+            fake_app.state = {
+                'participants': ['cursor'],
+                'ais': {
+                    'cursor': {'model': {
+                        'model_supported': True, 'effort_supported': True,
+                        'models': ['gpt-5.4'], 'model_labels': {'gpt-5.4': 'GPT 5.4'},
+                        'efforts_by_model': {'gpt-5.4': ['medium', 'high']},
+                    }},
+                },
+            }
+            opts_m, _ = fake_app.argument_values('model', ['cursor', ''], 1, {'cursor': 'Cursor'})
+            self.assertIn('refresh', opts_m)
+            self.assertNotIn('default', opts_m)
+            self.assertFalse(any('由 Agent 决定' in v or '跟随接入' in v for v in opts_m.values()))
 
         # 6) Desktop frontend ctxTitle + syncHeaderRosterPills handle all 3 ctx forms
         if shutil.which('node'):

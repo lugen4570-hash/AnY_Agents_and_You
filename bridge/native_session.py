@@ -4,6 +4,7 @@ import json
 import os
 import re
 import threading
+from typing import Any
 
 from . import registry
 from .common import get_logger
@@ -167,7 +168,7 @@ def observed(pid, sid):
                                                       "cache_creation_input_tokens", "output_tokens"))
                 if n > 0:
                     ctx_used = n
-    result = {"model": model, "effort": effort, "source": "原生会话记录" if model else "未回报"}
+    result: dict[str, Any] = {"model": model, "effort": effort, "source": "原生会话记录" if model else "未回报"}
     if ctx_used:
         result["ctx_used"] = ctx_used
     if ctx_win:

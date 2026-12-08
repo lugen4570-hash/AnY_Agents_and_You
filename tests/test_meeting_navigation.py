@@ -40,14 +40,14 @@ toggle.onclick();events.keydown({key:'Escape',preventDefault(){}});assert.equal(
         script = r"""
 const fs=require('fs'),vm=require('vm'),assert=require('assert/strict');
 const source=fs.readFileSync('static/workspace.js','utf8');
-const part=source.slice(source.indexOf('function drawRooms(){'),source.indexOf('// The server supplies'));
+const part=source.slice(source.indexOf('const DEFAULT_ROOM_FILTERS='),source.indexOf('// The server supplies'));
 const nodes={};function node(id){return nodes[id]||={innerHTML:'',value:'',textContent:'',attrs:{},dataset:{},
  setAttribute(k,v){this.attrs[k]=v},classList:{toggle(k,v){this[k]=v}}}}
 const ctx=vm.createContext({PROJECTS:[{id:'project',name:'Project'}],ROOMS:[
  {id:'current',project:'project',title:'Current',waiting:true},
  {id:'waiting',project:'project',title:'Waiting',waiting:true},
  {id:'archived',project:'project',title:'Archived',waiting:true,archived:true}],
- RID:'current',S:{title:'Current'},collapsedProjects:new Set(),roomList:node('roomList'),
+ CONTACTS:[],RID:'current',S:{title:'Current'},collapsedProjects:new Set(),roomList:node('roomList'),
  document:{getElementById:node,title:''},drawRoomIdentity(){},roomBadge:m=>m.waiting?['you','等你']:null,
  esc:String,uiIcon:()=>'',legacyProject:()=>''});
 vm.runInContext(part,ctx);ctx.drawRooms();
@@ -316,7 +316,7 @@ assert.equal(node('navContactsButton').attrs['aria-pressed'], 'false');
         script = r"""
 const fs=require('fs'),vm=require('vm'),assert=require('assert/strict');
 const source=fs.readFileSync('static/workspace.js','utf8');
-const drawPart=source.slice(source.indexOf('function drawRooms(){'),source.indexOf('// The server supplies'));
+const drawPart=source.slice(source.indexOf('const DEFAULT_ROOM_FILTERS='),source.indexOf('// The server supplies'));
 const newPart=source.slice(source.indexOf('async function openNew('),source.indexOf('function syncMemberPermissionRow('));
 const nodes={};function node(id){return nodes[id]||={innerHTML:'',value:'',textContent:'',attrs:{},dataset:{},
  setAttribute(k,v){this.attrs[k]=v},classList:{toggle(k,v){this[k]=v}},querySelectorAll:()=>[],focus(){}}}

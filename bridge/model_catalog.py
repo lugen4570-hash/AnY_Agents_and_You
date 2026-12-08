@@ -68,7 +68,8 @@ def _opencode_state_model():
             model = f"{prov}/{mid}"
         elif mid:
             model = mid
-    variants = data.get("variant") if isinstance(data.get("variant"), dict) else {}
+    raw_variants = data.get("variant")
+    variants: dict[str, Any] = raw_variants if isinstance(raw_variants, dict) else {}
     effort = _norm_effort_word(variants.get(model)) if model else ""
     return model, effort
 
@@ -117,7 +118,8 @@ def _opencode_config_default(workdir=None):
                         if not isinstance(mid, str) or not isinstance(mcfg, dict):
                             continue
                         full = mid.strip() if "/" in mid else f"{pid}/{mid.strip()}"
-                        limit = mcfg.get("limit") if isinstance(mcfg.get("limit"), dict) else {}
+                        raw_limit = mcfg.get("limit")
+                        limit: dict[str, Any] = raw_limit if isinstance(raw_limit, dict) else {}
                         ctx = _parse_ctx_size(limit.get("context") or mcfg.get("context_window") or mcfg.get("contextWindow"))
                         if ctx:
                             context_map[full] = ctx
@@ -183,7 +185,8 @@ def cli_settings(pid, workdir=None):
         if model:
             state_dir = os.environ.get("XDG_STATE_HOME") or os.path.join(agents.HOME, ".local", "state")
             sdata = read_json(os.path.join(state_dir, "opencode", "model.json"), {})
-            variants = sdata.get("variant") if isinstance(sdata, dict) and isinstance(sdata.get("variant"), dict) else {}
+            raw_variants = sdata.get("variant") if isinstance(sdata, dict) else None
+            variants: dict[str, Any] = raw_variants if isinstance(raw_variants, dict) else {}
             effort = _norm_effort_word(variants.get(model))
             if not effort and "/" in model:
                 tail = model.split("/", 1)[1]
@@ -268,7 +271,8 @@ def context_window_for(pid: str, model: str = "", workdir: str | None = None, ca
         for key, entry in items:
             if not isinstance(entry, dict):
                 continue
-            info = entry.get("info") if isinstance(entry.get("info"), dict) else entry
+            raw_info = entry.get("info")
+            info: dict[str, Any] = raw_info if isinstance(raw_info, dict) else entry
             slug = str(info.get("id") or info.get("model") or key or "").strip()
             if slug and slug == target:
                 win = _parse_ctx_size(info.get("context_window") or info.get("contextWindow") or info.get("max_context_length"))

@@ -773,7 +773,7 @@ class Room:
             except (OSError, ValueError, KeyError, TypeError) as exc:
                 logger.debug("context window lookup skipped for %s: %s", ai, exc)
         if used or ratio is not None:
-            entry = {"used": int(used) if used else 0, "window": int(win) if win else None, "time": now_str()}
+            entry: dict[str, Any] = {"used": int(used) if used else 0, "window": int(win) if win else None, "time": now_str()}
             if ratio is not None:
                 entry["ratio"] = round(ratio, 4)
             self.last_ctx[ai] = entry
