@@ -429,6 +429,61 @@ assert.doesNotMatch(harnessSrc, /async function updateSlashMenu\(\)/);
 assert.match(harnessSrc, /function prewarmRoomTools\(\)/);
 assert.match(harnessSrc, /prewarmRoomTools\(\);/);
 assert.match(harnessSrc, /function moveSlashSelection\(step\)/);
+
+// 7. Header roster context-ring pill model & no-modal click contract
+const idlePill = h.buildHeaderRosterPillModel(
+  'codex',
+  { label: 'Codex', color: '#10a37f', enabled: true },
+  { model: { label: 'gpt-6.1-sol · medium' }, ctx: { used: 50000, window: 200000, time: '12:00' } },
+  { transport: 'local', automatic: true },
+  { label: 'CLI 直连' },
+  new Set()
+);
+assert.equal(idlePill.status, 'idle');
+assert.equal(idlePill.statusText, '空闲');
+assert.equal(idlePill.ctxPct, 25);
+assert.ok(idlePill.dashOffset > 0 && idlePill.dashOffset < 44);
+
+const fullWorkingPill = h.buildHeaderRosterPillModel(
+  'claude',
+  { label: 'Claude', color: '#d97706', enabled: true },
+  { busy: true, ctx: { used: 200000, window: 200000 } },
+  { transport: 'local', automatic: true },
+  { label: 'CLI 直连' },
+  new Set(['claude'])
+);
+assert.equal(fullWorkingPill.status, 'working');
+assert.equal(fullWorkingPill.statusText, '工作中');
+assert.equal(fullWorkingPill.ctxPct, 100);
+assert.equal(fullWorkingPill.dashOffset, 0);  // Full 100% closes the context ring completely
+
+const offlinePill = h.buildHeaderRosterPillModel(
+  'ext',
+  { label: 'Ext', color: '#888', enabled: true },
+  { ctx: { ratio: 0.42, time: '12:05' } },
+  { transport: 'member', automatic: false },
+  { online: false, label: '成员连接端 · 离线' },
+  new Set()
+);
+assert.equal(offlinePill.status, 'disconnected');
+assert.equal(offlinePill.statusText, '已断联');
+assert.equal(offlinePill.ctxPct, 42);
+
+// Header roster pill clicks must never open the config modal (openAi); they use #headerRosterPopover.
+assert.match(harnessSrc, /headerRosterPopover/);
+const headerBlockStart = harnessSrc.indexOf('function syncHeaderRosterPills()');
+const headerBlockEnd = harnessSrc.indexOf('function syncHarnessUi()', headerBlockStart);
+assert.ok(headerBlockStart > 0 && headerBlockEnd > headerBlockStart);
+assert.doesNotMatch(harnessSrc.slice(headerBlockStart, headerBlockEnd), /openAi\(/);
+
+// 8. Sidebar project count right alignment, refined tutorial override, and device TTL dropdown
+const harnessCss = require('fs').readFileSync('static/harness-ui.css', 'utf8');
+assert.match(harnessCss, /\.project-head \.project-count/);
+assert.match(harnessCss, /#mbox \.about-tutorial \.onboard-step-body h3/);
+assert.match(harnessCss, /#mbox label\.contact-pick/);
+const connSrc = require('fs').readFileSync('static/connections.js', 'utf8');
+assert.match(connSrc, /id="devCfgTtl"/);
+assert.match(connSrc, /ttl_seconds/);
 ''')
 
 

@@ -990,6 +990,83 @@
     }).filter(item => !q || item.id.toLowerCase().includes(q) || item.label.toLowerCase().includes(q));
   }
 
+  const HR_RING_R = 7;
+  const HR_RING_C = +(2 * Math.PI * HR_RING_R).toFixed(2);
+
+  function buildHeaderRosterPillModel(id, meta, info, member, execInfo, running) {
+    const label = (meta && meta.label) || id;
+    const color = (meta && meta.color) || '#888';
+    const isWorking = !!(
+      (running && (running.has(id) || running.has('compact:' + id)))
+      || (info && (info.busy || info.compacting))
+    );
+    const isRemoteOffline = !!(
+      (member && (member.transport === 'desktop' || member.transport === 'member') && member.automatic === false)
+      || (execInfo && execInfo.online === false)
+    );
+    const isDisconnected = !isWorking && (
+      isRemoteOffline
+      || (meta && meta.enabled === false)
+      || (info && info.failure != null)
+    );
+    const status = isWorking ? 'working' : isDisconnected ? 'disconnected' : 'idle';
+    let statusText = '空闲';
+    if (info && info.approval) statusText = '待确认';
+    else if (info && info.compacting) statusText = '压缩中';
+    else if (isWorking) statusText = '工作中';
+    else if (isRemoteOffline) statusText = '已断联';
+    else if (meta && meta.enabled === false) statusText = '已停用';
+    else if (info && info.failure != null) statusText = '调用失败';
+    else if (info && info.handed_off) statusText = '终端接管';
+
+    const ctx = (info && info.ctx) || {};
+    let ctxRatio = null;
+    if (ctx.used > 0 && ctx.window > 0) {
+      ctxRatio = Math.max(0, Math.min(1, ctx.used / ctx.window));
+    } else if (typeof ctx.ratio === 'number' && ctx.ratio > 0) {
+      ctxRatio = Math.max(0, Math.min(1, ctx.ratio));
+    }
+    const ctxPct = ctxRatio != null ? Math.min(100, Math.round(ctxRatio * 100)) : null;
+    const fmtTokens = n => typeof fmtK === 'function'
+      ? fmtK(n)
+      : (n >= 1e6 ? (n / 1e6).toFixed(n % 1e6 ? 1 : 0) + 'M' : Math.round(n / 1000) + 'k');
+    let ctxSummary = '暂无数据';
+    let ctxDetail = '回过一轮话后显示上下文用量';
+    if (ctx.used > 0 && ctx.window > 0) {
+      ctxSummary = ctxPct + '%';
+      ctxDetail = fmtTokens(ctx.used) + ' / ' + fmtTokens(ctx.window) + ' tokens' + (ctx.time ? ' · ' + ctx.time : '');
+    } else if (ctxPct != null) {
+      ctxSummary = ctxPct + '%';
+      ctxDetail = '已用比例 ' + ctxPct + '%' + (ctx.time ? ' · ' + ctx.time : '');
+    } else if (ctx.used > 0) {
+      ctxSummary = fmtTokens(ctx.used);
+      ctxDetail = fmtTokens(ctx.used) + ' tokens（窗口上限未回报）' + (ctx.time ? ' · ' + ctx.time : '');
+    }
+    const modelLabel = (info && info.model && info.model.label) || '未获取模型索引';
+    const endpointLabel = (execInfo && execInfo.label)
+      || (member && member.transport === 'desktop' ? '桌面 MCP'
+        : member && member.transport === 'member' ? '成员连接端'
+        : member && member.transport === 'http' ? 'HTTP 服务'
+        : 'CLI 直连');
+    return {
+      id,
+      label,
+      color,
+      status,
+      statusText,
+      ctxRatio,
+      ctxPct,
+      ctxSummary,
+      ctxDetail,
+      modelLabel,
+      endpointLabel,
+      hasApproval: !!(info && info.approval),
+      hasFailure: !!(info && info.failure != null),
+      isRemoteOffline,
+      dashOffset: ctxRatio != null ? +(HR_RING_C * (1 - ctxRatio)).toFixed(2) : HR_RING_C,
+    };
+  }
+
   // ===== Export pure API for Node unit tests =====
   const exported = {
     applyTheme,
@@ -1005,6 +1082,7 @@
     parseMentionQuery,
     buildMentionItems,
     buildModelChipState,
+    buildHeaderRosterPillModel,
     blockedWorkTargets,
     buildOnboardingState,
     buildVerificationTrackerState,
@@ -2680,12 +2758,121 @@
     banner.hidden = false;
   }
 
+  let hrPopoverAi = null;
+  let hrPopoverPinned = false;
+  let hrPopoverAnchor = null;
+  let hrPopoverHideTimer = null;
+
+  function ensureHeaderRosterPopover() {
+    let pop = document.getElementById('headerRosterPopover');
+    if (pop) return pop;
+    pop = document.createElement('div');
+    pop.id = 'headerRosterPopover';
+    pop.className = 'hr-popover';
+    pop.setAttribute('role', 'tooltip');
+    pop.hidden = true;
+    pop.addEventListener('mouseenter', () => {
+      if (hrPopoverHideTimer) { clearTimeout(hrPopoverHideTimer); hrPopoverHideTimer = null; }
+    });
+    pop.addEventListener('mouseleave', () => {
+      if (!hrPopoverPinned) scheduleHideHeaderRosterPopover();
+    });
+    document.body.appendChild(pop);
+    document.addEventListener('click', e => {
+      if (!hrPopoverAi) return;
+      if (e.target.closest('#headerRosterPopover') || e.target.closest('#headerRosterPills')) return;
+      hideHeaderRosterPopover(true);
+    });
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && hrPopoverAi) hideHeaderRosterPopover(true);
+    });
+    return pop;
+  }
+
+  function hideHeaderRosterPopover(force) {
+    if (hrPopoverHideTimer) { clearTimeout(hrPopoverHideTimer); hrPopoverHideTimer = null; }
+    if (!force && hrPopoverPinned) return;
+    hrPopoverAi = null;
+    hrPopoverPinned = false;
+    hrPopoverAnchor = null;
+    const pop = document.getElementById('headerRosterPopover');
+    if (pop) pop.hidden = true;
+    document.querySelectorAll('#headerRosterPills .hr-pill.is-pinned').forEach(el => el.classList.remove('is-pinned'));
+  }
+
+  function scheduleHideHeaderRosterPopover() {
+    if (hrPopoverHideTimer) clearTimeout(hrPopoverHideTimer);
+    hrPopoverHideTimer = setTimeout(() => hideHeaderRosterPopover(false), 140);
+  }
+
+  function positionHeaderRosterPopover(pop, anchor) {
+    if (!pop || !anchor || !anchor.isConnected) return;
+    const rect = anchor.getBoundingClientRect();
+    const popW = pop.offsetWidth || 256;
+    const vw = window.innerWidth || 1280;
+    const left = Math.max(10, Math.min(vw - popW - 10, rect.left + rect.width / 2 - popW / 2));
+    const top = Math.min((window.innerHeight || 800) - 40, rect.bottom + 8);
+    pop.style.left = Math.round(left) + 'px';
+    pop.style.top = Math.round(top) + 'px';
+  }
+
+  function renderHeaderRosterPopover(ai, anchor) {
+    const pop = ensureHeaderRosterPopover();
+    const agents = Array.isArray(S?.agents) ? S.agents : (typeof CONTACTS !== 'undefined' ? CONTACTS : []);
+    const meta = agents.find(a => a && a.id === ai) || { label: ai, color: '#888' };
+    const info = (S && S.ais && S.ais[ai]) || {};
+    const member = (S && S.members && S.members[ai]) || null;
+    const execInfo = (S && S.execution && S.execution[ai]) || null;
+    const running = new Set((S && S.running) || []);
+    const m = buildHeaderRosterPillModel(ai, meta, info, member, execInfo, running);
+    const levelCls = m.ctxPct != null ? (m.ctxPct >= 80 ? ' is-hi' : m.ctxPct >= 60 ? ' is-med' : '') : '';
+    const barHtml = m.ctxPct != null
+      ? '<div class="hr-pop-bar"><div class="hr-pop-bar-fill' + levelCls + '" style="width:' + m.ctxPct + '%"></div></div>'
+      : '';
+    const noteHtml = m.isRemoteOffline
+      ? '<div class="hr-pop-note">当前连接已断开，请检查对应执行端或桌面端状态。</div>'
+      : m.hasFailure
+        ? '<div class="hr-pop-note">上一轮调用失败，可在右侧成员面板查看或重试。</div>'
+        : m.hasApproval
+          ? '<div class="hr-pop-note">正在等待你的操作确认。</div>'
+          : '';
+    pop.innerHTML =
+      '<div class="hr-pop-head">'
+      + '<span class="hr-pop-title"><span class="hr-pop-brand" style="background:' + htmlEsc(m.color) + '"></span><span>' + htmlEsc(m.label) + '</span></span>'
+      + '<span class="hr-pop-badge is-' + m.status + '">' + htmlEsc(m.statusText) + '</span>'
+      + '</div>'
+      + '<div class="hr-pop-rows">'
+      + '<div class="hr-pop-row"><span class="hr-pop-k">模型</span><span class="hr-pop-v">' + htmlEsc(m.modelLabel) + '</span></div>'
+      + '<div class="hr-pop-row"><span class="hr-pop-k">执行端</span><span class="hr-pop-v">' + htmlEsc(m.endpointLabel) + '</span></div>'
+      + '</div>'
+      + '<div class="hr-pop-ctx">'
+      + '<div class="hr-pop-ctx-top"><span class="hr-pop-k">上下文使用</span><span class="hr-pop-ctx-pct' + levelCls + '">' + htmlEsc(m.ctxSummary) + '</span></div>'
+      + barHtml
+      + '<div class="hr-pop-ctx-sub">' + htmlEsc(m.ctxDetail) + '</div>'
+      + '</div>'
+      + noteHtml;
+    pop.hidden = false;
+    positionHeaderRosterPopover(pop, anchor || hrPopoverAnchor);
+  }
+
+  function showHeaderRosterPopover(ai, anchor, pin) {
+    if (hrPopoverHideTimer) { clearTimeout(hrPopoverHideTimer); hrPopoverHideTimer = null; }
+    hrPopoverAi = ai;
+    hrPopoverAnchor = anchor;
+    if (pin !== undefined) hrPopoverPinned = !!pin;
+    document.querySelectorAll('#headerRosterPills .hr-pill.is-pinned').forEach(el => el.classList.remove('is-pinned'));
+    if (hrPopoverPinned && anchor) anchor.classList.add('is-pinned');
+    renderHeaderRosterPopover(ai, anchor);
+  }
+
   function syncHeaderRosterPills() {
     const heading = document.querySelector('.chat-toolbar .room-heading');
     if (!heading) return;
     let box = document.getElementById('headerRosterPills');
     const parts = (S && S.meeting && Array.isArray(S.participants)) ? S.participants : [];
     const ais = (S && S.ais) || {};
+    const membersMap = (S && S.members) || {};
+    const execMap = (S && S.execution) || {};
     const running = new Set((S && S.running) || []);
     const agents = Array.isArray(S?.agents) ? S.agents : (typeof CONTACTS !== 'undefined' ? CONTACTS : []);
     const aiParts = parts.filter(id => {
@@ -2694,34 +2881,83 @@
     });
     if (!aiParts.length) {
       if (box) box.hidden = true;
+      hideHeaderRosterPopover(true);
       return;
     }
     if (!box) {
       box = document.createElement('div');
       box.id = 'headerRosterPills';
       box.className = 'header-roster-pills';
+      box.addEventListener('mouseover', e => {
+        const btn = e.target.closest('[data-header-ai]');
+        if (!btn) return;
+        if (hrPopoverPinned && hrPopoverAi && hrPopoverAi !== btn.dataset.headerAi) return;
+        showHeaderRosterPopover(btn.dataset.headerAi, btn);
+      });
+      box.addEventListener('mouseout', e => {
+        const btn = e.target.closest('[data-header-ai]');
+        if (!btn) return;
+        if (e.relatedTarget && (btn.contains(e.relatedTarget) || e.relatedTarget.closest?.('#headerRosterPopover'))) return;
+        if (!hrPopoverPinned) scheduleHideHeaderRosterPopover();
+      });
+      box.addEventListener('focusin', e => {
+        const btn = e.target.closest('[data-header-ai]');
+        if (btn) showHeaderRosterPopover(btn.dataset.headerAi, btn);
+      });
+      box.addEventListener('focusout', e => {
+        if (!hrPopoverPinned && (!e.relatedTarget || !e.relatedTarget.closest?.('#headerRosterPills'))) {
+          scheduleHideHeaderRosterPopover();
+        }
+      });
+      // Click only toggles/pins the lightweight floating card; never opens the config modal.
       box.addEventListener('click', e => {
         const btn = e.target.closest('[data-header-ai]');
-        if (btn && typeof openAi === 'function') openAi(btn.dataset.headerAi);
+        if (!btn) return;
+        const ai = btn.dataset.headerAi;
+        if (hrPopoverPinned && hrPopoverAi === ai) hideHeaderRosterPopover(true);
+        else showHeaderRosterPopover(ai, btn, true);
       });
       heading.appendChild(box);
     }
     box.hidden = false;
     box.innerHTML = aiParts.slice(0, 5).map(id => {
       const meta = agents.find(a => a && a.id === id) || { label: id, color: '#888' };
-      const info = ais[id] || {};
-      const ctx = info.ctx || {};
-      const pct = (ctx.used && ctx.window)
-        ? Math.min(100, Math.round(ctx.used * 100 / ctx.window))
-        : (typeof ctx.ratio === 'number' && ctx.ratio > 0 ? Math.min(100, Math.round(ctx.ratio * 100)) : null);
-      const ctxBadge = pct != null
-        ? pct + '%'
-        : (ctx.used > 0 && typeof fmtK === 'function' ? fmtK(ctx.used) : '');
-      const cls = ['hr-pill', running.has(id) ? 'is-run' : '', info.approval ? 'is-ap' : '', info.failure != null ? 'is-fail' : '', pct != null && pct >= 80 ? 'is-ctx-hi' : ''].filter(Boolean).join(' ');
-      const stateText = info.approval ? '待确认' : running.has(id) ? '运行中' : info.handed_off ? '终端' : ctxBadge;
-      const ctxNote = typeof ctxTitle === 'function' ? ctxTitle(info) : '';
-      return '<button type="button" class="' + cls + '" data-header-ai="' + esc(id) + '" title="' + esc((meta.label || id) + (info.model?.label ? ' · ' + info.model.label : '') + (ctxNote ? ' · ' + ctxNote : '')) + '"><span class="hr-dot" style="background:' + esc(meta.color || '#888') + '"></span><span>' + esc(meta.label || id) + '</span>' + (stateText ? '<small>' + esc(stateText) + '</small>' : '') + '</button>';
+      const m = buildHeaderRosterPillModel(id, meta, ais[id] || {}, membersMap[id] || null, execMap[id] || null, running);
+      const cls = [
+        'hr-pill',
+        'is-' + m.status,
+        m.hasApproval ? 'is-ap' : '',
+        m.hasFailure ? 'is-fail' : '',
+        m.ctxPct != null && m.ctxPct >= 80 ? 'is-ctx-hi' : (m.ctxPct != null && m.ctxPct >= 60 ? 'is-ctx-med' : ''),
+        m.ctxPct != null && m.ctxPct >= 100 ? 'is-ctx-full' : '',
+        hrPopoverPinned && hrPopoverAi === id ? 'is-pinned' : '',
+      ].filter(Boolean).join(' ');
+      const arcSvg = m.ctxRatio != null && m.ctxRatio > 0
+        ? '<circle class="hr-ctx-arc" cx="9" cy="9" r="' + HR_RING_R + '" fill="none" stroke-width="2" stroke-dasharray="' + HR_RING_C + '" stroke-dashoffset="' + m.dashOffset + '" transform="rotate(-90 9 9)" />'
+        : '';
+      const ringSvg = '<span class="hr-ring-wrap" aria-hidden="true">'
+        + '<svg class="hr-ring" viewBox="0 0 18 18">'
+        + '<circle class="hr-ctx-track" cx="9" cy="9" r="' + HR_RING_R + '" fill="none" stroke-width="2" />'
+        + arcSvg
+        + '<circle class="hr-status-dot is-' + m.status + '" cx="9" cy="9" r="3.8" />'
+        + '</svg></span>';
+      return '<button type="button" class="' + cls + '" data-header-ai="' + htmlEsc(id) + '" aria-label="' + htmlEsc(m.label + ' · ' + m.statusText + ' · ' + m.ctxSummary) + '">'
+        + ringSvg
+        + '<span class="hr-name">' + htmlEsc(m.label) + '</span>'
+        + '</button>';
     }).join('');
+    if (hrPopoverAi) {
+      const escapedAi = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+        ? CSS.escape(hrPopoverAi)
+        : String(hrPopoverAi).replace(/"/g, '\\"');
+      const nextAnchor = box.querySelector('[data-header-ai="' + escapedAi + '"]');
+      if (nextAnchor) {
+        hrPopoverAnchor = nextAnchor;
+        renderHeaderRosterPopover(hrPopoverAi, nextAnchor);
+      } else {
+        hideHeaderRosterPopover(true);
+      }
+    }
   }
 
   function syncHarnessUi() {

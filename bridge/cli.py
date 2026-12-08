@@ -223,6 +223,10 @@ def _add_device_commands(commands):
     revoke = actions.add_parser("revoke", help="撤销已配对设备")
     revoke.add_argument("id")
     revoke.set_defaults(endpoint="/revoke", fields=("id",))
+    cfg = actions.add_parser("config", help="修改已配对设备的名称或连接有效期")
+    cfg.add_argument("id", help="设备 ID")
+    cfg.add_argument("--label", help="新的设备名称")
+    cfg.add_argument("--ttl", help="连接有效期（秒数，如 86400 / 604800 / 2592000，或 never 表示永不过期）")
     actions.add_parser("pause", help="暂停远程派活").set_defaults(endpoint="/pause", fields=())
     actions.add_parser("resume", help="在执行电脑恢复远程派活").set_defaults(endpoint="/resume", fields=())
     actions.add_parser("management-keys", help="生成或轮换审批和恢复密钥").set_defaults(endpoint="/management-keys", fields=())
@@ -253,6 +257,20 @@ def _add_device_commands(commands):
 def _run_device(client, args):
     if args.device_action == "list":
         return client.call("/api/devices")
+    if args.device_action == "config":
+        payload = {"id": args.id}
+        if args.label is not None:
+            payload["label"] = args.label
+        if args.ttl is not None:
+            raw_ttl = str(args.ttl).strip().lower()
+            if raw_ttl == "never":
+                payload["ttl_seconds"] = None
+            else:
+                try:
+                    payload["ttl_seconds"] = int(raw_ttl)
+                except ValueError as error:
+                    raise CliError("有效期必须是秒数或 never") from error
+        return client.call("/api/devices/config", payload)
     if args.device_action == "pair-status":
         return client.call("/api/devices/code/status?id=" + quote(args.id, safe=""))
     if args.device_action == "workspace":

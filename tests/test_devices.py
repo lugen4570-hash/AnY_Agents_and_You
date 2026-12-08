@@ -631,6 +631,32 @@ class DeviceHTTP(unittest.TestCase):
             404,
         )
 
+    def test_configure_device_connection_ttl(self):
+        _, device, _ = self.make_device("有效期手机")
+        # 1) Switch to never expire
+        st, body, _ = call("/api/devices/config", {"id": device["id"], "ttl_seconds": None}, token=web.RT_TOKEN)
+        self.assertEqual(st, 200, body)
+        self.assertIsNone(body_json(body)["device"]["expires_at"])
+
+        # 2) Switch to 7 days
+        before = int(time.time())
+        st, body, _ = call("/api/devices/config", {"id": device["id"], "ttl_seconds": 604800}, token=web.RT_TOKEN)
+        self.assertEqual(st, 200, body)
+        exp = body_json(body)["device"]["expires_at"]
+        self.assertIsInstance(exp, int)
+        self.assertGreaterEqual(exp, before + 604800 - 2)
+        self.assertLessEqual(exp, before + 604800 + 10)
+
+        # 3) Updating only label preserves existing expires_at
+        st, body, _ = call("/api/devices/config", {"id": device["id"], "label": "有效期手机2"}, token=web.RT_TOKEN)
+        self.assertEqual(st, 200, body)
+        self.assertEqual(body_json(body)["device"]["expires_at"], exp)
+
+        # 4) Reject invalid TTL values (including bool / arbitrary int)
+        for bad in (True, 123, "86400", -1):
+            st_bad, _, _ = call("/api/devices/config", {"id": device["id"], "ttl_seconds": bad}, token=web.RT_TOKEN)
+            self.assertEqual(st_bad, 400)
+
 
 if __name__ == "__main__":
     unittest.main()

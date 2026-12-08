@@ -586,13 +586,23 @@ def default_dispatch_ids():
                 if row.get("id") and _active(row, now) and row.get("default_dispatch") and not row.get("read_only")]
 
 
-def configure(device_id, *, label=None, default_dispatch=None, dispatch_rooms=None, restrict=False, read_only=None):
-    """Update a paired device's display label or default dispatch policy."""
+_UNSET = object()
+
+
+def configure(device_id, *, label=None, default_dispatch=None, dispatch_rooms=None, restrict=False, read_only=None, ttl_seconds=_UNSET):
+    """Update a paired device's display label, expiration, or default dispatch policy."""
     with LOCK:
         rows = _devices()
         row = next((item for item in rows if item.get("id") == device_id), None)
         if row is None or row.get("revoked"):
             raise DeviceError(404, "没有这台设备，或设备已被撤销")
+        if ttl_seconds is not _UNSET:
+            if ttl_seconds is None:
+                row["expires_at"] = None
+            elif type(ttl_seconds) is int and ttl_seconds in DEVICE_LINK_TTLS:
+                row["expires_at"] = int(time.time()) + ttl_seconds
+            else:
+                raise DeviceError(400, "请选择有效的连接有效期")
         if label is not None:
             cleaned = _clean(label, "")
             if not cleaned:

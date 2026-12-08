@@ -364,17 +364,24 @@ function openOwnerDeviceConfig(device, rooms, options) {
     const tags = [room.standalone ? '独立会话' : '', room.archived ? '已归档' : ''].filter(Boolean).join(' · ');
     return '<label><input type="checkbox" data-device-room="' + esc(room.id) + '"' + (granted.has(room.id) ? ' checked' : '') + (local ? '' : ' disabled') + '><span>' + esc(room.title || room.id) + (tags ? ' <small>(' + esc(tags) + ')</small>' : '') + '</span></label>';
   }).join('');
+  const currentExpiryLabel = device.expires_at === null
+    ? '永不过期'
+    : (device.expires_at ? '至 ' + new Date(device.expires_at * 1000).toLocaleString() : '默认 30 天');
+  const ttlOptions = '<option value="keep" selected>保持当前（' + esc(currentExpiryLabel) + '）</option>'
+    + DEVICE_LINK_DURATIONS.map(([val, label]) => '<option value="' + esc(val) + '">' + esc(label) + '</option>').join('');
   showModal(
     '<div class="connection-heading">'
     + (canBack ? '<button type="button" class="modal-back" id="devCfgBack">← 返回</button>' : '')
     + '<h3>配置设备 · ' + esc(device.label) + '</h3>'
     + '<button type="button" id="devCfgClose" aria-label="关闭">&times;</button></div>'
     + '<p class="hint">' + esc(deviceStatusText(device)) + '</p>'
-    + (local ? '' : '<p class="hint connection-base-warning">请在运行 AnY 的电脑上修改设备名称与派活权限。</p>')
+    + (local ? '' : '<p class="hint connection-base-warning">请在运行 AnY 的电脑上修改设备名称、有效期与派活权限。</p>')
     + '<div class="device-config-section"><label>设备名称<input id="devCfgLabel" maxlength="40" value="' + esc(device.label) + '"' + (local ? '' : ' disabled') + '></label>'
+    + '<label>连接有效期<select id="devCfgTtl"' + (local ? '' : ' disabled') + '>' + ttlOptions + '</select></label>'
+    + '<p class="hint">修改后从保存时重新计时，到期后该设备需重新连接。</p>'
     + '<label class="contact-pick"><input type="checkbox" id="devCfgDefaultDispatch"' + (device.default_dispatch ? ' checked' : '') + (local ? '' : ' disabled') + '><span>' + (device.personal ? '允许在所有会话派活和审批' : '新建会话时默认允许这台设备派活和审批') + '</span></label>'
-    + (device.personal ? '<label class="contact-pick"><input type="checkbox" id="devCfgRestrict"' + (local ? '' : ' disabled') + '><span>取消此设备的管理权限</span></label>' : '') + '</div>'
-    + '<label class="contact-pick"><input type="checkbox" id="devCfgReadOnly"' + (device.read_only ? ' checked' : '') + (local ? '' : ' disabled') + '><span>只允许查看</span></label>'
+    + (device.personal ? '<label class="contact-pick"><input type="checkbox" id="devCfgRestrict"' + (local ? '' : ' disabled') + '><span>取消此设备的管理权限</span></label>' : '')
+    + '<label class="contact-pick"><input type="checkbox" id="devCfgReadOnly"' + (device.read_only ? ' checked' : '') + (local ? '' : ' disabled') + '><span>只允许查看</span></label></div>'
     + '<div class="device-config-section"><div class="device-rooms-head"><h4>已有会话的派活权限</h4>'
     + (availableRooms.length && local ? '<button type="button" class="perm-bulk-btn" id="devCfgRoomsToggle"></button>' : '')
     + '</div><p class="hint">勾选这台设备可直接派活和审批的已有会话；未勾选的会话只可查看和发普通消息。</p>'
@@ -420,9 +427,15 @@ function openOwnerDeviceConfig(device, rooms, options) {
       }
       if (errEl) errEl.textContent = '';
       saveBtn.disabled = true;
+      const ttlEl = document.getElementById('devCfgTtl');
+      const ttlVal = ttlEl ? ttlEl.value : 'keep';
+      const ttlPatch = ttlVal && ttlVal !== 'keep'
+        ? {ttl_seconds: ttlVal === 'never' ? null : Number(ttlVal)}
+        : {};
       const [ok, res] = await post('/api/devices/config', {
         id: device.id,
         label,
+        ...ttlPatch,
         default_dispatch: !!(defEl && defEl.checked),
         ...(document.getElementById('devCfgRestrict')?.checked ? {restrict: true} : {}),
         ...(Boolean(document.getElementById('devCfgReadOnly')?.checked) !== !!device.read_only ? {read_only: !!document.getElementById('devCfgReadOnly')?.checked} : {}),

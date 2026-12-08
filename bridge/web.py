@@ -951,6 +951,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(400, {"error": "默认派活权限必须是开关值"})
             if "read_only" in data and type(data["read_only"]) is not bool:
                 return self._json(400, {"error": "只读权限必须是开关值"})
+            ttl_kwargs = {}
+            if "ttl_seconds" in data:
+                ttl_val = data["ttl_seconds"]
+                if ttl_val is not None and (type(ttl_val) is not int or ttl_val not in devices.DEVICE_LINK_TTLS):
+                    return self._json(400, {"error": "请选择有效的连接有效期"})
+                ttl_kwargs["ttl_seconds"] = ttl_val
             if dispatch_rooms is not None:
                 if not isinstance(dispatch_rooms, list) or any(not isinstance(rid, str) for rid in dispatch_rooms):
                     return self._json(400, {"error": "已授权会话列表格式无效"})
@@ -964,6 +970,7 @@ class Handler(BaseHTTPRequestHandler):
                     default_dispatch=default_dispatch if "default_dispatch" in data else None,
                     dispatch_rooms=dispatch_rooms, restrict=data.get("restrict") is True,
                     read_only=data.get("read_only"),
+                    **ttl_kwargs,
                 )
             except devices.DeviceError as error:
                 return self._json(error.code, {"error": str(error)})
