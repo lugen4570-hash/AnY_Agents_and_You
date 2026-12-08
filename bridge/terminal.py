@@ -285,6 +285,81 @@ class SessionSearch(Input):
         self.screen.query_one(OptionList).action_cursor_down()
 
 
+def parse_room_filter_query(value: str) -> dict[str, Any]:
+    """Parse TUI room filter string supporting keywords plus p:/@/a:/m:/s: tokens."""
+    tokens: list[str] = []
+    project = ""
+    agent = ""
+    mode = ""
+    status = "all"
+    for raw in str(value or "").split():
+        low = raw.casefold()
+        if low.startswith(("p:", "project:")):
+            project = raw.split(":", 1)[1].strip().casefold()
+        elif low.startswith("@") and len(raw) > 1:
+            agent = raw[1:].strip().casefold()
+        elif low.startswith(("a:", "agent:")):
+            agent = raw.split(":", 1)[1].strip().casefold()
+        elif low.startswith(("m:", "mode:")):
+            val = raw.split(":", 1)[1].strip().casefold()
+            if val in ("work", "干活"):
+                mode = "work"
+            elif val in ("discuss", "讨论"):
+                mode = "discuss"
+        elif low.startswith(("s:", "status:")):
+            val = raw.split(":", 1)[1].strip().casefold()
+            if val in ("running", "运行", "运行中"):
+                status = "running"
+            elif val in ("archived", "归档", "已归档"):
+                status = "archived"
+            elif val in ("all", "全部"):
+                status = "all"
+            elif val in ("active", "活跃"):
+                status = "active"
+        else:
+            tokens.append(low)
+    return {"words": tokens, "project": project, "agent": agent, "mode": mode, "status": status}
+
+
+def filter_tui_rooms(rooms, projects_map, value: str):
+    """Filter TUI room list using structured filter query."""
+    parsed = parse_room_filter_query(value)
+    out = []
+    for item in rooms or ():
+        archived = bool(item.get("archived"))
+        if parsed["status"] == "active" and archived:
+            continue
+        if parsed["status"] == "archived" and not archived:
+            continue
+        if parsed["status"] == "running":
+            running = [x for x in (item.get("running") or ()) if not str(x).startswith("compact:")]
+            if archived or not running:
+                continue
+        if parsed["mode"] and str(item.get("mode") or "discuss").casefold() != parsed["mode"]:
+            continue
+        participants = [str(p).casefold() for p in (item.get("participants") or ())]
+        if parsed["agent"] and parsed["agent"] not in participants:
+            continue
+        project_name = projects_map.get(item.get("project"), "独立会话")
+        if parsed["project"]:
+            if parsed["project"] in ("standalone", "独立", "独立会话"):
+                if item.get("project"):
+                    continue
+            elif parsed["project"] not in project_name.casefold() and parsed["project"] != str(item.get("project") or "").casefold():
+                continue
+        searchable = " ".join((
+            str(item.get("title") or ""),
+            project_name,
+            str(item.get("workdir") or ""),
+            str(item.get("id") or ""),
+            " ".join(participants),
+        )).casefold()
+        if not all(word in searchable for word in parsed["words"]):
+            continue
+        out.append(item)
+    return out
+
+
 class SessionPicker(ModalScreen):
     BINDINGS = [("escape", "cancel")]
 
@@ -296,8 +371,8 @@ class SessionPicker(ModalScreen):
 
     def compose(self):
         with Vertical(id="session-picker"):
-            yield Label("切换会话", classes="heading")
-            yield SessionSearch(placeholder="搜索会话、项目或目录", id="session-search")
+            yield Label("筛选与切换会话", classes="heading")
+            yield SessionSearch(placeholder="搜索或筛选：关键词 / p:项目 / @成员 / m:work / s:running", id="session-search")
             yield OptionList(compact=True, id="session-results")
 
     def on_mount(self):
@@ -309,19 +384,16 @@ class SessionPicker(ModalScreen):
         self.filter_rooms(event.value)
 
     def filter_rooms(self, value):
-        words = value.casefold().split()
         results = []
-        for item in self.rooms:
+        for item in filter_tui_rooms(self.rooms, self.projects, value):
             project = self.projects.get(item.get("project"), "独立会话")
-            searchable = " ".join((item["title"], project, item.get("workdir", ""), item["id"])).casefold()
-            if not all(word in searchable for word in words):
-                continue
             status, color = room_status(item)
             marker = "› " if item["id"] == self.current else "  "
+            mode_tag = "  干活" if item.get("mode") == "work" else ""
             results.append(Option(Text.assemble(marker + plain(item["title"]), ("  " + plain(project), "dim"),
-                                                ("  " + status, color)), id=item["id"]))
+                                                (mode_tag, "dim"), ("  " + status, color)), id=item["id"]))
         options = self.query_one(OptionList)
-        options.set_options(results or [Option("没有匹配的会话", disabled=True)])
+        options.set_options(results or [Option("没有匹配的会话或项目", disabled=True)])
         options.highlighted = 0 if results else None
 
     @on(Input.Submitted, "#session-search")

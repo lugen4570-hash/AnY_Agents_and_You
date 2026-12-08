@@ -484,6 +484,52 @@ assert.match(harnessCss, /#mbox label\.contact-pick/);
 const connSrc = require('fs').readFileSync('static/connections.js', 'utf8');
 assert.match(connSrc, /id="devCfgTtl"/);
 assert.match(connSrc, /ttl_seconds/);
+
+// 9. Sidebar project & room filtering (Desktop applyRoomFilters + DOM hooks)
+assert.match(indexHtml, /id="roomFilterBtn"/);
+assert.match(indexHtml, /id="roomFilterPanel"/);
+assert.match(indexHtml, /id="roomFilterBar"/);
+const wsSrc = require('fs').readFileSync('static/workspace.js', 'utf8');
+const fStart = wsSrc.indexOf('const DEFAULT_ROOM_FILTERS=');
+const fEnd = wsSrc.indexOf('function renderRoomFilterUi(', fStart);
+assert.ok(fStart > 0 && fEnd > fStart);
+const vm = require('vm');
+const fCtx = vm.createContext({ globalThis: {} });
+vm.runInContext(wsSrc.slice(fStart, fEnd), fCtx);
+const applyRoomFilters = fCtx.globalThis.applyRoomFilters;
+const sampleProjects = [
+  { id: 'p-any', name: 'AnY', workdir: 'd:/AnY' },
+  { id: 'p-uoi', name: 'uoiun', workdir: 'd:/uoiun' },
+];
+const sampleRooms = [
+  { id: 'r1', title: '设备管理', project: 'p-any', mode: 'work', running: ['codex'], participants: ['codex', 'claude'], last_time: '2026-12-08 20:00:00' },
+  { id: 'r2', title: '界面设计', project: 'p-any', mode: 'discuss', running: [], participants: ['claude'], last_time: '2026-12-08 21:00:00' },
+  { id: 'r3', title: 'T区优化', project: 'p-uoi', mode: 'discuss', running: [], participants: ['antigravity'], archived: true, last_time: '2026-12-07 10:00:00' },
+  { id: 'r4', title: '临时讨论', project: '', standalone: true, mode: 'discuss', running: [], participants: ['codex'], last_time: '2026-12-08 19:00:00' },
+];
+const resRunning = applyRoomFilters(sampleRooms, sampleProjects, { status: 'running' }, {});
+assert.equal(resRunning.totalRooms, 1);
+assert.equal(resRunning.projectGroups.length, 1);
+assert.equal(resRunning.projectGroups[0].rooms[0].id, 'r1');
+
+const resArchived = applyRoomFilters(sampleRooms, sampleProjects, { status: 'archived' }, {});
+assert.equal(resArchived.totalRooms, 1);
+assert.equal(resArchived.projectGroups[0].project.id, 'p-uoi');
+assert.equal(resArchived.projectGroups[0].rooms[0].id, 'r3');
+
+const resStandalone = applyRoomFilters(sampleRooms, sampleProjects, { scope: 'standalone' }, {});
+assert.equal(resStandalone.standaloneRooms.map(r => r.id).join(','), 'r4');
+assert.equal(resStandalone.projectGroups.length, 0);
+
+const resAgent = applyRoomFilters(sampleRooms, sampleProjects, { agent: 'claude' }, {});
+assert.equal(resAgent.projectGroups[0].rooms.map(r => r.id).join(','), 'r1,r2');
+
+const resRecent = applyRoomFilters(sampleRooms, sampleProjects, { project: 'p-any', sort: 'recent' }, {});
+assert.equal(resRecent.projectGroups[0].rooms.map(r => r.id).join(','), 'r2,r1');
+
+const resPinned = applyRoomFilters(sampleRooms, sampleProjects, { status: 'pinned' }, { pinned: new Set(['r4']) });
+assert.equal(resPinned.totalRooms, 1);
+assert.equal(resPinned.standaloneRooms[0].id, 'r4');
 ''')
 
 

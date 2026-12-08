@@ -194,31 +194,242 @@ function drawRoomIdentity(){
   const context=document.getElementById('roomContext');
   context.hidden=!project;context.textContent=project?.name||'';
 }
-function drawRooms(){
-  const live=ROOMS.filter(m=>!m.archived||m.id===RID),query=document.getElementById('navSearch').value.trim().toLocaleLowerCase();
-  const pinned=(()=>{try{const arr=JSON.parse((typeof localStorage!=='undefined'?localStorage.getItem('any_pinned_rooms'):'[]')||'[]');return new Set(Array.isArray(arr)?arr:[])}catch(e){return new Set()}})();
-  const sortPinned=arr=>[...arr].sort((a,b)=>(pinned.has(b.id)?1:0)-(pinned.has(a.id)?1:0));
-  drawRoomIdentity();
-  const roomCanMove=m=>(!m.project&&PROJECTS.length>0)||PROJECTS.length>1;
-  const row=m=>{const b=roomBadge(m),move=roomCanMove(m),isPin=pinned.has(m.id);return '<li class="'+(m.id===RID?'cur':'')+(isPin?' is-pinned':'')+'"><a href="?r='+encodeURIComponent(m.id)+'" data-id="'+esc(m.id)+'" draggable="'+move+'"'+(move?' title="拖到其他项目可移动会话"':'')+(m.id===RID?' aria-current="page"':'')+'>'+uiIcon('message')+'<span class="dot '+(b?(b[0]||'new'):'')+'"></span>'+(isPin?'<span class="pin-mark" aria-label="已置顶">📌</span>':'')+'<span class="t">'+esc(m.title)+'</span>'+(b?'<span class="b '+b[0]+'">'+esc(b[1])+'</span>':'')+'</a></li>'};
-  const standaloneAll=live.filter(m=>!m.project&&(m.standalone||!legacyProject(m.workdir)));
-  const standaloneMatches='独立会话'.includes(query);
-  const standaloneRooms=sortPinned(standaloneAll.filter(m=>!query||standaloneMatches||m.title.toLocaleLowerCase().includes(query)));
-  let standaloneHtml='';
-  if(standaloneRooms.length){
-    const expanded=!!query||!collapsedProjects.has('__standalone__');
-    standaloneHtml='<li class="project"><div class="project-head"><button data-project-toggle="__standalone__" aria-expanded="'+expanded+'">'+uiIcon('message')+' <span>独立会话</span><span class="project-count">'+standaloneRooms.length+'</span></button><button data-project-new="" title="新建独立会话" aria-label="新建独立会话">＋</button></div><ul class="rl project-rooms"'+(expanded?'':' hidden')+'>'+standaloneRooms.map(row).join('')+'</ul></li>';
+const DEFAULT_ROOM_FILTERS={scope:'all',project:'',status:'all',agent:'',sort:'default'};
+let roomFilters=(()=>{
+  try{
+    const raw=typeof sessionStorage!=='undefined'?sessionStorage.getItem('any_room_filters'):'';
+    if(raw){
+      const parsed=JSON.parse(raw);
+      if(parsed&&typeof parsed==='object')return {...DEFAULT_ROOM_FILTERS,...parsed};
+    }
+  }catch(e){}
+  return {...DEFAULT_ROOM_FILTERS};
+})();
+let roomFilterPanelOpen=false;
+
+function saveRoomFilters(){
+  try{if(typeof sessionStorage!=='undefined')sessionStorage.setItem('any_room_filters',JSON.stringify(roomFilters));}catch(e){}
+}
+function activeRoomFilterCount(f){
+  const cur=f||roomFilters;
+  let n=0;
+  if(cur.scope&&cur.scope!=='all')n++;
+  if(cur.project)n++;
+  if(cur.status&&cur.status!=='all')n++;
+  if(cur.agent)n++;
+  if(cur.sort&&cur.sort!=='default')n++;
+  return n;
+}
+function applyRoomFilters(rooms,projects,filters,opts){
+  const f={...DEFAULT_ROOM_FILTERS,...(filters||{})};
+  const options=opts||{};
+  const rid=options.rid||'';
+  const query=String(options.query||'').trim().toLocaleLowerCase();
+  const pinned=(options.pinned&&typeof options.pinned.has==='function')?options.pinned:new Set(Array.isArray(options.pinned)?options.pinned:[]);
+  const badgeFn=typeof options.roomBadge==='function'?options.roomBadge:(()=>null);
+  const contacts=Array.isArray(options.contacts)?options.contacts:[];
+  const contactLabels=new Map(contacts.map(c=>[c.id,String(c.label||c.id).toLocaleLowerCase()]));
+  const projByWd=new Map((projects||[]).filter(p=>p&&p.workdir).map(p=>[p.workdir,p.id]));
+  const roomProjectId=m=>m.project||(m.standalone?'':(projByWd.get(m.workdir)||''));
+  const showArchived=f.status==='archived';
+  const baseRooms=(rooms||[]).filter(m=>showArchived?!!m.archived:(!m.archived||m.id===rid));
+  const hasRoomNarrow=Boolean(
+    f.agent
+    ||(f.status&&f.status!=='all')
+    ||f.scope==='standalone'
+  );
+  const roomMatchesText=(m,projectMatches)=>{
+    if(!query||projectMatches)return true;
+    if(String(m.title||'').toLocaleLowerCase().includes(query))return true;
+    if(String(m.workdir||'').toLocaleLowerCase().includes(query))return true;
+    const parts=Array.isArray(m.participants)?m.participants:[];
+    return parts.some(id=>String(id).toLocaleLowerCase().includes(query)||(contactLabels.get(id)||'').includes(query));
+  };
+  const roomMatchesFilter=m=>{
+    if(f.agent&&!(Array.isArray(m.participants)&&m.participants.includes(f.agent)))return false;
+    if(f.status==='running'){
+      const running=Array.isArray(m.running)?m.running.filter(x=>!String(x).startsWith('compact:')):[];
+      if(!running.length)return false;
+    }else if(f.status==='waiting'){
+      const b=badgeFn(m);
+      if(!b||(b[0]!=='you'&&b[0]!=='new'))return false;
+    }else if(f.status==='pinned'){
+      if(!pinned.has(m.id))return false;
+    }else if(f.status==='work'){
+      if(m.mode!=='work')return false;
+    }else if(f.status==='discuss'){
+      if(m.mode==='work')return false;
+    }
+    return true;
+  };
+  const sortRooms=arr=>{
+    const list=[...arr];
+    if(f.sort==='recent'){
+      return list.sort((a,b)=>{
+        const pa=pinned.has(a.id)?1:0,pb=pinned.has(b.id)?1:0;
+        if(pb!==pa)return pb-pa;
+        const ta=String(a.last_time||a.created||''),tb=String(b.last_time||b.created||'');
+        return tb.localeCompare(ta);
+      });
+    }
+    if(f.sort==='name'){
+      return list.sort((a,b)=>{
+        const pa=pinned.has(a.id)?1:0,pb=pinned.has(b.id)?1:0;
+        if(pb!==pa)return pb-pa;
+        return String(a.title||'').localeCompare(String(b.title||''),'zh-Hans-CN');
+      });
+    }
+    return list.sort((a,b)=>(pinned.has(b.id)?1:0)-(pinned.has(a.id)?1:0));
+  };
+
+  let standaloneRooms=[];
+  if(f.scope!=='projects'&&!f.project){
+    const standaloneMatches=Boolean(query&&'独立会话'.includes(query));
+    standaloneRooms=sortRooms(
+      baseRooms.filter(m=>!roomProjectId(m)&&roomMatchesFilter(m)&&roomMatchesText(m,standaloneMatches))
+    );
   }
-  const projectHtml=PROJECTS.map(p=>{
-    const matchesProject=p.name.toLocaleLowerCase().includes(query);
-    const rooms=sortPinned(live.filter(m=>(m.project||(m.standalone?'':legacyProject(m.workdir)))===p.id&&(matchesProject||m.title.toLocaleLowerCase().includes(query))));
-    if(query&&!matchesProject&&!rooms.length)return '';
-    const expanded=!!query||!collapsedProjects.has(p.id);
+
+  const projectGroups=[];
+  if(f.scope!=='standalone'){
+    const projList=f.sort==='name'
+      ?[...(projects||[])].sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'zh-Hans-CN'))
+      :(projects||[]);
+    for(const p of projList){
+      if(f.project&&p.id!==f.project)continue;
+      const matchesProject=Boolean(
+        query&&(
+          String(p.name||'').toLocaleLowerCase().includes(query)
+          ||String(p.workdir||'').toLocaleLowerCase().includes(query)
+        )
+      );
+      const matchedRooms=sortRooms(
+        baseRooms.filter(m=>roomProjectId(m)===p.id&&roomMatchesFilter(m)&&roomMatchesText(m,matchesProject))
+      );
+      if(hasRoomNarrow&&!matchedRooms.length)continue;
+      if(query&&!matchesProject&&!matchedRooms.length)continue;
+      projectGroups.push({project:p,rooms:matchedRooms,matchesProject});
+    }
+  }
+  const totalRooms=standaloneRooms.length+projectGroups.reduce((sum,g)=>sum+g.rooms.length,0);
+  return {
+    standaloneRooms,
+    projectGroups,
+    totalRooms,
+    totalProjects:projectGroups.length,
+    hasActiveFilter:Boolean(query||activeRoomFilterCount(f)>0),
+  };
+}
+if(typeof globalThis!=='undefined')globalThis.applyRoomFilters=applyRoomFilters;
+
+function renderRoomFilterUi(filtered){
+  const btn=document.getElementById('roomFilterBtn');
+  const dot=document.getElementById('roomFilterCount');
+  const panel=document.getElementById('roomFilterPanel');
+  const bar=document.getElementById('roomFilterBar');
+  if(!btn||!panel||!bar)return;
+  if(roomFilters.project&&!PROJECTS.some(p=>p.id===roomFilters.project)){
+    roomFilters.project='';saveRoomFilters();
+  }
+  const count=activeRoomFilterCount(roomFilters);
+  btn.classList.toggle('is-active',count>0||roomFilterPanelOpen);
+  btn.setAttribute('aria-expanded',String(roomFilterPanelOpen));
+  if(dot){dot.hidden=count===0;dot.textContent=count?String(count):'';}
+
+  // Active summary chips when panel is collapsed but filters are on
+  if(!roomFilterPanelOpen&&count>0){
+    const tags=[];
+    const scopeLabels={projects:'仅项目',standalone:'独立会话'};
+    const statusLabels={running:'运行中',waiting:'待回复',pinned:'已置顶',work:'干活模式',discuss:'讨论模式',archived:'已归档'};
+    const sortLabels={recent:'最近活跃',name:'按名称'};
+    if(roomFilters.scope!=='all')tags.push(['scope',scopeLabels[roomFilters.scope]||roomFilters.scope]);
+    if(roomFilters.project){
+      const p=PROJECTS.find(x=>x.id===roomFilters.project);
+      tags.push(['project','项目：'+(p?p.name:roomFilters.project)]);
+    }
+    if(roomFilters.status!=='all')tags.push(['status',statusLabels[roomFilters.status]||roomFilters.status]);
+    if(roomFilters.agent){
+      const a=CONTACTS.find(x=>x.id===roomFilters.agent);
+      tags.push(['agent','@'+(a?a.label:roomFilters.agent)]);
+    }
+    if(roomFilters.sort!=='default')tags.push(['sort',sortLabels[roomFilters.sort]||roomFilters.sort]);
+    bar.hidden=false;
+    bar.innerHTML=tags.map(([k,lbl])=>'<button type="button" class="rf-active-pill" data-rf-clear="'+esc(k)+'" title="移除筛选">'+esc(lbl)+' ×</button>').join('')
+      +'<button type="button" class="rf-clear-all" data-rf-reset="1">重置</button>';
+  }else{
+    bar.hidden=true;
+    bar.innerHTML='';
+  }
+
+  panel.hidden=!roomFilterPanelOpen;
+  if(!roomFilterPanelOpen)return;
+
+  const participantIds=new Set();
+  ROOMS.forEach(r=>(r.participants||[]).forEach(id=>participantIds.add(id)));
+  CONTACTS.forEach(c=>{if(c&&c.enabled)participantIds.add(c.id);});
+  const agentOptions=[...participantIds].map(id=>{
+    const c=CONTACTS.find(x=>x&&x.id===id);
+    return {id,label:(c&&c.label)||id};
+  }).sort((a,b)=>a.label.localeCompare(b.label,'zh-Hans-CN'));
+
+  const scopeBtns=[['all','全部'],['projects','仅项目'],['standalone','独立会话']]
+    .map(([v,lbl])=>'<button type="button" class="rf-chip'+(roomFilters.scope===v?' is-on':'')+'" data-rf-scope="'+v+'">'+lbl+'</button>').join('');
+  const statusBtns=[['all','活跃'],['running','运行中'],['waiting','待回复'],['pinned','置顶'],['work','干活'],['discuss','讨论'],['archived','已归档']]
+    .map(([v,lbl])=>'<button type="button" class="rf-chip'+(roomFilters.status===v?' is-on':'')+'" data-rf-status="'+v+'">'+lbl+'</button>').join('');
+  const projSelect=PROJECTS.length&&roomFilters.scope!=='standalone'
+    ?'<select id="rfProject" aria-label="按项目筛选"><option value="">全部项目</option>'
+      +PROJECTS.map(p=>'<option value="'+esc(p.id)+'"'+(roomFilters.project===p.id?' selected':'')+'>'+esc(p.name)+'</option>').join('')
+      +'</select>'
+    :'';
+  const agentSelect='<select id="rfAgent" aria-label="按参与成员筛选"><option value="">全部成员</option>'
+    +agentOptions.map(a=>'<option value="'+esc(a.id)+'"'+(roomFilters.agent===a.id?' selected':'')+'>'+esc(a.label)+'</option>').join('')
+    +'</select>';
+  const sortSelect='<select id="rfSort" aria-label="排序方式">'
+    +'<option value="default"'+(roomFilters.sort==='default'?' selected':'')+'>默认排序</option>'
+    +'<option value="recent"'+(roomFilters.sort==='recent'?' selected':'')+'>最近活跃</option>'
+    +'<option value="name"'+(roomFilters.sort==='name'?' selected':'')+'>按名称</option>'
+    +'</select>';
+
+  const summary=filtered
+    ?('匹配 '+filtered.totalRooms+' 场会话'+(filtered.totalProjects?' · '+filtered.totalProjects+' 个项目':''))
+    :'';
+  panel.innerHTML=
+    '<div class="rf-row"><span class="rf-label">范围</span><div class="rf-chips">'+scopeBtns+'</div></div>'
+    +'<div class="rf-row"><span class="rf-label">状态</span><div class="rf-chips">'+statusBtns+'</div></div>'
+    +'<div class="rf-selects">'+projSelect+agentSelect+sortSelect+'</div>'
+    +'<div class="rf-foot"><span class="rf-summary">'+esc(summary)+'</span>'
+    +(count?'<button type="button" class="rf-reset-btn" data-rf-reset="1">重置筛选</button>':'')
+    +'</div>';
+}
+
+function drawRooms(){
+  const query=document.getElementById('navSearch').value.trim().toLocaleLowerCase();
+  const pinned=(()=>{try{const arr=JSON.parse((typeof localStorage!=='undefined'?localStorage.getItem('any_pinned_rooms'):'[]')||'[]');return new Set(Array.isArray(arr)?arr:[])}catch(e){return new Set()}})();
+  drawRoomIdentity();
+  const filtered=applyRoomFilters(ROOMS,PROJECTS,roomFilters,{rid:RID,query,pinned,roomBadge,contacts:CONTACTS});
+  renderRoomFilterUi(filtered);
+  const expandFiltered=Boolean(query||activeRoomFilterCount(roomFilters)>0);
+  const roomCanMove=m=>(!m.project&&PROJECTS.length>0)||PROJECTS.length>1;
+  const row=m=>{
+    const b=roomBadge(m),move=roomCanMove(m),isPin=pinned.has(m.id);
+    const archTag=m.archived?'<span class="b arch">归档</span>':'';
+    return '<li class="'+(m.id===RID?'cur':'')+(isPin?' is-pinned':'')+(m.archived?' is-archived':'')+'"><a href="?r='+encodeURIComponent(m.id)+'" data-id="'+esc(m.id)+'" draggable="'+move+'"'+(move?' title="拖到其他项目可移动会话"':'')+(m.id===RID?' aria-current="page"':'')+'>'+uiIcon('message')+'<span class="dot '+(b?(b[0]||'new'):'')+'"></span>'+(isPin?'<span class="pin-mark" aria-label="已置顶">📌</span>':'')+'<span class="t">'+esc(m.title)+'</span>'+(b?'<span class="b '+b[0]+'">'+esc(b[1])+'</span>':archTag)+'</a></li>';
+  };
+  let standaloneHtml='';
+  if(filtered.standaloneRooms.length){
+    const expanded=expandFiltered||!collapsedProjects.has('__standalone__');
+    standaloneHtml='<li class="project"><div class="project-head"><button data-project-toggle="__standalone__" aria-expanded="'+expanded+'">'+uiIcon('message')+' <span>独立会话</span><span class="project-count">'+filtered.standaloneRooms.length+'</span></button><button data-project-new="" title="新建独立会话" aria-label="新建独立会话">＋</button></div><ul class="rl project-rooms"'+(expanded?'':' hidden')+'>'+filtered.standaloneRooms.map(row).join('')+'</ul></li>';
+  }
+  const projectHtml=filtered.projectGroups.map(({project:p,rooms})=>{
+    const expanded=expandFiltered||!collapsedProjects.has(p.id);
     const isRemote=typeof agCat!=='undefined'&&agCat&&agCat.local_workspace===false;
     const settings=isRemote?'':'<button data-project-edit="'+esc(p.id)+'" title="项目设置" aria-label="'+esc(p.name)+'的项目设置">⚙</button>';
     return '<li class="project" data-project-drop="'+esc(p.id)+'"><div class="project-head"><button data-project-toggle="'+esc(p.id)+'" aria-expanded="'+expanded+'">'+uiIcon('folder')+' <span>'+esc(p.name)+'</span><span class="project-count">'+rooms.length+'</span></button>'+settings+'<button data-project-new="'+esc(p.id)+'" title="在此项目下新建会话" aria-label="新建会话">＋</button></div><ul class="rl project-rooms"'+(expanded?'':' hidden')+'>'+rooms.map(row).join('')+'</ul></li>';
   }).join('');
-  const html=(standaloneHtml+projectHtml)||'<li class="nav-empty">'+(query?'没有匹配的项目或会话':'点击「新建会话」开始第一场会话。')+'</li>';
+  const emptyHtml=filtered.hasActiveFilter
+    ?'<li class="nav-empty">没有匹配的项目或会话 <button type="button" class="nav-empty-reset" data-rf-reset="1">清空筛选</button></li>'
+    :'<li class="nav-empty">点击「新建会话」开始第一场会话。</li>';
+  const html=(standaloneHtml+projectHtml)||emptyHtml;
   if(!roomList.dataset.dragging&&roomList.innerHTML!==html)roomList.innerHTML=html;
   const wait=ROOMS.filter(m=>m.id!==RID&&!m.archived&&(roomBadge(m)||[])[0]==='you').length;
   const manage=document.getElementById('bList');
@@ -693,6 +904,60 @@ navSessionsButton.onclick=()=>showContactsNav(false);
 navContactsButton.onclick=()=>showContactsNav(true);
 navSearch.addEventListener('input',drawRooms);
 navSearch.addEventListener('keydown',e=>{if(e.key==='Escape'){navSearch.value='';drawRooms();navSearch.blur()}});
+(function wireRoomFilterControls(){
+  const btn=document.getElementById('roomFilterBtn');
+  const panel=document.getElementById('roomFilterPanel');
+  const bar=document.getElementById('roomFilterBar');
+  const resetAll=()=>{
+    roomFilters={...DEFAULT_ROOM_FILTERS};
+    if(navSearch&&navSearch.value)navSearch.value='';
+    saveRoomFilters();
+    drawRooms();
+  };
+  if(btn){
+    btn.addEventListener('click',()=>{
+      roomFilterPanelOpen=!roomFilterPanelOpen;
+      drawRooms();
+    });
+  }
+  if(panel){
+    panel.addEventListener('click',e=>{
+      const scopeBtn=e.target.closest('[data-rf-scope]');
+      if(scopeBtn){
+        roomFilters.scope=scopeBtn.dataset.rfScope;
+        if(roomFilters.scope==='standalone')roomFilters.project='';
+        saveRoomFilters();drawRooms();return;
+      }
+      const statusBtn=e.target.closest('[data-rf-status]');
+      if(statusBtn){
+        roomFilters.status=statusBtn.dataset.rfStatus;
+        saveRoomFilters();drawRooms();return;
+      }
+      if(e.target.closest('[data-rf-reset]'))resetAll();
+    });
+    panel.addEventListener('change',e=>{
+      if(e.target.id==='rfProject'){roomFilters.project=e.target.value;saveRoomFilters();drawRooms();}
+      else if(e.target.id==='rfAgent'){roomFilters.agent=e.target.value;saveRoomFilters();drawRooms();}
+      else if(e.target.id==='rfSort'){roomFilters.sort=e.target.value;saveRoomFilters();drawRooms();}
+    });
+  }
+  if(bar){
+    bar.addEventListener('click',e=>{
+      const clearBtn=e.target.closest('[data-rf-clear]');
+      if(clearBtn){
+        const key=clearBtn.dataset.rfClear;
+        roomFilters[key]=DEFAULT_ROOM_FILTERS[key];
+        saveRoomFilters();drawRooms();return;
+      }
+      if(e.target.closest('[data-rf-reset]'))resetAll();
+    });
+  }
+  if(typeof roomList!=='undefined'&&roomList){
+    roomList.addEventListener('click',e=>{
+      if(e.target.closest('[data-rf-reset]')){e.preventDefault();resetAll();}
+    });
+  }
+})();
 document.addEventListener('keydown',e=>{
   if(!(e.ctrlKey||e.metaKey)||e.altKey||e.shiftKey)return;
   if(document.getElementById('modal').classList.contains('show'))return;

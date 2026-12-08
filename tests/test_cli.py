@@ -586,6 +586,44 @@ class CojamCliTest(unittest.TestCase):
 
         asyncio.run(run())
 
+    def test_cli_and_tui_room_and_project_filtering(self):
+        from bridge import cli as cli_mod, terminal as term_mod
+
+        listing = {
+            "projects": [
+                {"id": "p1", "name": "AnY", "workdir": "/work/any"},
+                {"id": "p2", "name": "Ops", "workdir": "/work/ops"},
+            ],
+            "rooms": [
+                {"id": "r1", "title": "设备管理", "project": "p1", "mode": "work", "running": ["codex"], "participants": ["codex", "claude"], "archived": False},
+                {"id": "r2", "title": "方案评审", "project": "p1", "mode": "discuss", "running": [], "participants": ["claude"], "archived": False},
+                {"id": "r3", "title": "旧归档", "project": "p2", "mode": "discuss", "running": [], "participants": ["antigravity"], "archived": True},
+                {"id": "r4", "title": "独立速记", "project": "", "standalone": True, "mode": "discuss", "running": [], "participants": ["codex"], "archived": False},
+            ],
+        }
+        # CLI filter_rooms_listing
+        r_run = cli_mod.filter_rooms_listing(listing, status="running")
+        self.assertEqual([r["id"] for r in r_run["rooms"]], ["r1"])
+        self.assertEqual([p["id"] for p in r_run["projects"]], ["p1"])
+
+        r_arch = cli_mod.filter_rooms_listing(listing, status="archived")
+        self.assertEqual([r["id"] for r in r_arch["rooms"]], ["r3"])
+        self.assertEqual([p["id"] for p in r_arch["projects"]], ["p2"])
+
+        r_solo = cli_mod.filter_rooms_listing(listing, only="standalone")
+        self.assertEqual([r["id"] for r in r_solo["rooms"]], ["r4"])
+        self.assertEqual(r_solo["projects"], [])
+
+        r_combo = cli_mod.filter_rooms_listing(listing, project="AnY", agent="codex", mode="work")
+        self.assertEqual([r["id"] for r in r_combo["rooms"]], ["r1"])
+
+        # TUI filter_tui_rooms structured query
+        pmap = {p["id"]: p["name"] for p in listing["projects"]}
+        self.assertEqual([r["id"] for r in term_mod.filter_tui_rooms(listing["rooms"], pmap, "p:AnY @claude m:work")], ["r1"])
+        self.assertEqual([r["id"] for r in term_mod.filter_tui_rooms(listing["rooms"], pmap, "s:archived")], ["r3"])
+        self.assertEqual([r["id"] for r in term_mod.filter_tui_rooms(listing["rooms"], pmap, "p:独立")], ["r4"])
+        self.assertEqual([r["id"] for r in term_mod.filter_tui_rooms(listing["rooms"], pmap, "s:running")], ["r1"])
+
 
 if __name__ == "__main__":
     unittest.main()

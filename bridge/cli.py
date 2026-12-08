@@ -254,6 +254,97 @@ def _add_device_commands(commands):
     recover.add_argument("--email", help="设备名额已用完时，用原云账号的邮箱验证码恢复")
 
 
+def filter_rooms_listing(listing, *, query="", project="", agent="", mode="", status="", only="all"):
+    """Filter `/api/rooms` payload by keyword, project, agent, mode, status, and scope."""
+    rooms = list(listing.get("rooms") or [])
+    projects = list(listing.get("projects") or [])
+    q = str(query or "").strip().casefold()
+    proj_filter = str(project or "").strip().casefold()
+    agent_filter = str(agent or "").strip().lstrip("@").casefold()
+    mode_filter = str(mode or "").strip().casefold()
+    status_filter = str(status or "").strip().casefold()
+    only_filter = str(only or "all").strip().casefold()
+
+    proj_by_id = {p.get("id"): p for p in projects if isinstance(p, dict) and p.get("id")}
+    proj_by_wd = {p.get("workdir"): p.get("id") for p in projects if isinstance(p, dict) and p.get("workdir") and p.get("id")}
+
+    def room_proj_id(room):
+        pid = room.get("project") or ""
+        if pid:
+            return pid
+        if room.get("standalone"):
+            return ""
+        return proj_by_wd.get(room.get("workdir"), "")
+
+    def proj_matches(p, token):
+        return (
+            str(p.get("id") or "").casefold() == token
+            or token in str(p.get("name") or "").casefold()
+            or token in str(p.get("workdir") or "").casefold()
+        )
+
+    out_rooms = []
+    for room in rooms:
+        archived = bool(room.get("archived"))
+        if status_filter == "active" and archived:
+            continue
+        if status_filter == "archived" and not archived:
+            continue
+        if status_filter == "running":
+            running = [x for x in (room.get("running") or []) if not str(x).startswith("compact:")]
+            if archived or not running:
+                continue
+        if mode_filter and str(room.get("mode") or "discuss").casefold() != mode_filter:
+            continue
+        if agent_filter:
+            parts = [str(x).casefold() for x in (room.get("participants") or [])]
+            if agent_filter not in parts:
+                continue
+        rpid = room_proj_id(room)
+        if only_filter == "projects" and not rpid:
+            continue
+        if only_filter == "standalone" and rpid:
+            continue
+        if proj_filter:
+            if proj_filter in ("standalone", "独立", "独立会话"):
+                if rpid:
+                    continue
+            else:
+                pobj = proj_by_id.get(rpid)
+                if not pobj or not proj_matches(pobj, proj_filter):
+                    continue
+        if q:
+            pobj = proj_by_id.get(rpid) or {}
+            haystack = " ".join([
+                str(room.get("title") or ""),
+                str(room.get("id") or ""),
+                str(room.get("workdir") or ""),
+                str(pobj.get("name") or "独立会话"),
+                str(pobj.get("workdir") or ""),
+                " ".join(str(x) for x in (room.get("participants") or [])),
+            ]).casefold()
+            if not all(w in haystack for w in q.split()):
+                continue
+        out_rooms.append(room)
+
+    room_narrow = bool(agent_filter or mode_filter or status_filter in ("running", "archived") or only_filter == "standalone")
+    matched_proj_ids = {room_proj_id(r) for r in out_rooms if room_proj_id(r)}
+    out_projects = []
+    if only_filter != "standalone" and proj_filter not in ("standalone", "独立", "独立会话"):
+        for p in projects:
+            pid = p.get("id")
+            if proj_filter and not proj_matches(p, proj_filter):
+                continue
+            p_text = (str(p.get("name") or "") + " " + str(p.get("workdir") or "")).casefold()
+            p_q_match = bool(q and all(w in p_text for w in q.split()))
+            if room_narrow and pid not in matched_proj_ids:
+                continue
+            if q and not p_q_match and pid not in matched_proj_ids:
+                continue
+            out_projects.append(p)
+    return {**listing, "rooms": out_rooms, "projects": out_projects}
+
+
 def _run_device(client, args):
     if args.device_action == "list":
         return client.call("/api/devices")
@@ -327,7 +418,15 @@ def main(argv=None):
     meeting = commands.add_parser("open", help="打开终端界面，可指定会话")
     meeting.add_argument("room", nargs="?", help="会话 ID")
     commands.add_parser("serve", help="从源码启动后台，不打开网页")
-    commands.add_parser("rooms", help="以 JSON 列出项目和会话")
+    rooms_cmd = commands.add_parser("rooms", help="以 JSON 列出或筛选项目和会话")
+    rooms_cmd.add_argument("-q", "--query", default="", help="按标题、项目名、目录或成员关键词筛选")
+    rooms_cmd.add_argument("-p", "--project", default="", help="按项目 ID/名称筛选（standalone 或 独立 表示独立会话）")
+    rooms_cmd.add_argument("-a", "--agent", default="", help="按参与成员 ID 筛选（如 codex、claude）")
+    rooms_cmd.add_argument("-m", "--mode", choices=("", "discuss", "work"), default="", help="按会议模式筛选")
+    rooms_cmd.add_argument("-s", "--status", choices=("", "active", "running", "archived", "all"), default="",
+                           help="按会话状态筛选（active/running/archived/all）")
+    rooms_cmd.add_argument("--only", choices=("all", "projects", "standalone"), default="all",
+                           help="按范围筛选：all / projects / standalone")
     send = commands.add_parser("send", help="向指定会话发言，输出 JSON")
     send.add_argument("room", help="会话 ID")
     send.add_argument("text", help="消息文本，使用 - 从标准输入读入")
@@ -388,6 +487,16 @@ def main(argv=None):
             result = _run_device(client, args)
         elif args.command == "rooms":
             result = client.call("/api/rooms")
+            if any((args.query, args.project, args.agent, args.mode, args.status, args.only != "all")):
+                result = filter_rooms_listing(
+                    result,
+                    query=args.query,
+                    project=args.project,
+                    agent=args.agent,
+                    mode=args.mode,
+                    status=args.status,
+                    only=args.only,
+                )
         elif args.command == "messages":
             if args.since < 0:
                 parser.error("--since 不能为负数")
