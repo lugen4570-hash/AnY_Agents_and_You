@@ -1,5 +1,12 @@
 # AnY 交接摘要
 
+## 桌面端与 CLI UI/UX 及跨端同步审计落盘（2026-12-08）
+
+- 基于 `b78df95`（桌面端 `v2.8.58` / CLI `v2.8.49`）完成全量代码走查，覆盖 Electron 桌面壳、前端工作台与终端 CLI，并将详细条目、代码位置与三批同步迭代计划落盘至 `docs/UI_UX_PARITY_AUDIT_2026-12-08.md`。
+- 桌面端主要发现：新建会话弹窗硬编码 `selected=false` 忽略 Agent `default_join`；`Ctrl+K` 侧栏提示与行为错配且 Electron/Web 重复监听、macOS 仍显示 `Ctrl K`；右侧栏固定存在 `850/1100/1200px` 三套断点冲突；深色模式启动闪白且启动页未同步标题栏配色；干活模式顶部警戒线被 `box-shadow:none!important` 覆盖；拖拽上传提前弹虚假成功 Toast；并整理了 OS 通知/任务栏防漏 90s 审批、窗口记忆、系统托盘、缩放与快捷键、顶栏成员态势、`@` 补全、全文搜索与流式 Markdown 等优化项。
+- CLI 与桌面端不同步及 CLI 自身问题：CLI 未同步 `8765–8799` 端口自动回退与核心发现；未带 `messages?live=1` 缺流式预览；缺 `/retry`、`/diff`、`/undo/preview`、撤回草稿回填、用户消息 Markdown、引用/附件上传、会话归档/回收站、文件锁占放、成员权限编辑与建房选成员、`/` 技能补全；多个命令未剥离参数前导 `@`，`Esc`/`/undo`/`/recall`/`/wrapup` 缺防误触确认；TUI 验证码框仍为 `password=True`、非交互命令输出 ASCII 转义 JSON；右侧栏换行硬编码 35 列且缺上下文水位与 Git 状态。
+- 本次仅为审计记录落盘，未修改产品源码或发布新版本；工作区内既有的未提交变更保持原样。
+
 ## Microsoft Store 自动提交管线准备（2026-12-07）
 
 - 用户已安装 Microsoft Store Developer CLI；本机实测 `msstore` 为 `0.4.4.3+4fa163e6db`，Azure CLI 为 `2.93.0`。公开商店页与微软直装链接可访问，但商店线上仍为 2.8.56，官网 EXE/macOS 为 2.8.58；Store 每次更新仍需新提交与认证，自动提交只能减少手工操作，不能消除审核滞后。
