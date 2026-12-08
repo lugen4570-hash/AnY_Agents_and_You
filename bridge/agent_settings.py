@@ -61,8 +61,10 @@ def view(pid):
                                 if os.path.exists(os.path.expandvars(os.path.expanduser(p)))), "")
     values["desktop"] = desktop
     capabilities = model_catalog.capabilities(None, pid)
+    resolved = model_catalog.resolve_effective(None, pid, capabilities)
     return {"id": pid, "driver": spec["driver"], "builtin": spec["builtin"], "enabled": spec["enabled"],
             "revision": _revision(spec), "values": values, "capabilities": capabilities,
+            "program_default": {"model": resolved["default_model"], "effort": resolved["default_effort"]},
             "connection": connections.status(pid),
             "hosts": [{"id": h["id"], "label": h["label"], "kind": h["kind"], "path": h.get("path", "")}
                       for h in install.HOSTS]}

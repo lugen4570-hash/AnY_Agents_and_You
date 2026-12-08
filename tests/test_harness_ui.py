@@ -422,8 +422,8 @@ assert.match(harnessSrc, /function syncEmptyGreetGuide\(/);
 assert.match(harnessSrc, /updateApprovalCountdowns/);
 assert.doesNotMatch(harnessSrc, /window\.confirm\(/);
 assert.match(harnessSrc, /aboutTutorialMount/);  // 教学并入关于页，不再是独立 tab
-assert.doesNotMatch(harnessSrc, /'默认模型'/);
-assert.match(harnessSrc, /inheritMsModelText|继承项的具体文案/);  // 继承项显示具体生效值，不再用占位文案
+assert.doesNotMatch(harnessSrc, /'默认模型'|'跟随接入设置'|'由 Agent 决定'/);
+assert.match(harnessSrc, /activeModelId|data-pop-refresh/);  // 直接显示具体模型与强度，并提供索引刷新入口
 assert.match(harnessSrc, /function updateSlashMenu\(\)/);
 assert.doesNotMatch(harnessSrc, /async function updateSlashMenu\(\)/);
 assert.match(harnessSrc, /function prewarmRoomTools\(\)/);

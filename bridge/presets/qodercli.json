@@ -16,16 +16,16 @@
   "verified": false,
   "note": "需要独立安装 Qoder CLI 并登录。模型列表列出常用档位；具体模型及 reasoning effort 以 Qoder 当前账户支持为准。",
   "args": {
-    "read": ["--permission-mode", "plan"],
+    "read": ["--permission-mode", "default"],
     "work": ["--permission-mode", "accept_edits"],
     "model": ["--model", "{model}"],
     "effort": ["--reasoning-effort", "{effort}"],
-    "new": ["--print", "{prompt}"],
-    "resume": ["--resume", "{session}", "--print", "{prompt}"]
+    "new": ["-o", "json", "--print", "{prompt}"],
+    "resume": ["--resume", "{session}", "-o", "json", "--print", "{prompt}"]
   },
   "prompt": "arg",
-  "parse": {"type": "text"},
-  "context": "full",
+  "parse": {"type": "json", "text": "result", "session": "session_id"},
+  "context": "delta",
   "models": [],
   "efforts": ["low", "medium", "high", "xhigh", "max"],
   "default": ["", ""]

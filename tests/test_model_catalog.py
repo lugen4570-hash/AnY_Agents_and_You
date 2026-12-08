@@ -2,6 +2,8 @@
 import json
 from pathlib import Path
 import sys
+import threading
+import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -87,12 +89,15 @@ class ModelCatalog(unittest.TestCase):
         settings.write_text(json.dumps({"model": "Orchestrator (Neon)"}), encoding="utf-8")
         with patch.object(model_catalog.os.path, "expanduser", return_value=str(settings)):
             info = self.r.model_info("antigravity")
-            self.assertEqual(info["label"], "Orchestrator (Neon) · 思考强度未回报")
+            self.assertEqual(info["effective_model"], "Orchestrator (Neon)")
+            self.assertEqual(info["effective_effort"], "medium")
+            self.assertEqual(info["label"], "Orchestrator (Neon) · medium")
+            self.assertNotIn("思考强度未回报", info["label"])
             self.assertEqual(info["requested"]["model"], "")
-            settings.write_text(json.dumps({"model": "Orchestrator (Neon)", "orchestrator": {"planner": "Gemini 4 Neon (Medium)"}}), encoding="utf-8")
-            self.assertEqual(self.r.model_info("antigravity")["label"], "Orchestrator (Neon) · medium")
-            settings.write_text(json.dumps({"model": "Custom Model", "orchestrator": {"planner": "Gemini 4 Neon (Medium)"}}), encoding="utf-8")
-            self.assertEqual(self.r.model_info("antigravity")["label"], "Custom Model · 思考强度未回报")
+            settings.write_text(json.dumps({"model": "Orchestrator (Neon)", "orchestrator": {"planner": "Gemini 4 Neon (High)"}}), encoding="utf-8")
+            self.assertEqual(self.r.model_info("antigravity")["label"], "Orchestrator (Neon) · high")
+            settings.write_text(json.dumps({"model": "Custom Model", "orchestrator": {"planner": "Gemini 4 Neon (High)"}}), encoding="utf-8")
+            self.assertEqual(self.r.model_info("antigravity")["label"], "Custom Model · medium")
             settings.write_text(json.dumps({"model": "Orchestrator (Neon)", "effort": "high"}), encoding="utf-8")
             self.assertEqual(self.r.model_info("antigravity")["label"], "Orchestrator (Neon) · high")
             self.r.meta["models"]["antigravity"] = {"model": "custom-model", "effort": "low"}
@@ -311,6 +316,128 @@ class ModelCatalog(unittest.TestCase):
         ):
             info = self.r.model_info('codex')
         self.assertEqual(info['label'], 'Gemini 4 Hydrogen · xhigh')
+
+    def test_concrete_resolution_for_antigravity_cursor_opencode_qoder_and_acp(self):
+        import tempfile
+        from bridge import acp
+        presets = Path(__file__).resolve().parents[1] / 'bridge' / 'presets'
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # 1) Antigravity settings.json "Gemini 4 Neon (High)" canonicalizes to catalog model + effort
+            agy_settings = root / 'agy-settings.json'
+            agy_settings.write_text(json.dumps({'model': 'Gemini 4 Neon (High)'}), encoding='utf-8')
+            # 2) Cursor cli-config.json with model + modelParameters (context 272k, reasoning high)
+            cur_home = root / 'cursor'
+            cur_home.mkdir()
+            (cur_home / 'cli-config.json').write_text(json.dumps({
+                'model': {'modelId': 'gpt-5.4-high', 'displayName': 'GPT 5.4 (High)'},
+                'modelParameters': {'gpt-5.4-high': [{'id': 'context', 'value': '272k'}, {'id': 'reasoning', 'value': 'high'}]},
+            }), encoding='utf-8')
+            # 3) OpenCode opencode.jsonc with limit.context
+            oc_dir = root / 'opencode'
+            oc_dir.mkdir()
+            (oc_dir / 'opencode.jsonc').write_text(
+                '{"model": "zhipu/glm-5", "provider": {"zhipu": {"models": {"glm-5": {"limit": {"context": 1048576}}}}}}',
+                encoding='utf-8',
+            )
+            # 4) Qoder .models/default with lowercase "auto"
+            qoder_home = root / 'qoder-cn'
+            (qoder_home / '.models').mkdir(parents=True)
+            (qoder_home / '.models' / 'default').write_text(json.dumps({'key': 'auto'}), encoding='utf-8')
+
+            for name in ('antigravity', 'cursor', 'opencode', 'qodercli'):
+                ok, msg = registry.save_agent(json.loads((presets / f'{name}.json').read_text(encoding='utf-8')))
+                self.assertTrue(ok, msg)
+            ok, msg = registry.save_agent({'id': 'acp-def', 'driver': 'acp', 'bin': [sys.executable], 'args': {'acp': ['fake']}})
+            self.assertTrue(ok, msg)
+            ok, msg = self.r.set_members(['codex', 'antigravity', 'cursor', 'opencode', 'qodercli', 'acp-def'],
+                                         {k: {} for k in ('codex', 'antigravity', 'cursor', 'opencode', 'qodercli', 'acp-def')})
+            self.assertTrue(ok, msg)
+
+            # Populate cached catalogs
+            model_catalog._store(model_catalog._key('antigravity', self.r), {
+                'checked_at': time.time(), 'source': 'CLI 模型查询', 'error': '',
+                'models': ['gemini-4-neon', 'gemini-4-argon'],
+                'efforts_by_model': {'gemini-4-neon': ['low', 'medium', 'high', 'xhigh'], 'gemini-4-argon': ['low', 'medium', 'high']},
+                'model_labels': {'gemini-4-neon': 'Gemini 4 Neon', 'gemini-4-argon': 'Gemini 4 Argon'},
+                'model_supported': True, 'effort_supported': True,
+            })
+            model_catalog._store(model_catalog._key('cursor', self.r), {
+                'checked_at': time.time(), 'source': 'CLI 模型查询', 'error': '',
+                'models': ['gpt-5.4', 'claude-4.6-sonnet'],
+                'efforts_by_model': {'gpt-5.4': ['low', 'medium', 'high', 'xhigh'], 'claude-4.6-sonnet': ['medium', 'high']},
+                'model_labels': {'gpt-5.4': 'GPT 5.4'},
+                'model_supported': True, 'effort_supported': True,
+            })
+            model_catalog._store(model_catalog._key('qodercli', self.r), {
+                'checked_at': time.time(), 'source': 'CLI 模型查询', 'error': '',
+                'models': ['Auto', 'Fast'],
+                'efforts_by_model': {'Auto': [], 'Fast': []},
+                'model_labels': {},
+                'model_supported': True, 'effort_supported': False,
+            })
+
+            def fake_expand(p):
+                if 'antigravity-cli' in p:
+                    return str(agy_settings)
+                if '.qoder-cn' in p:
+                    return p.replace('~/.qoder-cn', str(qoder_home))
+                return p
+
+            with patch.object(model_catalog.os.path, 'expanduser', side_effect=fake_expand), \
+                 patch.object(agents, 'CURSOR_HOME', cur_home), \
+                 patch.object(agents, 'OPENCODE_CONFIG_DIR', oc_dir):
+                agy_info = self.r.model_info('antigravity')
+                self.assertEqual(agy_info['effective_model'], 'gemini-4-neon')
+                self.assertEqual(agy_info['effective_effort'], 'high')
+                self.assertEqual(agy_info['label'], 'Gemini 4 Neon · high')
+
+                cur_info = self.r.model_info('cursor')
+                self.assertEqual(cur_info['effective_model'], 'gpt-5.4')
+                self.assertEqual(cur_info['effective_effort'], 'high')
+                self.assertEqual(cur_info['label'], 'GPT 5.4 · high')
+                self.assertEqual(model_catalog.context_window_for('cursor', 'gpt-5.4-high', self.r.workdir()), 272000)
+
+                oc_info = self.r.model_info('opencode')
+                self.assertEqual(oc_info['effective_model'], 'zhipu/glm-5')
+                self.assertEqual(model_catalog.context_window_for('opencode', 'zhipu/glm-5', self.r.workdir()), 1048576)
+
+                qd_info = self.r.model_info('qodercli')
+                self.assertEqual(qd_info['effective_model'], 'Auto')
+                self.assertEqual(qd_info['effective_effort'], '')
+                self.assertEqual(qd_info['label'], 'Auto')
+
+            # 5) ACP currentValue becomes concrete default_model / default_effort
+            proc = Mock()
+            proc.config_options = [
+                {'id': 'model', 'category': 'model', 'currentValue': 'vendor/beta',
+                 'options': [{'value': 'vendor/alpha'}, {'value': 'vendor/beta'}]},
+                {'id': 'effort', 'category': 'thought_level', 'currentValue': 'high',
+                 'options': [{'value': 'low'}, {'value': 'high'}]},
+            ]
+            with patch.object(acp, 'AcpProcess', return_value=proc):
+                model_catalog.refresh(self.r, 'acp-def')
+            acp_info = self.r.model_info('acp-def')
+            self.assertEqual(acp_info['effective_model'], 'vendor/beta')
+            self.assertEqual(acp_info['effective_effort'], 'high')
+            self.assertEqual(acp_info['label'], 'vendor/beta · high')
+
+    def test_schedule_refresh_dedupes_within_cooldown(self):
+        called = []
+        done = threading.Event()
+        def fake_refresh(room, pid):
+            called.append(pid)
+            done.set()
+            return {}
+        model_catalog._PROBE_ATTEMPTED.clear()
+        model_catalog._PROBING.clear()
+        model_catalog.CACHE.clear()
+        with patch.object(model_catalog, 'refresh', side_effect=fake_refresh), \
+             patch.object(registry, 'find_executable', return_value='C:/mock/codex.exe'):
+            self.assertTrue(model_catalog.schedule_refresh(self.r, 'codex'))
+            self.assertFalse(model_catalog.schedule_refresh(self.r, 'codex'))
+            self.assertTrue(done.wait(timeout=3))
+        self.assertEqual(called, ['codex'])
 
 
 if __name__=='__main__':unittest.main()

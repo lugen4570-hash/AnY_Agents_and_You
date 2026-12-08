@@ -169,9 +169,23 @@ def _pos_int(v):
         return 0
 
 
+def _pos_ratio(v):
+    if isinstance(v, bool) or v is None:
+        return 0.0
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return 0.0
+    if f <= 0:
+        return 0.0
+    if f > 1.0 and f <= 100.0:
+        return f / 100.0
+    return f if f <= 1.0 else 0.0
+
+
 def _usage_from_dict(u):
     if not isinstance(u, dict):
-        return 0, 0
+        return 0, 0, 0.0
     cache = u.get("cache") if isinstance(u.get("cache"), dict) else {}
     inp = (
         _pos_int(u.get("input_tokens"))
@@ -183,11 +197,17 @@ def _usage_from_dict(u):
     )
     cr = (
         _pos_int(u.get("cache_read_input_tokens"))
+        or _pos_int(u.get("cache_read_tokens"))
+        or _pos_int(u.get("cacheReadInputTokens"))
+        or _pos_int(u.get("cacheReadTokens"))
         or _pos_int(u.get("cachedReadTokens"))
         or _pos_int(cache.get("read"))
     )
     cw = (
         _pos_int(u.get("cache_creation_input_tokens"))
+        or _pos_int(u.get("cache_write_tokens"))
+        or _pos_int(u.get("cacheCreationInputTokens"))
+        or _pos_int(u.get("cacheWriteTokens"))
         or _pos_int(u.get("cachedWriteTokens"))
         or _pos_int(cache.get("write"))
     )
@@ -199,14 +219,31 @@ def _usage_from_dict(u):
         or _pos_int(u.get("output"))
         or _pos_int(u.get("candidates"))
     )
+    reason = (
+        _pos_int(u.get("reasoning_tokens"))
+        or _pos_int(u.get("reasoningTokens"))
+        or _pos_int(u.get("thinking_tokens"))
+        or _pos_int(u.get("thoughtsTokenCount"))
+        or _pos_int(u.get("reasoning"))
+    )
     total = (
         _pos_int(u.get("total_tokens"))
         or _pos_int(u.get("totalTokens"))
         or _pos_int(u.get("totalTokenCount"))
         or _pos_int(u.get("total"))
     )
-    summed = inp + cr + cw + out
-    used = max(summed, total) if (summed or total) else 0
+    has_anthropic_cache = bool(
+        u.get("cache_read_input_tokens")
+        or u.get("cacheReadInputTokens")
+        or u.get("cache_creation_input_tokens")
+        or u.get("cacheCreationInputTokens")
+        or cache
+    )
+    if total and not has_anthropic_cache and (inp + out == total or inp + out + reason == total):
+        used = total
+    else:
+        summed = inp + cr + cw + out + (reason if not total else 0)
+        used = max(summed, total) if (summed or total) else 0
     win = (
         _pos_int(u.get("contextWindow"))
         or _pos_int(u.get("context_window"))
@@ -215,11 +252,18 @@ def _usage_from_dict(u):
         or _pos_int(u.get("context_size"))
         or _pos_int(u.get("contextSize"))
     )
-    return used, win
+    ratio = (
+        _pos_ratio(u.get("context_usage_ratio"))
+        or _pos_ratio(u.get("contextUsageRatio"))
+        or _pos_ratio(u.get("ctx_ratio"))
+        or _pos_ratio(u.get("context_usage_percent"))
+        or _pos_ratio(u.get("contextPercent"))
+    )
+    return used, win, ratio
 
 
 def extract_ctx_usage(obj, res):
-    """Extract real token usage / context window fields into res without estimating."""
+    """Extract real token usage / context window / usage ratio fields into res without estimating."""
     if not isinstance(obj, dict) or res is None:
         return
     if obj.get("parent_tool_use_id"):
@@ -238,6 +282,13 @@ def extract_ctx_usage(obj, res):
         or _pos_int(obj.get("contextSize"))
         or _pos_int(obj.get("window"))
     )
+    ratio = (
+        _pos_ratio(obj.get("ctx_ratio"))
+        or _pos_ratio(obj.get("context_usage_ratio"))
+        or _pos_ratio(obj.get("contextUsageRatio"))
+        or _pos_ratio(obj.get("context_usage_percent"))
+        or _pos_ratio(obj.get("contextPercent"))
+    )
     if obj.get("sessionUpdate") == "usage_update":
         used = used or _pos_int(obj.get("used"))
         win = win or _pos_int(obj.get("size"))
@@ -254,7 +305,9 @@ def extract_ctx_usage(obj, res):
         obj.get("usage"),
         (obj.get("message") or {}).get("usage") if isinstance(obj.get("message"), dict) else None,
         (obj.get("_meta") or {}).get("usage") if isinstance(obj.get("_meta"), dict) else None,
+        (obj.get("meta") or {}).get("usage") if isinstance(obj.get("meta"), dict) else None,
         (obj.get("result") or {}).get("usage") if isinstance(obj.get("result"), dict) else None,
+        (obj.get("step_update") or {}).get("usage") if isinstance(obj.get("step_update"), dict) else None,
         (obj.get("part") or {}).get("tokens") if isinstance(obj.get("part"), dict) else None,
         obj.get("tokens"),
         obj.get("usageMetadata"),
@@ -279,15 +332,19 @@ def extract_ctx_usage(obj, res):
             if best_toks is not None:
                 candidates.append(best_toks)
     for cand in candidates:
-        c_used, c_win = _usage_from_dict(cand)
+        c_used, c_win, c_ratio = _usage_from_dict(cand)
         if c_used and not used:
             used = c_used
         if c_win and not win:
             win = c_win
+        if c_ratio and not ratio:
+            ratio = c_ratio
     if used:
         res["ctx_used"] = used
     if win:
         res["ctx_win"] = win
+    if ratio:
+        res["ctx_ratio"] = ratio
 
 
 def _parse_ndjson(p, stdout, res=None):
@@ -528,7 +585,7 @@ def call_cli(pid, spec, prompt, session_id, images, mode, room):
         if res.get("denied_actions"):
             return False, "%s 没有返回内容（非交互模式下被权限拦截：%s）" % (pid, "、".join(res["denied_actions"])), session_id, []
         return False, "%s 没有返回内容" % pid, session_id, []
-    if room is not None and res.get("ctx_used"):
+    if room is not None and (res.get("ctx_used") or res.get("ctx_ratio")):
         room.note_ctx(pid, res)
     return True, text, (sess or session_id), []
 
@@ -582,7 +639,7 @@ def call_http(pid, spec, prompt, session_id, images, mode, room):
         if res.get("denied_actions"):
             return False, "%s 没有返回内容（非交互模式下被权限拦截：%s）" % (pid, "、".join(res["denied_actions"])), session_id, []
         return False, "%s 没有返回内容" % pid, session_id, []
-    if room is not None and res.get("ctx_used"):
+    if room is not None and (res.get("ctx_used") or res.get("ctx_ratio")):
         room.note_ctx(pid, res)
     return True, text, (sess or session_id), []
 

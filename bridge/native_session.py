@@ -142,15 +142,36 @@ def observed(pid, sid):
     except (ValueError, OSError):
         return {"model": "", "effort": "", "source": "未回报"}
     model = effort = ""
+    ctx_used = ctx_win = 0
     for row in rows:
         if row.get("type") == "turn_context":
             item = row.get("payload") or {}
             model = item.get("model") or model
             effort = item.get("effort") or item.get("reasoning_effort") or effort
+        if row.get("type") == "event_msg":
+            payload = row.get("payload") or {}
+            if isinstance(payload, dict) and payload.get("type") == "token_count":
+                info = payload.get("info") or {}
+                if isinstance(info, dict):
+                    last_u = info.get("last_token_usage") or info.get("total_token_usage") or {}
+                    if isinstance(last_u, dict) and last_u.get("total_tokens"):
+                        ctx_used = int(last_u["total_tokens"])
+                    if info.get("model_context_window"):
+                        ctx_win = int(info["model_context_window"])
         message = row.get("message") or {}
         if isinstance(message, dict) and message.get("role") == "assistant":
             model = message.get("model") or model
+            u = message.get("usage")
+            if isinstance(u, dict) and not row.get("parent_tool_use_id"):
+                n = sum(int(u.get(k) or 0) for k in ("input_tokens", "cache_read_input_tokens",
+                                                      "cache_creation_input_tokens", "output_tokens"))
+                if n > 0:
+                    ctx_used = n
     result = {"model": model, "effort": effort, "source": "原生会话记录" if model else "未回报"}
+    if ctx_used:
+        result["ctx_used"] = ctx_used
+    if ctx_win:
+        result["ctx_win"] = ctx_win
     with LOCK:
         if len(OBSERVED) > 512:
             OBSERVED.clear()

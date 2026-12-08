@@ -758,8 +758,25 @@ class Room:
     # ---------- 上下文用量 ----------
     def note_ctx(self, ai, res):
         used, win = res.get("ctx_used"), res.get("ctx_win")
-        if used:
-            self.last_ctx[ai] = {"used": int(used), "window": int(win) if win else None, "time": now_str()}
+        raw_ratio = res.get("ctx_ratio")
+        ratio = None
+        if isinstance(raw_ratio, (int, float)) and not isinstance(raw_ratio, bool) and raw_ratio > 0:
+            ratio = min(1.0, float(raw_ratio))
+        if used and not win:
+            try:
+                caps = model_catalog.capabilities(self, ai)
+                resolved = model_catalog.resolve_effective(self, ai, caps)
+                active_model = resolved["effective_model"] or resolved["default_model"]
+                looked_up = model_catalog.context_window_for(ai, active_model, self.workdir(), caps)
+                if looked_up:
+                    win = looked_up
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                logger.debug("context window lookup skipped for %s: %s", ai, exc)
+        if used or ratio is not None:
+            entry = {"used": int(used) if used else 0, "window": int(win) if win else None, "time": now_str()}
+            if ratio is not None:
+                entry["ratio"] = round(ratio, 4)
+            self.last_ctx[ai] = entry
 
     # ---------- 给 AI 的提示 ----------
     def system_instructions(self, ai, mode=None):
@@ -853,23 +870,20 @@ class Room:
             de = ""
         return (m or dm), (e or de)
 
-    def model_label(self, ai, model_labels=None, state=None, live=None):
+    def model_label(self, ai, model_labels=None, state=None, live=None, capabilities=None, resolved=None):
+        capabilities = capabilities or model_catalog.capabilities(self, ai)
         state = state or model_catalog.state(self, ai)
-        m, e = state["requested"]["model"], state["requested"]["effort"]
-        if ai == "antigravity" and execution.binding(self, ai)["endpoint"] == "cli" and not (m and e):
-            configured_model, configured_effort = model_catalog.cli_settings(ai)
-            if not m or m == configured_model or (model_labels or {}).get(m) == configured_model:
-                m, e = m or configured_model, e or configured_effort
-        actual = live or state["observed"] or {}
-        if state["apply_status"] == "read_only":
-            m, e = actual.get("model"), actual.get("effort")
-        elif (live or state["apply_status"] == "applied") and actual.get("model"):
-            e = actual.get("effort") or (e if actual["model"] == m else "")
-            m = actual["model"]
+        if live is not None and not state.get("observed"):
+            state = dict(state, observed=live)
+        resolved = resolved or model_catalog.resolve_effective(self, ai, capabilities, state)
+        m = resolved["effective_model"]
+        e = resolved["effective_effort"]
         if model_labels is None:
-            model_labels = model_catalog.capabilities(self, ai).get("model_labels")
+            model_labels = capabilities.get("model_labels")
         shown = model_catalog.display_model_name(m, model_labels) if m else ""
-        return "%s · %s" % (shown or "模型未回报", e or "思考强度未回报")
+        if not shown:
+            return "未获取模型索引"
+        return ("%s · %s" % (shown, e)) if e else shown
 
     def model_info(self, ai):
         m, e = self.own_models(ai)
@@ -877,20 +891,29 @@ class Room:
         model_labels = capabilities.get("model_labels")
         state = model_catalog.state(self, ai)
         live = capabilities.get("observed")
-        effective_model = state["requested"]["model"]
-        if capabilities["effort_supported"]:
-            capabilities["efforts_by_model"].setdefault(effective_model, agents.effort_options(ai, effective_model))
-        label = self.model_label(ai, model_labels=model_labels, state=state, live=live)
         if live is not None:
             state["observed"] = live
-        return {"model": m, "effort": e, "label": label, "default": " · ".join(agents.ROOM_DEFAULTS[ai]),
-                "default_model": agents.ROOM_DEFAULTS[ai][0],
-                "default_effort": agents.ROOM_DEFAULTS[ai][1],
-                "efforts": capabilities["efforts_by_model"].get(effective_model, agents.effort_options(ai, effective_model)) if capabilities["effort_supported"] else [],
+        resolved = model_catalog.resolve_effective(self, ai, capabilities, state)
+        effective_model = resolved["effective_model"]
+        effective_effort = resolved["effective_effort"]
+        default_model = resolved["default_model"]
+        default_effort = resolved["default_effort"]
+        if capabilities["effort_supported"]:
+            for key in (effective_model, default_model):
+                if key:
+                    capabilities["efforts_by_model"].setdefault(key, agents.effort_options(ai, key))
+        label = self.model_label(ai, model_labels=model_labels, state=state, live=live, capabilities=capabilities, resolved=resolved)
+        efforts = capabilities["efforts_by_model"].get(effective_model, agents.effort_options(ai, effective_model)) if capabilities["effort_supported"] else []
+        default_parts = [p for p in (model_catalog.display_model_name(default_model, model_labels) if default_model else "", default_effort) if p]
+        return {"model": m, "effort": e, "effective_model": effective_model, "effective_effort": effective_effort,
+                "label": label, "default": " · ".join(default_parts),
+                "default_model": default_model,
+                "default_effort": default_effort,
+                "efforts": efforts,
                 **capabilities, **state}
 
     def set_models(self, ai, model, effort):
-        """改某个 AI 在这场会议的模型 / effort（空 = 用会议室默认）。返回 (ok, 错误, 是否换了模型)。"""
+        """改某个 AI 在这场会议的模型 / effort（空 = 恢复当前接入默认）。返回 (ok, 错误, 是否换了模型)。"""
         if ai not in self.ais:
             return False, "未知 AI", False
         model, effort = (model or "").strip(), (effort or "").strip()
@@ -901,7 +924,8 @@ class Room:
             return False, "此 Agent 的接入方式尚不支持设置思考强度", False
         if model and not agents.MODEL_RE.match(model):
             return False, "模型名不合法", False
-        cur_model = model or agents.ROOM_DEFAULTS[ai][0]
+        resolved = model_catalog.resolve_effective(self, ai, capabilities)
+        cur_model = model or resolved["default_model"] or agents.ROOM_DEFAULTS[ai][0]
         if effort and (not agents.EFFORT_RE.match(effort) or effort not in capabilities["efforts_by_model"].get(cur_model, agents.effort_options(ai, cur_model))):
             return False, "effort 不在可选范围内", False
         with self.lock:

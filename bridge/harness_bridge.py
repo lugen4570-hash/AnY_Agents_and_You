@@ -576,6 +576,8 @@ def call_turn(pid: str, spec: Mapping[str, Any], prompt: str, session_id: str | 
     turn_id = accepted["turn_id"]
     deadline = time.monotonic() + total
     idle_deadline = time.monotonic() + idle
+    from .drivers import extract_ctx_usage
+    ctx_res: dict[str, Any] = {}
     cursor = 0
     cancelled = False
     while time.monotonic() < deadline:
@@ -591,13 +593,17 @@ def call_turn(pid: str, spec: Mapping[str, Any], prompt: str, session_id: str | 
         except BridgeError as error:
             return False, "%s 的桥接服务连接失败：%s" % (pid, error), session, []
         cursor = status["cursor"]
+        extract_ctx_usage(status, ctx_res)
         for event in status["events"]:
+            extract_ctx_usage(event, ctx_res)
             if room is not None and event.get("type") in {"turn/progress", "bridge/heartbeat"} and event.get("text"):
                 room.push_live(pid, {"live": str(event.get("text") or "")})
         if status["events"]:
             idle_deadline = time.monotonic() + idle
         state = status["state"]
         if state == "completed":
+            if room is not None and (ctx_res.get("ctx_used") or ctx_res.get("ctx_ratio")) and hasattr(room, "note_ctx"):
+                room.note_ctx(pid, ctx_res)
             return True, status["text"], status.get("session") or session, []
         if state == "failed":
             return False, str(status.get("error") or "%s 的 Harness 任务失败" % pid), status.get("session") or session, []

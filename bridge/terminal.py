@@ -160,6 +160,32 @@ def transcript_entry(message, agents, colors, members):
     return Padding(Group(header, Padding(content, (0, 0, 0, 2))), (0, 0, 1, 0))
 
 
+def _format_ctx_line(ctx):
+    if not isinstance(ctx, dict):
+        return None
+    used = ctx.get("used") or 0
+    win = ctx.get("window") or 0
+    ratio = ctx.get("ratio") or 0
+    if used and win:
+        pct = min(100, max(0, round(used * 100 / win)))
+        filled = min(10, max(0, round(pct / 10)))
+        bar = "█" * filled + "░" * (10 - filled)
+        ctx_style = f"bold {RED}" if pct >= 80 else (GOLD if pct >= 60 else f"dim {MUTED_TEXT}")
+        used_k = f"{used / 1000:.0f}k" if used < 1_000_000 else f"{used / 1_000_000:.1f}M"
+        win_k = f"{win / 1000:.0f}k" if win < 1_000_000 else f"{win / 1_000_000:.1f}M"
+        return f"上下文 {pct}% [{bar}] {used_k}/{win_k}", ctx_style
+    if isinstance(ratio, (int, float)) and ratio > 0:
+        pct = min(100, max(0, round(ratio * 100)))
+        filled = min(10, max(0, round(pct / 10)))
+        bar = "█" * filled + "░" * (10 - filled)
+        ctx_style = f"bold {RED}" if pct >= 80 else (GOLD if pct >= 60 else f"dim {MUTED_TEXT}")
+        return f"上下文 {pct}% [{bar}]", ctx_style
+    if used:
+        used_k = f"{used / 1000:.0f}k" if used < 1_000_000 else f"{used / 1_000_000:.1f}M"
+        return f"上下文 {used_k} tokens", f"dim {MUTED_TEXT}"
+    return None
+
+
 def append_details_header(details, title, bg_color, count=None, right_note="", *, first=False):
     if not first:
         details.append("\n\n")
@@ -1340,16 +1366,9 @@ class AnYTerminal(App):
                 if model:
                     details.append(f"\n    {plain(model)}", style=f"dim {MUTED_TEXT}")
                 ctx = (state.get("ais", {}).get(member) or {}).get("ctx") or {}
-                used = ctx.get("used") or 0
-                win = ctx.get("window") or 0
-                if used and win:
-                    pct = min(100, max(0, round(used * 100 / win)))
-                    filled = min(10, max(0, round(pct / 10)))
-                    bar = "█" * filled + "░" * (10 - filled)
-                    ctx_style = f"bold {RED}" if pct >= 80 else (GOLD if pct >= 60 else f"dim {MUTED_TEXT}")
-                    used_k = f"{used / 1000:.0f}k" if used < 1_000_000 else f"{used / 1_000_000:.1f}M"
-                    win_k = f"{win / 1000:.0f}k" if win < 1_000_000 else f"{win / 1_000_000:.1f}M"
-                    details.append(f"\n    上下文 {pct}% [{bar}] {used_k}/{win_k}", style=ctx_style)
+                ctx_row = _format_ctx_line(ctx)
+                if ctx_row:
+                    details.append(f"\n    {ctx_row[0]}", style=ctx_row[1])
         else:
             details.append("\n  用 /agents 查看并邀请联系人", style=f"dim {MUTED_TEXT}")
 
@@ -1592,11 +1611,13 @@ class AnYTerminal(App):
             model = models.get(member_arg, {})
             if index == 1 and (model.get("model_supported") or model.get("effort_supported")):
                 hints = model.get("model_labels", {})
-                return {"default": "由 Agent 决定", **{name: hints.get(name, "模型") for name in model.get("models", [])}}, " "
+                options = {name: hints.get(name, "模型") for name in model.get("models", [])}
+                options["refresh"] = "刷新模型索引"
+                return options, " "
             if index == 2 and model.get("effort_supported"):
                 model_id = model.get("default_model") if args[1] == "default" else args[1]
                 efforts = model.get("efforts_by_model", {}).get(model_id, [])
-                return {"default": "会话默认思考强度", **{effort: "思考强度" for effort in efforts}}, ""
+                return {effort: "思考强度" for effort in efforts}, ""
         if command == "connect" and index == 0:
             return self.discovered, " "
         if command == "connect" and index == 1:
@@ -2281,8 +2302,10 @@ class AnYTerminal(App):
             return "handoff", {"ai": target, "on": command == "handoff"}
         if command == "model":
             parts = argument.split()
+            if len(parts) == 2 and parts[1].lower() == "refresh":
+                return "models/refresh", {"ai": parts[0].lstrip("@")}
             if len(parts) not in (2, 3):
-                raise CliError("用法 /model 成员 模型 [强度]，default 使用默认值。")
+                raise CliError("用法 /model 成员 模型 [强度]，或 /model 成员 refresh 刷新索引。")
             member, model, effort = (parts + [""])[:3]
             member = member.lstrip("@")
             return "models", {"ai": member, "model": "" if model == "default" else model,

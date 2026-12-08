@@ -531,8 +531,13 @@ class _DetachedRoomProxy:
 
     def note_ctx(self, _ai: str, res: dict[str, Any]) -> None:
         used = res.get("ctx_used")
-        if used:
-            self.ctx = {"used": used, "window": res.get("ctx_win"), "time": now_str()}
+        raw_ratio = res.get("ctx_ratio")
+        ratio = min(1.0, float(raw_ratio)) if isinstance(raw_ratio, (int, float)) and not isinstance(raw_ratio, bool) and raw_ratio > 0 else None
+        if used or ratio is not None:
+            entry: dict[str, Any] = {"used": int(used) if used else 0, "window": res.get("ctx_win"), "time": now_str()}
+            if ratio is not None:
+                entry["ratio"] = round(ratio, 4)
+            self.ctx = entry
 
     def push_live(self, _ai: str, res: dict[str, Any]) -> None:
         text = str((res or {}).get("live") or "").strip()

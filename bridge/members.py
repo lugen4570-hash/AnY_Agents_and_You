@@ -280,8 +280,15 @@ class Broker:
                     result = task["result"]
                     if not valid:
                         return False, "成员权限或任务已变更，已丢弃迟到的回复", session, []
-                    if result["ok"] and result.get("ctx_used") and hasattr(room, "note_ctx"):
-                        room.note_ctx(pid, result)
+                    if result["ok"] and hasattr(room, "note_ctx"):
+                        if result.get("ctx_used") or result.get("ctx_ratio"):
+                            room.note_ctx(pid, result)
+                        elif task.get("binding_version") is not None:
+                            from . import native_session
+                            if native_session.provider(pid):
+                                actual = native_session.observed(pid, result.get("session") or session or "")
+                                if actual.get("ctx_used"):
+                                    room.note_ctx(pid, actual)
                     return result["ok"], result["text"], result.get("session") or session, []
                 if task["state"] in ("cancelled", "failed", "revoked_pending_ack", "revoked"):
                     return False, task["reason"] or "成员任务已取消", session, []
@@ -384,13 +391,15 @@ class Broker:
         if len(data["text"].encode()) > MAX_MEMBER_REPLY_BYTES or len(str(data.get("session") or "")) > MAX_SESSION_ID_LEN:
             raise MemberError("回复或 session 过长", 413)
         from . import drivers
-        usage_res: dict[str, int] = {}
+        usage_res: dict[str, Any] = {}
         drivers.extract_ctx_usage(data, usage_res)
         result = {"ok": data["ok"], "text": data["text"], "session": str(data.get("session") or "")}
         if usage_res.get("ctx_used"):
             result["ctx_used"] = usage_res["ctx_used"]
         if usage_res.get("ctx_win"):
             result["ctx_win"] = usage_res["ctx_win"]
+        if usage_res.get("ctx_ratio"):
+            result["ctx_ratio"] = usage_res["ctx_ratio"]
         if task.get("binding_version") is not None:
             expected = task["payload"]["session"]
             if result["session"] and result["session"] != expected:

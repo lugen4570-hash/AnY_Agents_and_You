@@ -301,6 +301,96 @@ class ContextUsageExtractionTests(unittest.TestCase):
         self.assertEqual(r.last_ctx['ext1']['used'], 1000)
         self.assertEqual(r.last_ctx['ext1']['window'], 64000)
 
+    def test_all_agent_ctx_formats_antigravity_cursor_qoder_opencode_and_display(self):
+        # 1) Antigravity step_update.usage + result.usage with cache_read_tokens & total_tokens
+        agy_spec = _load_preset(self.root, 'antigravity')
+        res_agy = {}
+        agy_ndjson = '\n'.join([
+            json.dumps({'event': 'step_update', 'conversation_id': 'agy-1', 'step_update': {
+                'usage': {'input_tokens': 18028, 'output_tokens': 66, 'thinking_tokens': 64, 'cache_read_tokens': 12000, 'total_tokens': 18094},
+            }}),
+            json.dumps({'event': 'result', 'conversation_id': 'agy-1', 'result': {'response': 'OK'}}),
+        ])
+        t_agy, s_agy = drivers._parse(agy_spec, agy_ndjson, res_agy)
+        self.assertEqual(t_agy, 'OK')
+        self.assertEqual(s_agy, 'agy-1')
+        self.assertEqual(res_agy.get('ctx_used'), 18094)
+
+        # 2) Cursor JSON usage with cacheReadTokens + reasoningTokens
+        cur_spec = _load_preset(self.root, 'cursor')
+        res_cur = {}
+        cur_json = json.dumps({
+            'type': 'result', 'result': 'OK', 'session_id': 'cur-1',
+            'usage': {'inputTokens': 10242, 'outputTokens': 42, 'cacheReadTokens': 4864, 'cacheWriteTokens': 0, 'reasoningTokens': 41},
+        })
+        t_cur, s_cur = drivers._parse(cur_spec, cur_json, res_cur)
+        self.assertEqual(t_cur, 'OK')
+        self.assertEqual(s_cur, 'cur-1')
+        self.assertEqual(res_cur.get('ctx_used'), 15189)
+
+        # 3) Qoder JSON result with context_usage_ratio only
+        qd_spec = _load_preset(self.root, 'qodercli')
+        res_qd = {}
+        qd_json = json.dumps({
+            'type': 'result', 'result': 'OK', 'session_id': 'qd-1',
+            'usage': {'input_tokens': 0, 'output_tokens': 0, 'context_usage_ratio': 0.12142},
+        })
+        t_qd, s_qd = drivers._parse(qd_spec, qd_json, res_qd)
+        self.assertEqual(t_qd, 'OK')
+        self.assertEqual(s_qd, 'qd-1')
+        self.assertAlmostEqual(res_qd.get('ctx_ratio'), 0.12142, places=5)
+
+        # 4) Room.note_ctx stores ratio-only, used-only, and auto-enriches window from model_catalog
+        r = self._new_room(['claude'])
+        r.note_ctx('qodercli', res_qd)
+        self.assertAlmostEqual(r.last_ctx['qodercli']['ratio'], 0.1214, places=4)
+        self.assertEqual(r.last_ctx['qodercli']['used'], 0)
+        with patch.object(model_catalog, 'context_window_for', return_value=272000):
+            r.note_ctx('cursor', res_cur)
+        self.assertEqual(r.last_ctx['cursor']['used'], 15189)
+        self.assertEqual(r.last_ctx['cursor']['window'], 272000)
+
+        # 5) CLI details helper renders used+window, ratio-only, and used-only cleanly
+        from bridge import terminal
+        self.assertIn('6%', terminal._format_ctx_line({'used': 15189, 'window': 272000})[0])
+        self.assertIn('12%', terminal._format_ctx_line({'used': 0, 'window': 0, 'ratio': 0.12142})[0])
+        self.assertIn('18k tokens', terminal._format_ctx_line({'used': 18094, 'window': 0})[0])
+        self.assertIsNone(terminal._format_ctx_line({}))
+        # /model completion should have refresh and no generic placeholder descriptions
+        fake_app = object.__new__(terminal.AnYTerminal)
+        fake_app.state = {
+            'participants': ['cursor'],
+            'ais': {
+                'cursor': {'model': {
+                    'model_supported': True, 'effort_supported': True,
+                    'models': ['gpt-5.4'], 'model_labels': {'gpt-5.4': 'GPT 5.4'},
+                    'efforts_by_model': {'gpt-5.4': ['medium', 'high']},
+                }},
+            },
+        }
+        opts_m, _ = fake_app.argument_values('model', ['cursor', ''], 1, {'cursor': 'Cursor'})
+        self.assertIn('refresh', opts_m)
+        self.assertNotIn('default', opts_m)
+        self.assertFalse(any('由 Agent 决定' in v or '跟随接入' in v for v in opts_m.values()))
+
+        # 6) Desktop frontend ctxTitle + syncHeaderRosterPills handle all 3 ctx forms
+        if shutil.which('node'):
+            js_check = r'''
+const fs=require('fs'),vm=require('vm'),assert=require('assert/strict');
+const mSrc=fs.readFileSync('static/app-meeting.js','utf8');
+const start=mSrc.indexOf('function fmtK(');
+const end=mSrc.indexOf('// =====',start);
+assert.ok(start>=0 && end>start);
+const ctx=vm.createContext({S:{ais:{}}});
+vm.runInContext(mSrc.slice(start,end),ctx);
+assert.match(ctx.ctxTitle({ctx:{used:15189,window:272000,time:'12:00'}}),/15k \/ 272k tokens（6%/);
+assert.match(ctx.ctxTitle({ctx:{used:0,window:0,ratio:0.12142,time:'12:00'}}),/12%/);
+assert.match(ctx.ctxTitle({ctx:{used:18094,window:0,time:'12:00'}}),/18k tokens/);
+assert.match(ctx.ctxTitle({ctx:null}),/还没数据/);
+'''
+            proc = subprocess.run(['node', '-e', js_check], cwd=self.root, capture_output=True, text=True, timeout=15)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
 
 class ModelParityTests(unittest.TestCase):
     def setUp(self):

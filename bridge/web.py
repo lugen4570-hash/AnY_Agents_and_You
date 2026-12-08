@@ -421,7 +421,10 @@ class Handler(BaseHTTPRequestHandler):
                 pid, refresh=ref, local_host=self._is_host_owner(), conversations=R.rooms.listing()))
         if path == "/api/agents/config":
             try:
-                return self._json(200, agent_settings.view((q.get("id") or [""])[0]))
+                pid = (q.get("id") or [""])[0]
+                if pid:
+                    model_catalog.schedule_refresh(None, pid)
+                return self._json(200, agent_settings.view(pid))
             except ValueError as error:
                 return self._json(404, {"error": str(error)})
         if path == "/api/agents":
@@ -466,11 +469,14 @@ class Handler(BaseHTTPRequestHandler):
             if act == "messages":
                 return self._json(200, r.messages_since(_int(q, "since"), include_live=q.get("live") == ["1"]))
             if act == "state":
+                for ai in list(r.ais):
+                    model_catalog.schedule_refresh(r, ai)
                 return self._json(200, r.api_state())
             if act == "models/catalog":
                 ai = (q.get("ai") or [""])[0]
                 if ai not in r.ais:
                     return self._json(400, {"error": "请选择当前会话的 Agent"})
+                model_catalog.schedule_refresh(r, ai)
                 return self._json(200, r.model_info(ai))
             if act == "tools":
                 ai = (q.get("ai") or [""])[0]

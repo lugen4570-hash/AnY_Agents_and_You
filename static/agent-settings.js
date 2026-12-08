@@ -21,14 +21,18 @@ function agentModelRow(id, efforts) {
 }
 function agentDefaultModelOptions(caps, models, current, custom = false, programDefault = '') {
   const choices = [...new Set([...(caps.models || []), ...models])];
+  if (programDefault && !choices.includes(programDefault)) choices.unshift(programDefault);
+  const selected = current || programDefault || choices[0] || '';
   const showCustom = custom || (!!current && !choices.includes(current));
-  const options = '<option value="">' + esc(programDefault || '由程序决定') + '</option>'
-    +choices.map(id=>{
-      const label = Object.prototype.hasOwnProperty.call(caps.model_labels || {}, id) ? caps.model_labels[id] : id;
-      return '<option value="'+esc(id)+'"'+(!showCustom && id===current?' selected':'')+'>'+esc(label)+'</option>';
-    }).join('')
+  const listMarkup = choices.length
+    ? choices.map(id=>{
+        const label = Object.prototype.hasOwnProperty.call(caps.model_labels || {}, id) ? caps.model_labels[id] : id;
+        return '<option value="'+esc(id)+'"'+(!showCustom && id===selected?' selected':'')+'>'+esc(label)+'</option>';
+      }).join('')
+    : '<option value="" disabled'+(showCustom?'':' selected')+'>未获取到模型索引</option>';
+  const options = listMarkup
     +'<option value="__custom__"'+(showCustom?' selected':'')+'>自定义模型 ID…</option>';
-  return {options, showCustom};
+  return {options, showCustom, selected};
 }
 function agentSettingsMarkup(config) {
   const v = config.values, caps = config.capabilities || {}, desktop = v.desktop || {};
@@ -53,10 +57,10 @@ function agentSettingsMarkup(config) {
     +'<p class="hint" id="agentMcpPathHint"></p>'
     +(config.connection.has_key?'<label class="agent-check"><input type="checkbox" id="agentReplaceKey">应用时更换已有接入密钥（旧客户端需重新接入）</label>':'')
     +'<button type="button" id="agentApplyMcp">保存并应用 MCP 配置</button><button type="button" id="agentStopStandby">停止待命</button></section>';
-  html += '<section data-agent-panel="models" hidden><p class="hint">这里设置此 Agent 的默认值；会议室里仍可为每场会议单独选择模型和 effort。</p>'
-    +'<label for="agentDefaultModelChoice">默认模型</label><select id="agentDefaultModelChoice">'+defaultModel.options+'</select>'
-    +'<div id="agentCustomModel"'+(defaultModel.showCustom?'':' hidden')+'>'+agentInput('agentDefaultModel','自定义模型 ID',v.default[0],'placeholder="填写此 Agent 支持的模型 ID"')+'</div>'
-    +'<label for="agentDefaultEffort">默认 effort</label><select id="agentDefaultEffort"></select><p class="hint" id="agentEffortHint"></p>'
+  html += '<section data-agent-panel="models" hidden><p class="hint">这里设置此 Agent 的初始模型和思考强度；各会话里仍可单独切换。</p>'
+    +'<label for="agentDefaultModelChoice">模型</label><select id="agentDefaultModelChoice">'+defaultModel.options+'</select>'
+    +'<div id="agentCustomModel"'+(defaultModel.showCustom?'':' hidden')+'>'+agentInput('agentDefaultModel','自定义模型 ID',v.default[0] || defaultModel.selected,'placeholder="填写此 Agent 支持的模型 ID"')+'</div>'
+    +'<label for="agentDefaultEffort">思考强度</label><select id="agentDefaultEffort"></select><p class="hint" id="agentEffortHint"></p>'
     +'<details><summary>编辑可选模型和 effort</summary><p class="hint">可补充当前接入支持的模型。勾选该模型可用的 effort；此索引不改变账户权限，也不会让不支持切换的客户端获得切换能力。</p><div id="agentModelRows">'
     +(v.models || []).map(m=>agentModelRow(m,modelMap[m] || v.efforts || [])).join('')+'</div><button type="button" id="agentAddModel">＋ 添加模型</button></details>'
     +'<p class="hint">'+esc(caps.note || '')+'</p></section>';
@@ -81,7 +85,19 @@ function collectAgentSettings(root, config) {
   if(get('agentContext'))put('context',get('agentContext').value);
   const desktop={path:get('agentDesktopPath').value.trim(),host:get('agentDesktopHost').value,mcp_path:get('agentMcpPath').value.trim()};
   put('desktop',desktop);
-  put('default',[get('agentDefaultModel').value.trim(),get('agentDefaultEffort').value]);
+  const defaultSelect = get('agentDefaultModelChoice');
+  const defaultTouched = !!(root.dataset && root.dataset.defaultTouched === 'true');
+  if (defaultTouched) {
+    const rawM = get('agentDefaultModel').value.trim();
+    const selM = (defaultSelect && defaultSelect.value !== '__custom__') ? defaultSelect.value : rawM;
+    put('default', [selM || rawM, get('agentDefaultEffort').value]);
+  } else {
+    const rawM = get('agentDefaultModel').value.trim();
+    const rawE = get('agentDefaultEffort').value;
+    if (v.default[0] || v.default[1]) {
+      put('default', [rawM, rawE]);
+    }
+  }
   const join=get('agentDefaultJoin').value;
   put('default_join',join==='auto'?null:join==='yes');
   const permissions=Object.fromEntries([...root.querySelectorAll('[data-agent-default-permission]')].map(i=>[i.dataset.agentDefaultPermission,i.checked]));
@@ -197,31 +213,41 @@ function bindAgentSettings(config) {
   };
   get('agentAddModel').onclick=()=>{get('agentModelRows').insertAdjacentHTML('beforeend',agentModelRow('',[]));get('agentModelRows').lastElementChild.querySelector('input').focus();};
   const refreshEfforts=()=>{
-    const model=get('agentDefaultModel').value.trim(),values=config.values,caps=config.capabilities || {};
+    const model=get('agentDefaultModel').value.trim() || (config.program_default||{}).model || ((config.capabilities||{}).models||[])[0] || '';
+    const values=config.values,caps=config.capabilities || {};
     const row=[...root.querySelectorAll('.agent-model-row')].find(r=>r.querySelector('[data-agent-model-id]').value.trim()===model);
     const levels=row?[...row.querySelectorAll('[data-agent-model-effort]:checked')].map(i=>i.dataset.agentModelEffort)
       :Object.prototype.hasOwnProperty.call(values.model_efforts || {},model)?values.model_efforts[model]
       :Object.prototype.hasOwnProperty.call(caps.efforts_by_model || {},model)?caps.efforts_by_model[model]:values.efforts || [];
-    const select=get('agentDefaultEffort'),previous=select.dataset.initialized?select.value:values.default[1];
+    const select=get('agentDefaultEffort'),previous=select.dataset.initialized?select.value:(values.default[1] || (config.program_default||{}).effort || '');
     const options=[...new Set(levels)];if(!select.dataset.initialized && previous && !options.includes(previous))options.push(previous);
     const progE=(config.program_default||{}).effort||'';
-    select.innerHTML='<option value="">'+esc(progE||'由程序决定')+'</option>'+options.map(v=>'<option value="'+esc(v)+'">'+esc(v)+'</option>').join('');
-    select.value=options.includes(previous)?previous:'';select.dataset.initialized='true';
+    if(options.length){
+      const picked=options.includes(previous)?previous:(options.includes(progE)?progE:(options.includes('medium')?'medium':options[0]));
+      select.innerHTML=options.map(v=>'<option value="'+esc(v)+'"'+(v===picked?' selected':'')+'>'+esc(v)+'</option>').join('');
+      select.value=picked;
+    }else{
+      select.innerHTML='<option value="">不支持思考强度</option>';
+      select.value='';
+    }
+    select.dataset.initialized='true';
     get('agentEffortHint').textContent=options.length?'可选 effort 随模型变化。':'当前索引没有此模型的 effort 选项，可在下方补充。';
   };
   const modelChoice=get('agentDefaultModelChoice'),modelInput=get('agentDefaultModel'),customModel=get('agentCustomModel');
   const refreshModelChoices=()=>{
     const models=[...root.querySelectorAll('[data-agent-model-id]')].map(input=>input.value.trim()).filter(Boolean);
-    const choices=agentDefaultModelOptions(config.capabilities || {},models,modelInput.value.trim(),modelChoice.value==='__custom__');
+    const choices=agentDefaultModelOptions(config.capabilities || {},models,modelInput.value.trim(),modelChoice.value==='__custom__',(config.program_default||{}).model||'');
     modelChoice.innerHTML=choices.options;customModel.hidden=!choices.showCustom;
   };
   modelChoice.onchange=()=>{
+    if (root.dataset) root.dataset.defaultTouched = 'true';
     customModel.hidden=modelChoice.value!=='__custom__';
     modelInput.value=customModel.hidden?modelChoice.value:'';
     refreshEfforts();
     if(!customModel.hidden)modelInput.focus();
   };
-  modelInput.oninput=refreshEfforts;
+  modelInput.oninput=()=>{ if (root.dataset) root.dataset.defaultTouched = 'true'; refreshEfforts(); };
+  get('agentDefaultEffort').onchange=()=>{ if (root.dataset) root.dataset.defaultTouched = 'true'; };
   get('agentModelRows').onchange=event=>{if(event.target.matches('[data-agent-model-id]'))refreshModelChoices();refreshEfforts();};
   refreshEfforts();
   const hostChanged=()=>{const host=config.hosts.find(h=>h.id===get('agentDesktopHost').value);get('agentMcpPath').disabled=!!host && host.kind==='claude';get('agentMcpPathHint').textContent=host && host.kind==='claude'?'此宿主通过 Claude 命令管理 MCP，无需指定保存位置。':'应用会保留其他 MCP 项目，并备份原文件。';};

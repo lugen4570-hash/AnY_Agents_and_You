@@ -192,8 +192,17 @@ document.addEventListener('keydown',e=>{
 });
 function fmtK(n){return n>=1e6?(n/1e6).toFixed(n%1e6?1:0)+'M':Math.round(n/1000)+'k'}
 function ctxTitle(x){
-  const c=x&&x.ctx;if(!c||!c.used)return '上下文：还没数据（回过一轮话后显示）';
-  return '上下文：'+fmtK(c.used)+(c.window?' / '+fmtK(c.window):'')+' tokens（'+c.time+' 那轮结束时）';
+  const c=x&&x.ctx;
+  if(!c||(!c.used&&!(c.ratio>0)))return '上下文：还没数据（回过一轮话后显示）';
+  if(c.used&&c.window){
+    const pct=Math.min(100,Math.round(c.used*100/c.window));
+    return '上下文：'+fmtK(c.used)+' / '+fmtK(c.window)+' tokens（'+pct+'% · '+c.time+'）';
+  }
+  if(c.ratio>0){
+    const pct=Math.min(100,Math.round(c.ratio*100));
+    return '上下文：'+pct+'%（'+c.time+' 那轮结束时）';
+  }
+  return '上下文：'+fmtK(c.used)+' tokens（'+c.time+' 那轮结束时）';
 }
 // ===== 参会者（不止 claude / codex）：颜色、首字母、胶囊 =====
 function agentMeta(id){return ((S&&S.agents)||CONTACTS||[]).find(a=>a.id===id)||null}

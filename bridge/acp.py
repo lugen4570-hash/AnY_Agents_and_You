@@ -379,7 +379,7 @@ class AcpProcess:
             res = self.request("session/prompt", {"sessionId": sid, "prompt": blocks}, timeout=total, on_note=on_note)
             if isinstance(res, dict):
                 extract_ctx_usage(res, ctx_res)
-            if room is not None and ctx_res.get("ctx_used") and hasattr(room, "note_ctx"):
+            if room is not None and (ctx_res.get("ctx_used") or ctx_res.get("ctx_ratio")) and hasattr(room, "note_ctx"):
                 room.note_ctx(self.pid, ctx_res)
             if not chunks and isinstance(res.get("text"), str):
                 chunks.append(res["text"])

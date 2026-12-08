@@ -412,7 +412,10 @@
           : name + ' · ' + t('composer.desktopManaged');
         return { disabled: false, label: textLabel, readonly: true, pending: false, target };
       }
-      const modelLabel = (mo.model || mo.observed?.model) ? (mo.label || mo.model || mo.observed.model) : t('composer.model');
+      const concreteLabel = (mo.label && mo.label !== '未获取模型索引')
+        ? mo.label
+        : (mo.effective_model || mo.default_model || mo.model || (mo.observed && mo.observed.model) || '');
+      const modelLabel = concreteLabel || t('composer.model');
       const pending = mo.apply_status === 'pending';
       return {
         disabled: false,
@@ -1560,7 +1563,7 @@
         ? 'API Key 直连已停用'
         : desktop
           ? (mo.observed && mo.observed.model ? '实际回报：' + mo.observed.model : t('composer.desktopManaged'))
-          : ((mo.model || mo.observed?.model) ? (mo.label || mo.model || mo.observed.model) : inheritModelText(mo));
+          : ((mo.label && mo.label !== '未获取模型索引') ? mo.label : inheritModelText(mo));
       const ctxDesc = typeof ctxTitle === 'function' ? ctxTitle(x) : '';
       const permBlocked = state.mode === 'work' && state.permissions && state.permissions[id] && state.permissions[id].work === false;
       const [activity, activityClass] = x.approval ? ['等你确认', 'is-approval']
@@ -1579,14 +1582,15 @@
     }).join('');
   }
 
-  // 继承项的具体文案：直接显示实际生效的模型 / 强度，不再用「跟随接入设置」占位
+  // 具体生效的模型 / 强度文案：直接显示实际生效值，不再用「跟随接入设置」占位
   function inheritModelText(mo) {
-    const v = (mo && (mo.default_model || (mo.observed && mo.observed.model) || mo.model)) || '';
-    return v || '跟随接入设置';
+    const v = (mo && (mo.model || mo.effective_model || mo.default_model || (mo.observed && mo.observed.model) || (mo.models && mo.models[0]))) || '';
+    if (!v) return '未获取模型索引';
+    return typeof modelOptionLabel === 'function' ? modelOptionLabel(mo, v) : v;
   }
   function inheritEffortText(mo) {
-    const e = (mo && (mo.default_effort || (mo.observed && mo.observed.effort) || mo.effort)) || '';
-    return e ? (EFFORT_LABELS[e] || e) : '跟随接入设置';
+    const e = (mo && (mo.effort || mo.effective_effort || mo.default_effort || (mo.observed && mo.observed.effort))) || '';
+    return e ? (EFFORT_LABELS[e] || e) : '';
   }
 
   // ---- Composer Bar + Model Popover ----
@@ -1683,21 +1687,24 @@
           + '<div class="pop-agent-foot"><span>' + esc(reported) + '</span>'
           + '<button type="button" data-pop-open="' + esc(id) + '">' + esc(t('composer.openFull')) + '</button></div></div>';
       }
-      const models = mo.models || [];
-      const curModel = mo.model || '';
+      const rawModels = Array.isArray(mo.models) ? mo.models : [];
+      const curModel = mo.model || mo.effective_model || mo.default_model || (mo.observed && mo.observed.model) || rawModels[0] || '';
+      const models = (curModel && !rawModels.includes(curModel)) ? [curModel, ...rawModels] : rawModels;
       const efforts = typeof modelEfforts === 'function' ? modelEfforts(mo, curModel) : (mo.efforts || []);
-      const curEffort = mo.effort || '';
-      const statusText = busy ? t('composer.busy') : (mo.apply_status === 'pending' ? t('composer.pending') : ((mo.model || mo.observed?.model) ? (mo.label || '') : ''));
-      const modelOptions = '<option value="">' + esc(inheritModelText(mo)) + '</option>'
-        + models.map(v => '<option value="' + esc(v) + '"' + (v === curModel ? ' selected' : '') + '>' + esc(modelOptionLabel(mo, v)) + '</option>').join('');
+      const rawEffort = mo.effort || mo.effective_effort || mo.default_effort || (mo.observed && mo.observed.effort) || '';
+      const curEffort = efforts.includes(rawEffort) ? rawEffort : (efforts.includes('medium') ? 'medium' : (efforts[0] || ''));
+      const statusText = busy ? t('composer.busy') : (mo.apply_status === 'pending' ? t('composer.pending') : ((mo.label && mo.label !== '未获取模型索引') ? mo.label : ''));
+      const modelOptions = models.length
+        ? models.map(v => '<option value="' + esc(v) + '"' + (v === curModel ? ' selected' : '') + '>' + esc(modelOptionLabel(mo, v)) + '</option>').join('')
+        : '<option value="" disabled selected>未获取到模型索引（点刷新）</option>';
       const effortOptions = efforts.length
-        ? '<label class="pop-agent-field"><span>' + esc(t('composer.effortField')) + '</span><select data-pop-effort="' + esc(id) + '"' + (busy ? ' disabled' : '') + '><option value="">' + esc(inheritEffortText(mo)) + '</option>'
+        ? '<label class="pop-agent-field"><span>' + esc(t('composer.effortField')) + '</span><select data-pop-effort="' + esc(id) + '"' + (busy ? ' disabled' : '') + '>'
           + efforts.map(e => '<option value="' + esc(e) + '"' + (e === curEffort ? ' selected' : '') + '>' + esc((EFFORT_LABELS[e] || e)) + '</option>').join('') + '</select></label>'
         : '';
       return '<div class="pop-agent-row" data-pop-ai="' + esc(id) + '">'
         + '<div class="pop-agent-top"><b>' + esc(name) + '</b><span class="pop-agent-status">' + esc(statusText) + '</span></div>'
         + '<div class="pop-agent-controls"><label class="pop-agent-field"><span>' + esc(t('composer.modelField')) + '</span><select data-pop-model="' + esc(id) + '"' + (busy ? ' disabled' : '') + '>' + modelOptions + '</select></label>' + effortOptions + '</div>'
-        + '<div class="pop-agent-foot"><button type="button" data-pop-open="' + esc(id) + '">' + esc(t('composer.openFull')) + '</button>'
+        + '<div class="pop-agent-foot"><button type="button" data-pop-refresh="' + esc(id) + '"' + (busy ? ' disabled' : '') + '>刷新索引</button><button type="button" data-pop-open="' + esc(id) + '">' + esc(t('composer.openFull')) + '</button>'
         + '<button type="button" class="pri" data-pop-save="' + esc(id) + '"' + (busy ? ' disabled' : '') + '>' + esc(t('composer.save')) + '</button></div></div>';
     }).join('');
 
@@ -2704,10 +2711,16 @@
       const meta = agents.find(a => a && a.id === id) || { label: id, color: '#888' };
       const info = ais[id] || {};
       const ctx = info.ctx || {};
-      const pct = ctx.used && ctx.window ? Math.min(100, Math.round(ctx.used * 100 / ctx.window)) : null;
+      const pct = (ctx.used && ctx.window)
+        ? Math.min(100, Math.round(ctx.used * 100 / ctx.window))
+        : (typeof ctx.ratio === 'number' && ctx.ratio > 0 ? Math.min(100, Math.round(ctx.ratio * 100)) : null);
+      const ctxBadge = pct != null
+        ? pct + '%'
+        : (ctx.used > 0 && typeof fmtK === 'function' ? fmtK(ctx.used) : '');
       const cls = ['hr-pill', running.has(id) ? 'is-run' : '', info.approval ? 'is-ap' : '', info.failure != null ? 'is-fail' : '', pct != null && pct >= 80 ? 'is-ctx-hi' : ''].filter(Boolean).join(' ');
-      const stateText = info.approval ? '待确认' : running.has(id) ? '运行中' : info.handed_off ? '终端' : (pct != null ? pct + '%' : '');
-      return '<button type="button" class="' + cls + '" data-header-ai="' + esc(id) + '" title="' + esc((meta.label || id) + (info.model?.label ? ' · ' + info.model.label : '')) + '"><span class="hr-dot" style="background:' + esc(meta.color || '#888') + '"></span><span>' + esc(meta.label || id) + '</span>' + (stateText ? '<small>' + esc(stateText) + '</small>' : '') + '</button>';
+      const stateText = info.approval ? '待确认' : running.has(id) ? '运行中' : info.handed_off ? '终端' : ctxBadge;
+      const ctxNote = typeof ctxTitle === 'function' ? ctxTitle(info) : '';
+      return '<button type="button" class="' + cls + '" data-header-ai="' + esc(id) + '" title="' + esc((meta.label || id) + (info.model?.label ? ' · ' + info.model.label : '') + (ctxNote ? ' · ' + ctxNote : '')) + '"><span class="hr-dot" style="background:' + esc(meta.color || '#888') + '"></span><span>' + esc(meta.label || id) + '</span>' + (stateText ? '<small>' + esc(stateText) + '</small>' : '') + '</button>';
     }).join('');
   }
 
@@ -2804,10 +2817,35 @@
       const effSel = composerPopover.querySelector('[data-pop-effort="' + aiId + '"]');
       if (!effSel || typeof modelEfforts !== 'function') return;
       const choices = modelEfforts(mo, sel.value);
-      effSel.innerHTML = '<option value="">' + esc(inheritEffortText(mo)) + '</option>' + choices.map(c => '<option value="' + esc(c) + '">' + esc(EFFORT_LABELS[c] || c) + '</option>').join('');
-      effSel.disabled = !choices.length;
+      if (choices.length) {
+        const picked = choices.includes(effSel.value) ? effSel.value : (choices.includes('medium') ? 'medium' : choices[0]);
+        effSel.innerHTML = choices.map(c => '<option value="' + esc(c) + '"' + (c === picked ? ' selected' : '') + '>' + esc(EFFORT_LABELS[c] || c) + '</option>').join('');
+        effSel.value = picked;
+        effSel.disabled = false;
+      } else {
+        effSel.innerHTML = '<option value="">不支持思考强度</option>';
+        effSel.value = '';
+        effSel.disabled = true;
+      }
     });
     composerPopover.addEventListener('click', async e => {
+      const refreshBtn = e.target.closest('[data-pop-refresh]');
+      if (refreshBtn && RID) {
+        const aiId = refreshBtn.dataset.popRefresh;
+        refreshBtn.disabled = true;
+        refreshBtn.textContent = '刷新中…';
+        try {
+          const [ok, j] = await post('/api/r/' + encodeURIComponent(RID) + '/models/refresh', { ai: aiId });
+          if (!ok) throw Error((j && j.error) || '刷新模型索引失败');
+          await loadState();
+          renderComposerModelPopover();
+        } catch (err) {
+          await notifyAlert((err && err.message) || '刷新模型索引失败', { title: '刷新失败' });
+          refreshBtn.disabled = false;
+          refreshBtn.textContent = '刷新索引';
+        }
+        return;
+      }
       const openBtn = e.target.closest('[data-pop-open]');
       if (openBtn) {
         closeComposerPopover();
