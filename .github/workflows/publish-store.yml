@@ -1,0 +1,158 @@
+name: Submit Microsoft Store MSIX
+
+on:
+  workflow_dispatch:
+    inputs:
+      windows_run:
+        description: Successful Build AnY (Windows) run ID containing the verified MSIX artifact
+        required: true
+        type: string
+      commit_submission:
+        description: Submit for certification after upload; otherwise keep the Partner Center submission as a draft
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: microsoft-store-9NZST5K4R2LT
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    environment: microsoft-store-publish
+    steps:
+      - name: Resolve the verified Windows build run
+        id: run
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID_INPUT: ${{ inputs.windows_run }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUN_ID_INPUT -notmatch '^\d+$') { throw 'windows_run must be a numeric GitHub Actions run ID.' }
+          $repo = '${{ github.repository }}'
+          $buildRun = gh api "repos/$repo/actions/runs/$env:RUN_ID_INPUT" | ConvertFrom-Json
+          if ($buildRun.name -ne 'Build AnY (Windows)') {
+            throw "Run $env:RUN_ID_INPUT is '$($buildRun.name)', not 'Build AnY (Windows)'."
+          }
+          if ($buildRun.conclusion -ne 'success') {
+            throw "Windows run $env:RUN_ID_INPUT is not successful (conclusion: $($buildRun.conclusion))."
+          }
+          $artifactResponse = gh api "repos/$repo/actions/runs/$env:RUN_ID_INPUT/artifacts" | ConvertFrom-Json
+          $artifact = @($artifactResponse.artifacts | Where-Object {
+            $_.name -match '^any-\d+\.\d+\.\d+-windows$' -and -not $_.expired
+          })
+          if ($artifact.Count -ne 1) {
+            throw "Expected exactly one unexpired Windows artifact in run $env:RUN_ID_INPUT, found $($artifact.Count)."
+          }
+          $version = [regex]::Match($artifact[0].name, '^any-(\d+\.\d+\.\d+)-windows$').Groups[1].Value
+          "head_sha=$($buildRun.head_sha)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "artifact=$($artifact[0].name)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.run.outputs.head_sha }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Download the verified Windows artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ steps.run.outputs.artifact }}
+          path: store-artifacts
+          run-id: ${{ inputs.windows_run }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verify MSIX contents and build provenance
+        id: verify
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = '${{ steps.run.outputs.version }}'
+          $msixName = "AnY-$version-win-x64.msix"
+          $msixPath = Join-Path 'store-artifacts' $msixName
+          $msix = Get-Item -LiteralPath $msixPath -ErrorAction Stop
+          $verificationOutput = python packaging/verify_msix.py $msix.FullName x64
+          if ($LASTEXITCODE -ne 0) { throw 'MSIX manifest and content verification failed.' }
+          $verification = ($verificationOutput | Out-String) | ConvertFrom-Json
+          if ([long]$verification.size -ne $msix.Length) { throw 'MSIX byte size changed after verification.' }
+          $sha = (Get-FileHash -LiteralPath $msix.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($sha -ne ([string]$verification.sha256).ToLowerInvariant()) { throw 'MSIX SHA-256 changed after verification.' }
+
+          $reportPath = Join-Path 'store-artifacts' "build-report-$version.json"
+          if (-not (Test-Path -LiteralPath $reportPath)) { throw "Missing build provenance report: $reportPath" }
+          $report = Get-Content -LiteralPath $reportPath -Raw | ConvertFrom-Json
+          if ($report.version -ne $version) { throw "Build report version mismatch: $($report.version) != $version" }
+          if ($report.source_commit -ne '${{ steps.run.outputs.head_sha }}') { throw 'Build report source commit does not match the selected Windows run.' }
+          if ($report.source_dirty -eq $true) { throw 'The selected Windows artifact was built from a dirty source tree.' }
+
+          $storeMeta = Get-Content -LiteralPath 'packaging/msix_store.json' -Raw | ConvertFrom-Json
+          if (-not ($storeMeta.storeId -match '^[A-Z0-9]{12}$')) { throw 'packaging/msix_store.json contains an invalid Store ID.' }
+          "msix=$($msix.FullName)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "sha256=$sha" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "size=$($msix.Length)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "store_id=$($storeMeta.storeId)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Install Microsoft Store Developer CLI
+        uses: microsoft/microsoft-store-apppublisher@cc9910a8d59f2eb55cbb83df0a3800cf3b5300e0 # v1.4
+
+      - name: Configure and validate Partner Center access
+        shell: pwsh
+        env:
+          PARTNER_CENTER_TENANT_ID: ${{ secrets.PARTNER_CENTER_TENANT_ID }}
+          PARTNER_CENTER_SELLER_ID: ${{ secrets.PARTNER_CENTER_SELLER_ID }}
+          PARTNER_CENTER_CLIENT_ID: ${{ secrets.PARTNER_CENTER_CLIENT_ID }}
+          PARTNER_CENTER_CLIENT_SECRET: ${{ secrets.PARTNER_CENTER_CLIENT_SECRET }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($name in @('PARTNER_CENTER_TENANT_ID', 'PARTNER_CENTER_SELLER_ID', 'PARTNER_CENTER_CLIENT_ID', 'PARTNER_CENTER_CLIENT_SECRET')) {
+            if (-not [Environment]::GetEnvironmentVariable($name)) { throw "Missing Partner Center secret or variable: $name" }
+          }
+          msstore reconfigure `
+            --tenantId $env:PARTNER_CENTER_TENANT_ID `
+            --sellerId $env:PARTNER_CENTER_SELLER_ID `
+            --clientId $env:PARTNER_CENTER_CLIENT_ID `
+            --clientSecret $env:PARTNER_CENTER_CLIENT_SECRET
+          if ($LASTEXITCODE -ne 0) { throw 'msstore credential configuration failed.' }
+          msstore apps get '${{ steps.verify.outputs.store_id }}'
+          if ($LASTEXITCODE -ne 0) { throw 'Partner Center authentication succeeded, but the AnY Store product could not be read.' }
+
+      - name: Upload the MSIX submission
+        shell: pwsh
+        env:
+          COMMIT_SUBMISSION: ${{ inputs.commit_submission }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $arguments = @(
+            '${{ steps.verify.outputs.msix }}',
+            '--appId', '${{ steps.verify.outputs.store_id }}',
+            '--uploadTimeout', '900'
+          )
+          if ($env:COMMIT_SUBMISSION -ne 'true') { $arguments += '--noCommit' }
+          msstore publish @arguments
+          if ($LASTEXITCODE -ne 0) { throw 'Microsoft Store submission upload failed.' }
+
+      - name: Record submission summary
+        if: success()
+        shell: pwsh
+        run: |
+          $mode = if ('${{ inputs.commit_submission }}' -eq 'true') { '已提交认证' } else { '仅保留 Partner Center 草稿' }
+          @(
+            '## Microsoft Store MSIX submission',
+            '',
+            "- Version: ${{ steps.run.outputs.version }}",
+            "- Windows run: ${{ inputs.windows_run }}",
+            "- Source commit: ${{ steps.run.outputs.head_sha }}",
+            "- MSIX bytes: ${{ steps.verify.outputs.size }}",
+            "- SHA-256: ``${{ steps.verify.outputs.sha256 }}``",
+            "- Mode: $mode"
+          ) | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding utf8

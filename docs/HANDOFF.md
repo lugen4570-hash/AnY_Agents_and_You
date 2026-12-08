@@ -1,5 +1,12 @@
 # AnY 交接摘要
 
+## Microsoft Store 自动提交管线准备（2026-12-07）
+
+- 用户已安装 Microsoft Store Developer CLI；本机实测 `msstore` 为 `0.4.4.3+4fa163e6db`，Azure CLI 为 `2.93.0`。公开商店页与微软直装链接可访问，但商店线上仍为 2.8.56，官网 EXE/macOS 为 2.8.58；Store 每次更新仍需新提交与认证，自动提交只能减少手工操作，不能消除审核滞后。
+- 新增 `.github/workflows/publish-store.yml`：手动输入成功的 `Build AnY (Windows)` run id，复用该 run 的 Windows artifact，不重新构建；核对 run 结论、artifact 名、源码提交、build report、`packaging/verify_msix.py`、文件大小与 SHA-256，再通过固定版本的 `microsoft-store-apppublisher`（v1.4）调用 `msstore publish`。默认 `commit_submission=false`，使用 `--noCommit` 只生成 Partner Center 草稿；熟悉后可改为直接提交认证。
+- `docs/MSIX_STORE.md` 补充 Entra 应用、Partner Center Manager 授权、GitHub `microsoft-store-publish` 环境 secrets 与每次提交步骤。公开 `msstore` 0.4.4 尚无 `--replacePackages`，工作流未使用；草稿包列表仍需人工核对。
+- 验证：YAML 解析通过，9 个步骤 PowerShell AST 解析通过；运行解析逻辑对真实成功 run `47629190776` 实测可解析出 `any-2.8.58-windows`、版本 2.8.58、源码 `6335896f4dade65b232a57555985f22df82b51be`。未做真实上传端到端验证，因为 Partner Center secrets 尚未配置；官网 Windows 主下载形态仍未改动，待直发 MSIX / Store 双轨决策。
+
 ## AnY 2.8.58 / CLI 2.8.49 · 个人设备接入（2026-12-06）
 
 - 复核 `0b723d3`、`2bda8b0`、`687ce85`。本地账号集成测试运行实际 Python 后台、Deno Edge Function 与 PGlite，使用测试邮件和身份服务。设备名额已满时可用原邮箱验证码与恢复密钥登录，旧会话被吊销，已登记主机冻结远程派活。Chrome 模拟手机通过主机确认个人设备、默认派活权限、受邀进房，以及云账号会话与主机授权独立撤销的测试。
