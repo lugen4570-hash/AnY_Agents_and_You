@@ -1,5 +1,5 @@
 {
   "app": "AnY-CLI",
-  "version": "2.8.50",
-  "notes": "跨端同步与终端体验大升级：端口 8765–8799 自动发现与回退；流式回复实时预览与全员 Markdown；独立置顶审批条与 1 秒实时倒计时；Esc 双按防误停与 /undo（含改动预览）、/recall（含草稿回填）、/wrapup 确认弹窗；新增 /diff、/retry、/archive、/delete、/trash、/claim、/unclaim、/note、/undone、/board-del、/kick、/perm、/attach、/reply、/copy、/find、/session-reset、/endpoint、/theme（浅/深/ANSI）、F1 帮助弹窗与 any doctor 环境诊断。"
+  "version": "2.8.51",
+  "notes": "所有 Agent 直接显示具体生效模型与思考强度并支持 /model <ai> refresh 自动拉取模型索引；全 Agent 上下文用量展示（兼容 Antigravity、Cursor、OpenCode、Qoder CLI、Gemini、ACP、HTTP 与成员连接端）；新增 any device config --ttl 设备连接有效期配置；新增 any rooms 多维筛选参数与 Ctrl+R 结构化筛选（p:项目 / @成员 / m:work / s:running / s:archived）。"
 }
