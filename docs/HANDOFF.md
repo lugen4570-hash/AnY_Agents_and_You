@@ -1,5 +1,34 @@
 # AnY 交接摘要
 
+## AnY 2.8.63 / CLI 2.8.54（含 2.8.61/2.8.62）· 统一双栏 Harness 接入、轻量配置、上下文窗口与 CLI 分享全平台发布（2026-12-09）
+
+- **范围与源码提交**：
+  - `94ab6b7`：
+    - **上下文窗口自定义与参考上限（方案 1A）**：`bridge/model_catalog.py` 按「CLI 实测 > 用户自定义（单模型 / Agent 默认）> 本地元数据 > 主流模型族参考上限」解析上下文窗口并附来源标记（`reported/custom/metadata/reference`）；`bridge/room.py` 的 `ctx_info()` 动态回填历史 `window=None` 记录；`bridge/registry.py`、`bridge/agent_settings.py` 支持 `context_window` 与 `model_context_windows`；桌面端（`static/harness-ui.js`、`static/app-meeting.js`）与 TUI（`bridge/terminal.py`）明确区分「参考上限」「自定义上限」及无上限柔和虚线环提示。
+    - **统一双栏「Harness 接入中心」**：`static/connections.js`、`static/harness-ui.css` 与 `static/harness-ui.js` 将联系人 `+`、设置 → Agent 管理、空房引导与 `/scan` 统一收口到同一双栏界面（顶部「↻ 一键扫描」+ 左栏桌面端 MCP/Bridge + 右栏 CLI 端/无 CLI 破冰 + 底部「＋ 自定义」折叠手动 CLI/ACP、其他设备 Harness、HTTP 服务），撤销原「本机/其他设备」「CLI/桌面端」前置选择墙；修复 `Qoder CLI` 重复映射与状态徽章拉宽样式。
+    - **轻量单页配置 + 详细高级参数**：`static/agent-settings.js` 重构为顶部一键检测/一键写入 MCP 主卡片 + 基础表单 + 默认收起的详细高级参数折叠区（备用命令、启动参数、模型目录与单模型上下文窗口、默认权限、已有会话与心跳/超时）。
+    - **CLI 同步**：`bridge/cli.py` 新增 `any agents` 子命令（`--scan` 按桌面端/CLI 端分组查看、`--verify` 一键验证、`--set-window` 设置上下文窗口、`--json`）。
+  - `8098923`（`2.8.61` / `CLI 2.8.52`）：发布 [v2.8.61-macos-electron](https://github.com/lugen4570-hash/AnY_Agents_and_You/releases/tag/v2.8.61-macos-electron)；Windows `2.8.61` 发布（[48243176900](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48243176900)）在上传阶段遇到 `HTTP 403`，期间主分支并发合入 `4938cda`（`2.8.62` / `CLI 2.8.53`，新增 CLI 外部联系人配置、创建会话与 `/contact-add`/`/share` 命令）与 `2cead0e`（`2.8.63` / `CLI 2.8.54`，处理无效分享地址异常），随后完整发布 `2.8.63` / `CLI 2.8.54` 覆盖全部渠道并同步官网（`9a6671c`）。
+- **跨平台构建、验证与 GitHub Release 状态（全平台齐全）**：
+  - **Windows（完整通过并发布）**：[Windows CI `48244031901`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48244031901) 通过静态检查、`run_all.py`（733 项测试全部通过）、CLI 独立 Python 烟测、Electron 窗口与安装保留数据验证及 MSIX 构建校验；[Windows 发布 `48245007968`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48245007968) 通过 `2.8.60 -> 2.8.63` 覆盖升级实测并发布 [v2.8.63-unsigned-windows](https://github.com/lugen4570-hash/AnY_Agents_and_You/releases/tag/v2.8.63-unsigned-windows)：
+    - `AnY-Setup-2.8.63.exe`：`155091228` 字节，SHA-256 `b3717f78118273bfd0569ae8572d2a6ef142f42c2e1e5a9896bb733b45e94770`
+    - `AnY-Desktop-2.8.63-win64.zip`：`173102650` 字节，SHA-256 `5a7a4117b8344a21e2befc9c320e2befb1a4b4ecddd7310c3e428c064c4fc980`
+    - `AnY-Portable-2.8.63.exe`：`13833277` 字节，SHA-256 `f7f7447ab407ef525ae1c95054ce60d38c117c2f909355d9cac9d2f266e751aa`
+    - `AnY-2.8.63-win64.zip`：`13586577` 字节，SHA-256 `30e4ac198f14bf59eeadc3efb2690e1d636b3e28ca1fa56109f274d9ba31e432`
+    - `AnY-Member-2.8.63.zip`：`379428` 字节，SHA-256 `2738756aea80c2fb621a78492dcb7b5bb6bcaf9df149bfcfbea10d94e9796557`
+  - **macOS 双架构（Apple Silicon 与 Intel 均已构建验证并发布）**：[macOS 构建 `48244039105`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48244039105) 双架构均完成 DMG 构建、校验、安装与 Electron 窗口冒烟，并通过 [macOS 发布 `48245013350`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48245013350) 发布 [v2.8.63-macos-electron](https://github.com/lugen4570-hash/AnY_Agents_and_You/releases/tag/v2.8.63-macos-electron)：
+    - `AnY-2.8.63-macOS-arm64.dmg`：`134350164` 字节，SHA-256 `47b72e72821fc8a0e5954482a5c27f70d66640607658898a39998b4cd9880c01`
+    - `AnY-2.8.63-macOS-arm64.zip`：`129644339` 字节，SHA-256 `3b5fb5b29843f5ac576e14797b4d9a2004c3cdd5851311aaef49a573e25f160c`
+    - `AnY-2.8.63-macOS-x86_64.dmg`：`142451034` 字节，SHA-256 `ed2054453974f6f4ec22aa267bdc6c2f87c31b282b6fb940b88b0d6991577069`
+    - `AnY-2.8.63-macOS-x86_64.zip`：`137744134` 字节，SHA-256 `76cece62be2c17c018e4e9345b90745025184b1f701baa8089f9abd25ad70546`
+    - `AnY-2.8.63-macOS-Python.zip`：`2258365` 字节，SHA-256 `f8967092a851e4c8a216bad37311b0e7439b49408a36bc6315e78f6b84228874`
+  - **CLI（`cli-v2.8.54` 四端全部通过）**：[CLI CI `48244030507`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48244030507) 中 `ubuntu-latest`（含 Docker 隔离干活）、`windows-latest`、`macos-15`（Apple Silicon）与 `macos-15-intel` 四端全部通过。
+- **官网同步与线上复核**：[Pages 部署与校验 `48245525318`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48245525318) 部署成功，本机直连官网复核全部通过：
+  - `https://lugen4570-hash.github.io/AnY_Agents_and_You/update.json`：`200`，`version = 2.8.63`，`size = 155091228`，SHA-256 `b3717f78118273bfd0569ae8572d2a6ef142f42c2e1e5a9896bb733b45e94770`，`macos_version = 2.8.63`，`macos_release = v2.8.63-macos-electron`；
+  - `https://lugen4570-hash.github.io/AnY_Agents_and_You/cli/current.json`：`200`，`version = 2.8.54`，`commit = 2cead0e6f29e4789cb991c3352cc24f59384ee48`，完整下载归档核对 `648012` 字节、SHA-256 `64d9536f078aa477eb8a00ea5a77fb075fef3a61904d0673b93665c117d9ea8a` 一致；
+  - 线上 `HEAD` 确认 `/downloads/AnY-Setup-2.8.63.exe`（`155091228`）、`/downloads/AnY-Portable-2.8.63.exe`（`13833277`）、`/downloads/AnY-macOS-arm64.dmg`（`134350164`）、`/downloads/AnY-macOS-x86_64.dmg`（`142451034`）、`/downloads/AnY-macOS-Python.zip`（`2258365`）均为 `200` 且与 GitHub Release 逐字节一致；`/index.html`、`/download.html`、`/support.html` 均已更新为 `2.8.63`。
+- **说明（Store 渠道）**：Windows MSIX 已在 `48244031901` 构建并校验通过，Microsoft Store 提审仍需在配置好 Partner Center secrets 后由 `publish-store.yml` 单独提交。
+
 ## AnY 2.8.60 / CLI 2.8.51 · 模型直显、全 Agent 上下文、交互精修与会话/项目筛选全平台发布（2026-12-08 ~ 2026-12-09）
 
 - **范围与源码提交**：
