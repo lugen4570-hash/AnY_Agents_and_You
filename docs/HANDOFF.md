@@ -1,5 +1,12 @@
 # AnY 交接摘要
 
+## AnY 2.8.63 / CLI 2.8.54 · 终端联系人、房间创建与分享（2026-12-09）
+
+- 发布源码为 `2cead0e6f29e4789cb991c3352cc24f59384ee48`。终端新增 `any contact add`、`any contact key`、`any room new`、`any room share` 和交互命令 `/contact-add`、`/share`。`any room new --share` 一次返回房间 ID 和访客链接。桌面、网页和 CLI 共用联系人、房间和邀请权限接口。[CLI 说明](CLI.md)
+- Windows 构建覆盖核心、Electron 桌面、安装版、便携版和成员连接端。正式未签名安装包通过 2.8.60 到 2.8.63 的覆盖安装、数据保留和启动检查。macOS Apple 芯片和 Intel 均通过 DMG 安装及窗口烟测。两个 Release 的构建报告与已发布附件大小和 SHA-256 一致。[Windows 构建](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48244031901) · [Windows 发布验证](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48245007968) · [Windows Release](https://github.com/lugen4570-hash/AnY_Agents_and_You/releases/tag/v2.8.63-unsigned-windows) · [macOS 构建](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48244039105) · [macOS Release](https://github.com/lugen4570-hash/AnY_Agents_and_You/releases/tag/v2.8.63-macos-electron)
+- CLI 在 Windows、Linux、macOS Apple 芯片和 Intel 均通过发布验证。本机通过新命令和交互终端专项测试，以及 18 项访客邀请、31 项联系人访问、41 项网页运行和 6 项 CLI 安装与官网测试。改动模块静态检查通过。全库 mypy 仍报告旧版本已有的类型错误。[CLI 四平台验证](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48244030507)
+- 官网下载已同步至 2.8.63 和 CLI 2.8.54。Pages 从线上下载 Windows 安装版、便携版、两个 macOS DMG 和 CLI 归档，核对文件大小和 SHA-256。本机另核对了 macOS Python 包和 CLI 归档的实际字节，并从官网在隔离目录安装 CLI 2.8.54，验证新增命令可调用。CLI 归档为 648012 字节，SHA-256 为 `64d9536f078aa477eb8a00ea5a77fb075fef3a61904d0673b93665c117d9ea8a`。[Pages 校验](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48246617474) · [官网下载](https://lugen4570-hash.github.io/AnY_Agents_and_You/download.html)
+
 ## AnY 2.8.63 / CLI 2.8.54（含 2.8.61/2.8.62）· 统一双栏 Harness 接入、轻量配置、上下文窗口与 CLI 分享全平台发布（2026-12-09）
 
 - **范围与源码提交**：
