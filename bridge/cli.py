@@ -35,6 +35,7 @@ def external_contact(label, kind):
 
 def _share_base(value):
     value = value.strip()
+    message = "请输入对方能访问的 AnY 地址，例如 https://any.example.com"
     try:
         url = urlsplit(value)
         port = url.port
@@ -43,9 +44,9 @@ def _share_base(value):
                 and url.path in ("", "/") and port != 0 and "\\" not in value
                 and not any(ch.isspace() or ord(ch) < 32 for ch in value)):
             return f"{url.scheme}://{url.netloc}"
-    except ValueError:
-        pass
-    raise CliError("请输入对方能访问的 AnY 地址，例如 https://any.example.com")
+    except ValueError as error:
+        raise CliError(message) from error
+    raise CliError(message)
 
 
 def share_options(call, base="", *, days=7, read_only=False, trigger=False):
