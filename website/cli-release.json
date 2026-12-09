@@ -1,5 +1,5 @@
 {
   "app": "AnY-CLI",
-  "version": "2.8.52",
-  "notes": "新增 any agents 子命令（支持 --scan 按桌面端/CLI端双分组查看本机 Harness、--verify 一键检测验证、--set-window 自定义上下文窗口上限）；TUI 右侧栏同步支持上下文参考上限与自定义上限标注。"
+  "version": "2.8.53",
+  "notes": "CLI 新增外部联系人、房间创建和分享命令；交互终端支持 /contact-add 和 /share。包含 Harness 配置面板与上下文用量改进。"
 }

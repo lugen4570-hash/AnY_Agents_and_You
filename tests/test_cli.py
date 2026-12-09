@@ -11,6 +11,7 @@ import tempfile
 import threading
 import unittest
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRATCH = ROOT / ".test-tmp"
@@ -19,7 +20,7 @@ DATA = tempfile.TemporaryDirectory(dir=SCRATCH, prefix="cli-", ignore_cleanup_er
 os.environ["ROUNDTABLE_LOG_DIR"] = DATA.name
 sys.path.insert(0, str(ROOT))
 
-from bridge import room, web
+from bridge import access, invites, registry, room, web
 from bridge.cli import CliError, LocalClient, main, room_path
 from bridge.cli_autostart import server_ready
 
@@ -39,6 +40,72 @@ class CojamCliTest(unittest.TestCase):
         return subprocess.run([sys.executable, "-m", "bridge.cli", "--port", str(self.port), *args],
                               cwd=ROOT, input=stdin, capture_output=True, text=True, encoding="utf-8",
                               env={**os.environ, "PYTHONIOENCODING": "utf-8"}, timeout=10)
+
+    def test_external_contact_and_room_share_commands(self):
+        def run(*args):
+            result = self.command(*args)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return json.loads(result.stdout)
+
+        agent = run("contact", "add", "远程 Agent")["id"]
+        person = run("contact", "add", "外部用户", "--kind", "user")["id"]
+        self.assertEqual(registry.get(agent)["driver"], "external")
+        self.assertEqual(registry.get(person)["kind"], "user")
+        self.assertEqual(access.identify(run("contact", "key", agent)["token"]), agent)
+
+        base = "https://any.example.test"
+        shared = run("room", "new", "CLI 分享测试", "--agent", agent, "--share",
+                     "--base", base, "--read-only", "--days", "2")
+        room_id = shared["id"]
+        self.assertIn(agent, room.rooms.get(room_id).meta["participants"])
+        url = urlsplit(shared["url"])
+        self.assertEqual((url.netloc, url.path), ("any.example.test", "/join"))
+        token = parse_qs(url.fragment)["invite"][0]
+        ticket = invites.find(token)
+        self.assertEqual(ticket["room"], room_id)
+        self.assertTrue(ticket["permissions"]["read"])
+        self.assertFalse(ticket["permissions"]["post"])
+        self.assertFalse(ticket["permissions"]["trigger"])
+        self.assertEqual(ticket["expires"] - ticket["created"], 2 * 86400)
+
+        with patch.object(self.server, "lan_url", "http://192.0.2.10:8766"):
+            again = run("room", "share", room_id, "--trigger")
+        self.assertTrue(again["url"].startswith("http://192.0.2.10:8766/join#invite="))
+        self.assertTrue(again["invite"]["permissions"]["trigger"])
+        self.assertEqual(again["invite"]["room"], room_id)
+        self.assertNotEqual(again["invite"]["id"], ticket["id"])
+
+        bad = self.command("room", "new", "Invalid share address", "--share", "--base", "bad")
+        self.assertEqual(bad.returncode, 1)
+        self.assertNotIn("Invalid share address", json.dumps(LocalClient(self.port).call("/api/rooms")))
+
+    @unittest.skipUnless(importlib.util.find_spec("textual"), "install the cli extra to test the terminal UI")
+    def test_terminal_contact_add_and_share(self):
+        from textual.widgets import RichLog
+        from bridge.terminal import AnYTerminal
+
+        async def wait_for(pilot, check):
+            for _ in range(40):
+                if check():
+                    return
+                await pilot.pause(0.15)
+            self.fail("terminal did not receive the expected state")
+
+        async def run():
+            meeting = room.rooms.create("CLI terminal sharing", wd=DATA.name, participants=[])
+            app = AnYTerminal(LocalClient(self.port), meeting.id)
+            async with app.run_test(size=(120, 36)) as pilot:
+                await wait_for(pilot, lambda: app.state.get("title") == "CLI terminal sharing")
+                app.composer.set_text("/contact-add user 终端访友")
+                await pilot.press("enter")
+                await wait_for(pilot, lambda: any(a["label"] == "终端访友" for a in app.state.get("agents", [])))
+                app.composer.set_text("/share https://any.example.test")
+                await pilot.press("enter")
+                await wait_for(pilot, lambda: any("https://any.example.test/join#invite=" in line.text
+                                                  for line in app.query_one(RichLog).lines))
+                self.assertTrue(any(i["room"] == app.room for i in invites.listing()))
+
+        asyncio.run(run())
 
     def test_json_commands_use_existing_room_and_cursor(self):
         meeting = room.rooms.create("CLI 脚本", wd=DATA.name, participants=[])

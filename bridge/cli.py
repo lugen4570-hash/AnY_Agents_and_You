@@ -7,8 +7,9 @@ import json
 import os
 import sys
 from http.cookies import CookieError, SimpleCookie
+from secrets import token_hex
 from threading import Lock
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from .version import CLI_VERSION, VERSION
 
@@ -21,6 +22,105 @@ class CliError(Exception):
 
 def room_path(room, action):
     return f"/api/r/{quote(room, safe='')}/{action}"
+
+
+def external_contact(label, kind):
+    label = label.strip()
+    if not label:
+        raise CliError("请填写联系人名称")
+    prefix = "person" if kind == "user" else "harness"
+    return {"id": f"{prefix}-{token_hex(8)}", "label": label, "kind": kind,
+            "driver": "external", "enabled": True}
+
+
+def _share_base(value):
+    value = value.strip()
+    try:
+        url = urlsplit(value)
+        port = url.port
+        if (url.scheme in ("http", "https") and url.hostname
+                and url.username is None and not url.query and not url.fragment
+                and url.path in ("", "/") and port != 0 and "\\" not in value
+                and not any(ch.isspace() or ord(ch) < 32 for ch in value)):
+            return f"{url.scheme}://{url.netloc}"
+    except ValueError:
+        pass
+    raise CliError("请输入对方能访问的 AnY 地址，例如 https://any.example.com")
+
+
+def share_options(call, base="", *, days=7, read_only=False, trigger=False):
+    if not 1 <= days <= 30:
+        raise CliError("邀请有效期必须为 1 到 30 天")
+    if base:
+        base = _share_base(base)
+    else:
+        info = call("/api/server/info")
+        addresses = [info.get(key) for key in ("tailscale_serve_url", "tailscale_url", "lan_url")]
+        https = next((url for url in addresses if url and url.startswith("https://")), "")
+        base = _share_base(https or info.get("lan_url") or info.get("tailscale_url") or "")
+    return {"base": base, "expires_days": days,
+            "permissions": {"read": True, "post": not read_only, "trigger": trigger}}
+
+
+def share_room(call, room, options):
+    result = call("/api/invites", {"room": room, **options})
+    if not result.get("url"):
+        raise CliError("后台未返回可用的邀请链接")
+    return {"id": room, "url": result["url"], "invite": result.get("invite"), "expires": result.get("expires")}
+
+
+def _add_collaboration_commands(commands):
+    contact = commands.add_parser("contact", help="添加外部联系人或生成接入密钥")
+    contact_actions = contact.add_subparsers(dest="contact_action", required=True)
+    add = contact_actions.add_parser("add", help="添加其他设备上的 Agent 或其他用户")
+    add.add_argument("label", help="联系人名称")
+    add.add_argument("--kind", choices=("agent", "user"), default="agent", help="联系人类型（默认 agent）")
+    key = contact_actions.add_parser("key", help="生成接入密钥，替换此前生成的联系人密钥")
+    key.add_argument("id", help="联系人 ID")
+
+    room = commands.add_parser("room", help="新建会话或生成分享链接")
+    room_actions = room.add_subparsers(dest="room_action", required=True)
+    new = room_actions.add_parser("new", help="新建会话，可同时生成邀请链接")
+    new.add_argument("title", help="会话名称")
+    location = new.add_mutually_exclusive_group()
+    location.add_argument("--project", help="已有项目 ID")
+    location.add_argument("--workdir", help="独立会话的工作文件夹")
+    new.add_argument("--agent", action="append", default=[], help="加入已启用的联系人 ID，可重复")
+    new.add_argument("--share", action="store_true", help="建好后生成访客邀请链接")
+    share = room_actions.add_parser("share", help="为已有会话生成访客邀请链接")
+    share.add_argument("room", help="会话 ID")
+    for action in (new, share):
+        action.add_argument("--base", default="", help="对方能访问的 AnY 地址，默认使用后台公布的地址")
+        action.add_argument("--days", type=int, help="邀请有效期（1 到 30 天，默认 7 天）")
+        permissions = action.add_mutually_exclusive_group()
+        permissions.add_argument("--read-only", action="store_true", help="访客只读")
+        permissions.add_argument("--trigger", action="store_true", help="允许访客发言并唤起 AI")
+
+
+def _run_room_command(call, args):
+    sharing_existing = args.room_action == "share"
+    options = None
+    if sharing_existing or args.share:
+        options = share_options(call, args.base, days=7 if args.days is None else args.days,
+                                read_only=args.read_only, trigger=args.trigger)
+    elif args.base or args.days is not None or args.read_only or args.trigger:
+        raise CliError("新建会话时需加 --share 才能设置邀请选项")
+    if sharing_existing:
+        return share_room(call, args.room, options)
+
+    data = {"title": args.title, "participants": args.agent}
+    if args.project:
+        data["project"] = args.project
+    if args.workdir:
+        data["workdir"] = os.path.abspath(os.path.expanduser(args.workdir))
+    created = call("/api/rooms/new", data)
+    if options is None:
+        return created
+    room = created["id"]
+    try:
+        return share_room(call, room, options)
+    except CliError as error:
+        raise CliError(f"已创建会话 {room}，生成分享链接失败。可用 any room share {room} 重试。{error}") from error
 
 
 class LocalClient:
@@ -483,6 +583,7 @@ def main(argv=None):
                         help="本机后台端口（默认 8765 或 ROUNDTABLE_PORT）")
     commands = parser.add_subparsers(dest="command")
     _add_device_commands(commands)
+    _add_collaboration_commands(commands)
     commands.add_parser("member", help="连接到远程 AnY 主机，可使用 --mount 挂载多个 Agent")
     meeting = commands.add_parser("open", help="打开终端界面，可指定会话")
     meeting.add_argument("room", nargs="?", help="会话 ID")
@@ -552,7 +653,7 @@ def main(argv=None):
             from .cli_account import run_account
 
             return run_account(client, args)
-        if args.command in ("device", "rooms", "messages", "send", "agents"):
+        if args.command in ("device", "rooms", "messages", "send", "agents", "contact", "room"):
             from .cli_autostart import discover_port, server_ready
             if not server_ready(client.port):
                 state, found_port = discover_port(client.port)
@@ -560,6 +661,15 @@ def main(argv=None):
                     client.port = found_port
         if args.command == "device":
             result = _run_device(client, args)
+        elif args.command == "contact":
+            if args.contact_action == "key":
+                result = client.call("/api/contacts/key", {"id": args.id})
+            else:
+                spec = external_contact(args.label, args.kind)
+                client.call("/api/agents/add", {"spec": spec})
+                result = {"ok": True, "id": spec["id"], "label": spec["label"], "kind": spec["kind"]}
+        elif args.command == "room":
+            result = _run_room_command(client.call, args)
         elif args.command == "agents":
             result = _run_agents(client, args)
             if result is None:

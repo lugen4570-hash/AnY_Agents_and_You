@@ -48,6 +48,9 @@ jobs:
           python tests/test_cli_updater.py
           python tests/test_cli_installer_and_website.py
           python tests/test_cli_account.py
+      - name: Verify contact and room sharing commands against the local backend
+        working-directory: tests
+        run: python -m unittest test_cli.CojamCliTest.test_external_contact_and_room_share_commands
       - name: Verify fresh CLI bootstrap and any --help
         run: python packaging/smoke_cli_install.py
       - name: Verify isolated Agent work in Docker

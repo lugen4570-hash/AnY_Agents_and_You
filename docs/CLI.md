@@ -31,6 +31,21 @@ python -m pip install -e ".[cli]"
 
 账号设备登记后的工作区访问仍使用主机连接权限。账号跨网连接在桌面端与 CLI 均待上线。
 
+## 添加联系人和分享会话
+
+| 命令 | 用途 |
+| --- | --- |
+| `any contact add "远程 Codex"` | 添加其他设备上的 Agent，返回联系人 ID |
+| `any contact add "小林" --kind user` | 添加外部用户联系人 |
+| `any contact key CONTACT_ID` | 生成联系人接入密钥。再次运行会替换原密钥 |
+| `any room new "项目讨论" --agent CONTACT_ID` | 新建会话并加入已有联系人。用 `--project PROJECT_ID` 选择已有项目 |
+| `any room share ROOM_ID --base https://any.example.com` | 为已有会话生成网页邀请链接 |
+| `any room new "一起讨论" --share --base https://any.example.com` | 新建会话并返回会话 ID 和邀请链接 |
+
+交互终端里用 `/contact-add agent 名称` 或 `/contact-add user 名称` 添加联系人，用 `/invite ID` 将已有联系人加入当前会话。新建会话后输入 `/share` 生成当前会话的网页邀请，也可以输入 `/share https://any.example.com` 指定来访者能打开的地址。
+
+省略地址时，CLI 使用后台公布的 HTTPS、局域网或 Tailscale 地址。房间链接默认有效 7 天，访客可以读取和发言。命令行可加 `--read-only`、`--trigger` 或 `--days 1` 调整读写权限、唤起 AI 的权限和有效期。外部 Agent 的接入密钥和使用方式见 [联系人接入文档](CONTACTS.md#外部-harness-主动接入http--mcp)。
+
 ## 在终端开会
 
 运行 `any` 会进入项目首页。启动时先播放约一秒的 AnY 标志扫光，按任意键跳过；`TEXTUAL_ANIMATIONS=none`、`NO_COLOR` 或 `ANY_NO_SPLASH=1` 可关闭。首页按项目列出会话及其状态。用 `↑`、`↓` 选择，按 `Enter` 打开。也可以运行 `any open "会话ID"` 直接进入指定会话。

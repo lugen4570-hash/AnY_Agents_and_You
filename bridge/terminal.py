@@ -24,7 +24,7 @@ from textual.widgets import Button, Input, Label, OptionList, RichLog, Select, S
 from textual.widgets.option_list import Option
 
 from . import cli_updater
-from .cli import CliError, room_path
+from .cli import CliError, external_contact, room_path, share_options, share_room
 from .terminal_account import ACCOUNT_LABELS, AccountScreen, account_label, account_state
 from .terminal_brand import (
     AGENT_FALLBACKS, CORAL, GOLD, INK, MINT, MUTED_TEXT,
@@ -1749,6 +1749,14 @@ class AnYTerminal(App):
         if command == "agents":
             self.submit("/api/agents", None, draft=event.text)
             return
+        if command == "contact-add":
+            parts = argument.split(maxsplit=1)
+            if len(parts) != 2 or parts[0] not in ("agent", "user"):
+                self.notify("用法 /contact-add agent 名称 或 /contact-add user 名称", severity="warning")
+                return
+            spec = external_contact(parts[1], parts[0])
+            self.submit("/api/agents/add", {"spec": spec}, draft=event.text)
+            return
         if command == "scan":
             self.submit("/api/discovery/scan", {}, draft=event.text)
             return
@@ -1776,6 +1784,9 @@ class AnYTerminal(App):
             return
         if not self.room:
             self.notify("请先选择或创建会话。", severity="warning")
+            return
+        if command == "share":
+            self.submit("/api/invites", {"room": self.room, "base": argument}, draft=event.text)
             return
         if command in ("debate", "debate-continue"):
             self.open_debate(argument, resume=command == "debate-continue")
@@ -2475,6 +2486,9 @@ class AnYTerminal(App):
         try:
             if path == "/api/discovery/connect":
                 result = await self.connect_harness(data)
+            elif path == "/api/invites":
+                options = await asyncio.to_thread(share_options, self.client.call, data["base"])
+                result = await asyncio.to_thread(share_room, self.client.call, data["room"], options)
             else:
                 result = await self.request(path, data)
             if clear_pending_send and room == self.room:
@@ -2504,6 +2518,19 @@ class AnYTerminal(App):
             elif path == "/api/agents":
                 self.write("\n".join(f"{a['id']}  ·  {a['label']}  ·  {'启用' if a['enabled'] else '未启用'}"
                                      for a in result["agents"]) or "没有已配置的联系人。", "cyan")
+            elif path == "/api/agents/add":
+                contact = data["spec"]["id"]
+                self.write(f"已添加联系人 {contact}\n用 /invite {contact} 加入会话。", "cyan")
+                if self.room:
+                    selected = self.room
+                    state = await self.request(room_path(selected, "state"))
+                    if self.room == selected:
+                        self.render_state(state)
+            elif path == "/api/invites":
+                if room == self.room:
+                    self.write(f"邀请链接（有效期 7 天）\n{result['url']}", "cyan")
+                else:
+                    self.notify(result["url"], title=f"会话 {room} 的邀请链接", markup=False, timeout=45)
             elif path == "/api/discovery/scan":
                 lines = []
                 self.discovered = {}
