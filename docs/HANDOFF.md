@@ -1,12 +1,5 @@
 # AnY 交接摘要
 
-## AnY 2.8.63 / CLI 2.8.54 · 终端联系人、房间创建与分享（2026-12-09）
-
-- 发布源码为 `2cead0e6f29e4789cb991c3352cc24f59384ee48`。终端新增 `any contact add`、`any contact key`、`any room new`、`any room share` 和交互命令 `/contact-add`、`/share`。`any room new --share` 一次返回房间 ID 和访客链接。桌面、网页和 CLI 共用联系人、房间和邀请权限接口。[CLI 说明](CLI.md)
-- Windows 构建覆盖核心、Electron 桌面、安装版、便携版和成员连接端。正式未签名安装包通过 2.8.60 到 2.8.63 的覆盖安装、数据保留和启动检查。macOS Apple 芯片和 Intel 均通过 DMG 安装及窗口烟测。两个 Release 的构建报告与已发布附件大小和 SHA-256 一致。[Windows 构建](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48244031901) · [Windows 发布验证](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48245007968) · [Windows Release](https://github.com/lugen4570-hash/AnY_Agents_and_You/releases/tag/v2.8.63-unsigned-windows) · [macOS 构建](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48244039105) · [macOS Release](https://github.com/lugen4570-hash/AnY_Agents_and_You/releases/tag/v2.8.63-macos-electron)
-- CLI 在 Windows、Linux、macOS Apple 芯片和 Intel 均通过发布验证。本机通过新命令和交互终端专项测试，以及 18 项访客邀请、31 项联系人访问、41 项网页运行和 6 项 CLI 安装与官网测试。改动模块静态检查通过。全库 mypy 仍报告旧版本已有的类型错误。[CLI 四平台验证](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48244030507)
-- 官网下载已同步至 2.8.63 和 CLI 2.8.54。Pages 从线上下载 Windows 安装版、便携版、两个 macOS DMG 和 CLI 归档，核对文件大小和 SHA-256。本机另核对了 macOS Python 包和 CLI 归档的实际字节，并从官网在隔离目录安装 CLI 2.8.54，验证新增命令可调用。CLI 归档为 648012 字节，SHA-256 为 `64d9536f078aa477eb8a00ea5a77fb075fef3a61904d0673b93665c117d9ea8a`。[Pages 校验](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48246617474) · [官网下载](https://lugen4570-hash.github.io/AnY_Agents_and_You/download.html)
-
 ## AnY 2.8.63 / CLI 2.8.54（含 2.8.61/2.8.62）· 统一双栏 Harness 接入、轻量配置、上下文窗口与 CLI 分享全平台发布（2026-12-09）
 
 - **范围与源码提交**：
@@ -30,10 +23,11 @@
     - `AnY-2.8.63-macOS-x86_64.zip`：`137744134` 字节，SHA-256 `76cece62be2c17c018e4e9345b90745025184b1f701baa8089f9abd25ad70546`
     - `AnY-2.8.63-macOS-Python.zip`：`2258365` 字节，SHA-256 `f8967092a851e4c8a216bad37311b0e7439b49408a36bc6315e78f6b84228874`
   - **CLI（`cli-v2.8.54` 四端全部通过）**：[CLI CI `48244030507`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48244030507) 中 `ubuntu-latest`（含 Docker 隔离干活）、`windows-latest`、`macos-15`（Apple Silicon）与 `macos-15-intel` 四端全部通过。
-- **官网同步与线上复核**：[Pages 部署与校验 `48245525318`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48245525318) 部署成功，本机直连官网复核全部通过：
+- 本机通过新增 CLI 命令和交互终端专项测试、18 项访客邀请、31 项联系人访问、41 项网页运行及 6 项 CLI 安装与官网测试。改动模块通过静态检查，全库 mypy 仍报告旧版本已有的类型错误。[CLI 用法](CLI.md)
+- **官网同步与线上复核**：[Pages 部署 `48245525318`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48245525318) 与 [全量下载校验 `48246617474`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48246617474) 均已通过。
   - `https://lugen4570-hash.github.io/AnY_Agents_and_You/update.json`：`200`，`version = 2.8.63`，`size = 155091228`，SHA-256 `b3717f78118273bfd0569ae8572d2a6ef142f42c2e1e5a9896bb733b45e94770`，`macos_version = 2.8.63`，`macos_release = v2.8.63-macos-electron`；
   - `https://lugen4570-hash.github.io/AnY_Agents_and_You/cli/current.json`：`200`，`version = 2.8.54`，`commit = 2cead0e6f29e4789cb991c3352cc24f59384ee48`，完整下载归档核对 `648012` 字节、SHA-256 `64d9536f078aa477eb8a00ea5a77fb075fef3a61904d0673b93665c117d9ea8a` 一致；
-  - 线上 `HEAD` 确认 `/downloads/AnY-Setup-2.8.63.exe`（`155091228`）、`/downloads/AnY-Portable-2.8.63.exe`（`13833277`）、`/downloads/AnY-macOS-arm64.dmg`（`134350164`）、`/downloads/AnY-macOS-x86_64.dmg`（`142451034`）、`/downloads/AnY-macOS-Python.zip`（`2258365`）均为 `200` 且与 GitHub Release 逐字节一致；`/index.html`、`/download.html`、`/support.html` 均已更新为 `2.8.63`。
+  - 线上 `HEAD` 确认 `/downloads/AnY-Setup-2.8.63.exe`（`155091228`）、`/downloads/AnY-Portable-2.8.63.exe`（`13833277`）、`/downloads/AnY-macOS-arm64.dmg`（`134350164`）、`/downloads/AnY-macOS-x86_64.dmg`（`142451034`）、`/downloads/AnY-macOS-Python.zip`（`2258365`）均为 `200`，大小与 GitHub Release 一致。Pages 从官网下载 Windows 安装版、便携版、两个 macOS DMG 和 CLI 归档，逐个核对完整 SHA-256。本机另外完整下载并核对 macOS Python 包，也用官网归档在隔离目录安装了 CLI 2.8.54 并验证新增命令入口。官网首页、下载页和支持页均已更新至 2.8.63。
 - **说明（Store 渠道）**：Windows MSIX 已在 `48244031901` 构建并校验通过，Microsoft Store 提审仍需在配置好 Partner Center secrets 后由 `publish-store.yml` 单独提交。
 
 ## AnY 2.8.60 / CLI 2.8.51 · 模型直显、全 Agent 上下文、交互精修与会话/项目筛选全平台发布（2026-12-08 ~ 2026-12-09）
