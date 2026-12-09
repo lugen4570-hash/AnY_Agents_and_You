@@ -238,22 +238,36 @@ assert.doesNotMatch(fallback.options,/由程序决定/);
 const fs=require('fs'),vm=require('vm'),assert=require('assert/strict');
 const ctx=vm.createContext({esc:String,AG_DRV:{cli:'CLI'},PERM_LABELS:{read:'Read',post:'Post',trigger:'Trigger',board:'Board',files:'Files',work:'Work'}});
 vm.runInContext(fs.readFileSync('static/agent-settings.js','utf8'),ctx);
-const v={label:'Agent',bin:['my agent.exe'],args:{new:['-p','{prompt}']},prompt:'arg',context:'full',models:['reasoning'],efforts:['low','high'],model_efforts:{},default:['reasoning','high'],desktop:{host:'cursor',mcp_path:'C:/mcp.json',path:'C:/Cursor.exe'},default_join:null,default_permissions:{}};
-const input=value=>({value}),boxes={agentLabel:input(v.label),agentDesktopPath:input(v.desktop.path),agentDesktopHost:input(v.desktop.host),agentMcpPath:input(v.desktop.mcp_path),agentDefaultModel:input('reasoning'),agentDefaultEffort:input('high'),agentDefaultJoin:input('auto'),agentPrompt:input('arg'),agentContext:input('full')};
+const v={label:'Agent',bin:['my agent.exe'],args:{new:['-p','{prompt}']},prompt:'arg',context:'full',models:['reasoning'],efforts:['low','high'],model_efforts:{},context_window:null,model_context_windows:{},default:['reasoning','high'],desktop:{host:'cursor',mcp_path:'C:/mcp.json',path:'C:/Cursor.exe'},default_join:null,default_permissions:{}};
+const input=value=>({value}),boxes={agentLabel:input(v.label),agentDesktopPath:input(v.desktop.path),agentDesktopHost:input(v.desktop.host),agentMcpPath:input(v.desktop.mcp_path),agentDefaultModel:input('reasoning'),agentDefaultEffort:input('high'),agentDefaultJoin:input('auto'),agentPrompt:input('arg'),agentContext:input('full'),agentContextWindow:input('')};
 const permissions=Object.keys(ctx.PERM_LABELS).map((key,i)=>({dataset:{agentDefaultPermission:key},checked:i<3}));
-const modelRow={querySelector:()=>input('reasoning'),querySelectorAll:()=>['low','high'].map(level=>({dataset:{agentModelEffort:level}}))};
+const modelRow={querySelector:sel=>sel==='[data-agent-model-ctx]'?input(''):input('reasoning'),querySelectorAll:()=>['low','high'].map(level=>({dataset:{agentModelEffort:level}}))};
 const lists=[['bin',v.bin],['arg-new',v.args.new]].map(([key,values])=>({dataset:{agentList:key},querySelectorAll:()=>values.map(input)}));
 const root={querySelector:id=>boxes[id.slice(1)],querySelectorAll:selector=>selector==='[data-agent-list]'?lists:selector==='[data-agent-default-permission]'?permissions:selector==='.agent-model-row'?[modelRow]:[]};
 const config={values:v,driver:'cli',connection:{},capabilities:{},hosts:[]};
 assert.deepEqual(JSON.parse(JSON.stringify(ctx.collectAgentSettings(root,config))),{});
-boxes.agentLabel.value='Renamed';boxes.agentDefaultEffort.value='low';permissions[5].checked=true;boxes.agentDefaultJoin.value='yes';
+boxes.agentLabel.value='Renamed';boxes.agentDefaultEffort.value='low';boxes.agentContextWindow.value='1M';permissions[5].checked=true;boxes.agentDefaultJoin.value='yes';
 const changes=JSON.parse(JSON.stringify(ctx.collectAgentSettings(root,config)));
-assert.equal(changes.label,'Renamed');assert.deepEqual(changes.default,['reasoning','low']);assert.equal(changes.default_join,true);assert.equal(changes.default_permissions.work,true);assert.equal(changes.driver,undefined);assert.equal(changes.model_efforts,undefined);
+assert.equal(changes.label,'Renamed');assert.deepEqual(changes.default,['reasoning','low']);assert.equal(changes.context_window,1000000);assert.equal(changes.default_join,true);assert.equal(changes.default_permissions.work,true);assert.equal(changes.driver,undefined);assert.equal(changes.model_efforts,undefined);
 const html=ctx.agentSettingsMarkup(config);
-assert.match(html,/data-agent-panel="cli"/);assert.match(html,/data-agent-panel="desktop"/);assert.match(html,/data-agent-panel="joining"/);assert.doesNotMatch(html,/<textarea|调用参数（JSON/);
+assert.match(html,/id="agentQuickVerify"/);assert.match(html,/id="agentContextWindow"/);assert.match(html,/id="agentAdvancedDetails"/);assert.match(html,/data-agent-list="bin"/);assert.doesNotMatch(html,/<textarea|调用参数（JSON/);
 '''
         result = subprocess.run(['node','-e',script],cwd=Path(__file__).resolve().parents[1],capture_output=True,text=True,timeout=20)
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+
+    def test_context_window_validation_and_persistence(self):
+        cfg = agent_settings.view('claude')
+        saved = agent_settings.save(
+            'claude',
+            {'context_window': '1M', 'model_context_windows': {'claude-opus-5': '200k'}},
+            cfg['revision'],
+        )
+        self.assertEqual(saved['values']['context_window'], 1000000)
+        self.assertEqual(saved['values']['model_context_windows'], {'claude-opus-5': 200000})
+        cleared = agent_settings.save('claude', {'context_window': ''}, saved['revision'])
+        self.assertIsNone(cleared['values']['context_window'])
+        with self.assertRaises(ValueError):
+            agent_settings.save('claude', {'context_window': 'not-a-number'}, cleared['revision'])
 
 
 if __name__ == '__main__':

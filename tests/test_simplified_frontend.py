@@ -13,20 +13,34 @@ class SimplifiedFrontend(unittest.TestCase):
         result = subprocess.run(['node', '-e', script], cwd=ROOT, capture_output=True, text=True, timeout=20)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_contact_opens_summary_and_advanced_requires_explicit_action(self):
+    def test_contact_opens_lightweight_config_with_collapsed_advanced_details(self):
         self.run_node(r'''
 const fs=require('fs'),vm=require('vm'),assert=require('assert/strict');
 const source=fs.readFileSync('static/agent-settings.js','utf8');
-const code=source.slice(source.indexOf('async function openAgentSettings('),source.indexOf('async function openAgentAdvancedSettings('));
-let html='',advanced=null;const elements={};
-const node=id=>elements[id]||=( {value:'My AI',querySelector:sel=>node(sel.slice(1))} );
-const ctx=vm.createContext({agentSettingsSequence:0,document:{body:{classList:{remove(){}}},getElementById:id=>html.includes('id="'+id+'"')?node(id):null},
- stopConnectionWizard(){},showModal:value=>html=value,connectionGet:async()=>[true,{id:'demo',driver:'cli',values:{label:'My AI'},connection:{label:'程序可启动'}}],
- esc:String,agentInput:()=>'<input id="agentSummaryName">',hideModal(){},openAgentAdvancedSettings:id=>advanced=id});
-vm.runInContext(code,ctx);
-(async()=>{await ctx.openAgentSettings('demo');assert.match(html,/id="agentSummary"/);assert.equal((html.match(/<input/g)||[]).length,1);
- assert.doesNotMatch(html,/data-agent-tab|data-agent-list|MCP|启动参数|协议类型/);
- assert.equal(advanced,null);node('agentSummaryAdvanced').onclick();assert.equal(advanced,'demo');
+let html='';const elements={};
+const node=id=>elements[id]||=({id,value:'My AI',dataset:{},checked:false,disabled:false,hidden:false,open:false,
+  classList:{add(){},remove(){}},addEventListener(){},
+  querySelector:sel=>node(sel.slice(1)),querySelectorAll:()=>[]});
+const ctx=vm.createContext({agentSettingsSequence:0,AG_DRV:{cli:'CLI'},PERM_LABELS:{read:'Read',post:'Post',trigger:'Trigger',board:'Board',files:'Files',work:'Work'},
+  window:{addEventListener(){}},ROOMS:[],
+  document:{body:{classList:{remove(){}}},getElementById:id=>html.includes('id="'+id+'"')?node(id):null},
+  stopConnectionWizard(){},showModal:value=>html=value,connectionGet:async()=>[true,{id:'demo',driver:'cli',enabled:true,
+    values:{label:'My AI',bin:['demo.exe'],args:{},models:[],efforts:[],model_efforts:{},context_window:null,model_context_windows:{},default:['',''],desktop:{},default_join:null,default_permissions:{}},
+    capabilities:{models:['m1'],efforts_by_model:{m1:['medium']}},program_default:{model:'m1',effort:'medium'},
+    connection:{state:'unchecked',label:'尚未验证'},hosts:[]}],
+  pollRooms:async()=>{},refreshContacts:async()=>{},
+  esc:String,hideModal(){}});
+vm.runInContext(source,ctx);
+(async()=>{
+  await ctx.openAgentSettings('demo','cli');
+  assert.match(html,/id="agentSettings"/);
+  assert.match(html,/id="agentQuickVerify"/);
+  assert.match(html,/id="agentAssignRoom"/);
+  assert.match(html,/id="agentContextWindow"/);
+  assert.match(html,/<details id="agentAdvancedDetails" class="hc-advanced">/);
+  assert.doesNotMatch(html,/<details id="agentAdvancedDetails" class="hc-advanced" open>/);
+  await ctx.openAgentAdvancedSettings('demo','cli');
+  assert.match(html,/<details id="agentAdvancedDetails" class="hc-advanced" open>/);
 })().catch(e=>{console.error(e);process.exitCode=1});
 ''')
 
@@ -177,6 +191,7 @@ const ctx=vm.createContext({
     if(url==='/api/server/info')return {ok:true,json:async()=>({app:'AI Bridge',version:'2.8.55',api_revision:3,lan_url:'http://192.168.1.5:8766'})};
     if(url==='/api/rooms')return {ok:true,json:async()=>({projects,rooms})};
     if(url==='/api/trash')return {ok:true,json:async()=>({trash:[]})};
+    if(url==='/api/discovery')return {ok:true,json:async()=>({detected:[{id:'demo',label:'Demo',level:'direct',via:'cli',has_cli:true,cli_via:'cli',connected:true,cli_connected:true}]})};
     if(url==='/api/settings/connection')return {ok:true,json:async()=>({global:{heartbeat_interval:10},contacts:{},fields:{heartbeat_interval:{label:'心跳间隔',min:3,max:120,default:10}}})};
     if(url.startsWith('/api/agents/config'))return {ok:true,json:async()=>agentConfig};
     if(url.startsWith('/api/r/r1/state'))return {ok:true,json:async()=>({meeting:'r1',title:'Room 1',participants:['demo'],permissions:{demo:{read:true,post:true}}})};
@@ -211,64 +226,48 @@ vm.runInContext(meetJs.slice(meetJs.indexOf('function openMoveRoom('),meetJs.ind
 vm.runInContext(harnessJs,ctx);
 
 (async()=>{
-  // 1. Settings -> Agent Manager -> Discovery -> Agent Summary -> Agent Advanced -> Agent Membership -> Back all the way!
+  // 1. Settings(agents) -> Unified Dual-Column Discovery -> Lightweight Agent Config -> Agent Membership -> Back all the way!
   ctx.openAppSettings('agents');
   assert.equal(ctx.hasModalBack(),false);
   assert.equal(hasId('settingsBackBtn'),false);
 
-  getNode('settingsOpenManager').onclick();
-  await new Promise(r=>setTimeout(r,15));
-  assert.ok(hasId('agentManagerBack'), 'Agent Manager opened from Settings must have Back button');
-
-  getNode('contactsScan').onclick();
-  await new Promise(r=>setTimeout(r,15));
-  assert.ok(hasId('discBack'), 'Discovery opened from Agent Manager must have Back button');
+  getNode('settingsAddAgent').onclick();
+  await new Promise(r=>setTimeout(r,20));
+  assert.ok(hasId('discoveryModal'), 'Settings add button opens unified dual-column Harness hub');
+  assert.ok(hasId('discBack'), 'Discovery opened from Settings must have Back button');
+  assert.match(modalHtml, /桌面端.*CLI 端/s);
 
   await extractDataNodes('data-disc-config')[0].onclick();
-  await new Promise(r=>setTimeout(r,15));
-  assert.ok(hasId('agentSummaryBack'), 'Agent Summary opened from Discovery must have Back button');
-
-  getNode('agentSummaryAdvanced').onclick();
-  await new Promise(r=>setTimeout(r,15));
-  assert.ok(hasId('agentSettingsBack'), 'Agent Advanced must have Back button');
+  await new Promise(r=>setTimeout(r,20));
+  assert.ok(hasId('agentSettings'), 'Clicking discovered Harness opens lightweight single-page config directly');
+  assert.ok(hasId('agentSettingsBack'), 'Harness config opened from Discovery must have Back button');
 
   await extractDataNodes('data-agent-room')[0].onclick();
-  await new Promise(r=>setTimeout(r,15));
-  assert.ok(hasId('agentMembershipTopBack'), 'Agent Membership must have top Back button, got: '+modalHtml);
+  await new Promise(r=>setTimeout(r,20));
+  assert.ok(hasId('amBack'), 'Agent Membership must have top Back button, got: '+modalHtml);
 
   // Walk all the way back step by step
-  getNode('agentMembershipTopBack').onclick();
-  await new Promise(r=>setTimeout(r,15));
-  assert.ok(hasId('agentSettings'), 'Back from Membership returns to Agent Advanced');
+  getNode('amBack').onclick();
+  await new Promise(r=>setTimeout(r,20));
+  assert.ok(hasId('agentSettings'), 'Back from Membership returns to Harness config');
+  assert.ok(hasId('agentSettingsBack'), 'Harness config still keeps Back button to Discovery');
 
   getNode('agentSettingsBack').onclick();
-  await new Promise(r=>setTimeout(r,15));
-  assert.ok(hasId('agentSummary'), 'Back from Agent Advanced returns to Agent Summary');
-  assert.ok(hasId('agentSummaryBack'), 'Agent Summary still keeps Back button to Discovery');
-
-  getNode('agentSummaryBack').onclick();
-  await new Promise(r=>setTimeout(r,15));
-  assert.ok(hasId('discoveryModal'), 'Back from Agent Summary returns to Discovery');
-  assert.ok(hasId('discBack'), 'Discovery still keeps Back button to Agent Manager');
+  await new Promise(r=>setTimeout(r,20));
+  assert.ok(hasId('discoveryModal'), 'Back from Harness config returns to Discovery');
+  assert.ok(hasId('discBack'), 'Discovery still keeps Back button to Settings');
 
   getNode('discBack').onclick();
-  await new Promise(r=>setTimeout(r,15));
-  assert.ok(hasId('agentManager'), 'Back from Discovery returns to Agent Manager');
-  assert.ok(hasId('agentManagerBack'), 'Agent Manager still keeps Back button to Settings');
-
-  getNode('agentManagerBack').onclick();
-  assert.ok(hasId('appSettingsModal'), 'Back from Agent Manager returns to Settings');
+  assert.ok(hasId('appSettingsModal'), 'Back from Discovery returns to Settings');
   assert.equal(ctx.hasModalBack(),false);
 
-  // 2. Agent Manager -> Heartbeat settings -> Back returns to Agent Manager
-  getNode('settingsOpenManager').onclick();
-  await new Promise(r=>setTimeout(r,15));
-  getNode('connSettingsBtn').onclick();
-  await new Promise(r=>setTimeout(r,15));
-  assert.ok(hasId('hbBack'), 'Connection settings opened from Agent Manager must have Back button');
+  // 2. Settings(agents) -> Heartbeat settings -> Back returns to Settings
+  getNode('settingsOpenHeartbeat').onclick();
+  await new Promise(r=>setTimeout(r,20));
+  assert.ok(hasId('hbBack'), 'Connection settings opened from Settings must have Back button');
   getNode('hbBack').onclick();
-  await new Promise(r=>setTimeout(r,15));
-  assert.ok(hasId('agentManager'), 'Back from Connection settings returns to Agent Manager');
+  await new Promise(r=>setTimeout(r,20));
+  assert.ok(hasId('appSettingsModal'), 'Back from Connection settings returns to Settings');
   ctx.hideModal();
   assert.equal(ctx.hasModalBack(),false);
 
@@ -276,10 +275,11 @@ vm.runInContext(harnessJs,ctx);
   ctx.openAi('demo');
   assert.equal(hasId('aBack'),false);
   getNode('executionAgentSettings').onclick();
-  await new Promise(r=>setTimeout(r,15));
-  assert.ok(hasId('agentSummaryBack'), 'Agent Summary opened from openAi must have Back button');
-  getNode('agentSummaryBack').onclick();
-  assert.ok(hasId('modelSettings'), 'Back from Agent Summary returns to openAi');
+  await new Promise(r=>setTimeout(r,20));
+  assert.ok(hasId('agentSettingsBack'), 'Harness config opened from openAi must have Back button');
+  getNode('agentSettingsBack').onclick();
+  await new Promise(r=>setTimeout(r,20));
+  assert.ok(hasId('modelSettings'), 'Back from Harness config returns to openAi');
   ctx.hideModal();
 
   // 4. openList -> Project Settings / Rename -> Back / Cancel returns to openList
@@ -304,16 +304,7 @@ vm.runInContext(harnessJs,ctx);
   assert.ok(hasId('slashSkillsModal'), 'Back from Global Settings returns to Slash Skills modal');
   ctx.hideModal();
 
-  // 6. Connection Wizard opened from Settings -> Back returns to Settings
-  ctx.openAppSettings('agents');
-  getNode('settingsAddAgent').onclick();
-  await new Promise(r=>setTimeout(r,15));
-  assert.ok(hasId('connWizardBack'), 'Connection wizard opened from Settings must have Back button, got: '+modalHtml);
-  getNode('connWizardBack').onclick();
-  assert.ok(hasId('appSettingsModal'), 'Back from Connection wizard returns to Settings');
-  ctx.hideModal();
-
-  // 7. openAppSettings tutorial (mapped into About) -> manage members (openAgents) -> contactPolicy -> Back -> Back to About
+  // 6. openAppSettings tutorial (mapped into About) -> manage members (openAgents) -> contactPolicy -> Back -> Back to About
   ctx.openAppSettings('tutorial');
   const manageBtn=extractDataNodes('data-onboard-action').find(n=>n.dataset.onboardAction==='manage');
   assert.ok(manageBtn,'Tutorial must render manage members button');
@@ -329,43 +320,41 @@ vm.runInContext(harnessJs,ctx);
   assert.ok(hasId('appSettingsModal'), 'Back from openAgents returns to Settings tutorial');
   ctx.hideModal();
 
-  // 8. Root openAgentSettings has NO Back button
+  // 7. Root openAgentSettings has NO Back button
   await ctx.openAgentSettings('demo');
-  assert.equal(hasId('agentSummaryBack'),false, 'Root Agent Summary must not show Back button');
+  assert.equal(hasId('agentSettingsBack'),false, 'Root Harness config must not show Back button');
   ctx.hideModal();
 
-  // Test the real entry points and the entire back path without awaiting a request.
-  contacts.push({id:'devin',label:'Devin',driver:'external',kind:'ai',enabled:true});
-  ctx.agCat.discovered_presets = [
-    {id:'second',label:'Second CLI',driver:'acp',enabled:true},
-    {id:'qoder',label:'Qoder',driver:'external',kind:'ai',enabled:true},
-  ];
+  // 8. Contact '+' -> Harness goes straight to unified dual-column hub; Custom drawer exposes Manual CLI, Remote Harness, HTTP
   const choose = type => mbox.querySelector('[data-connection-type="'+type+'"]').onclick();
   const back = () => getNode('connWizardBack').onclick();
   await ctx.startConnectionWizard();
-  assert.match(modalHtml, /邀请加入会话.*Harness 接入/);
+  assert.match(modalHtml, /Harness 接入.*邀请加入会话/s);
   assert.doesNotMatch(modalHtml, /我的设备/);
   choose('user');
   assert.ok(hasId('connGuestGenerate'));
   back();
   choose('harness');
-  assert.doesNotMatch(modalHtml, /高级设置/);
-  choose('local');
-  choose('cli');
-  assert.ok(hasId('connCheck'));
-  assert.match(modalHtml, /Demo.*Second CLI.*手动添加 CLI 或 ACP 程序/);
-  assert.doesNotMatch(modalHtml, /配置 Devin|配置 Qoder|connOpenScan|<select id="connLocal"/);
+  await new Promise(r=>setTimeout(r,20));
+  assert.ok(hasId('discoveryModal'), 'Harness choice must go directly to dual-column hub without local/remote gate');
+  assert.doesNotMatch(modalHtml, /Harness 在哪里运行/);
+  assert.ok(hasId('discRescan'));
+  assert.ok(hasId('discManual'));
+  assert.ok(hasId('discCustomCli'));
+  assert.ok(hasId('discCustomRemote'));
+  assert.ok(hasId('discCustomHttp'));
+
+  // Custom -> Manual local CLI/ACP
+  getNode('discCustomCli').onclick();
+  await new Promise(r=>setTimeout(r,20));
+  assert.ok(hasId('connCommand'), 'Custom CLI opens direct manual CLI/ACP form');
   back();
-  assert.match(modalHtml, /CLI 端.*桌面端/);
-  choose('desktop');
-  assert.ok(hasId('connDesktopScan'));
-  extractDataNodes('data-conn-program').find(n=>n.dataset.connProgram==='__custom__').onclick();
-  assert.match(modalHtml, /本机 Harness · 桌面端/);
-  assert.match(modalHtml, /\/mcp\.html/);
-  back();
-  back();
-  back();
-  choose('external');
+  await new Promise(r=>setTimeout(r,20));
+  assert.ok(hasId('discoveryModal'), 'Back from custom CLI returns to dual-column hub');
+
+  // Custom -> Other device Harness (remote) still works end to end
+  getNode('discCustomRemote').onclick();
+  await new Promise(r=>setTimeout(r,20));
   assert.ok(hasId('connRemoteBase'));
   getNode('connRemoteBase').value = 'http://127.0.0.1:8765';
   getNode('connRemoteBase').oninput();
@@ -377,7 +366,6 @@ vm.runInContext(harnessJs,ctx);
   choose('cli');
   assert.match(modalHtml, /https:\/\/any\.example\.test/);
   assert.match(modalHtml, /生成成员连接配置/);
-  assert.doesNotMatch(modalHtml, /Second CLI|\/mcp\.html/);
   back();
   choose('desktop');
   assert.match(modalHtml, /其他设备上的 Harness · 桌面端/);

@@ -244,9 +244,15 @@ def _inspect_entry(entry, installed_names, specs, conn_cat, host_map, dismissed)
 
     kind = "both" if (has_direct and has_desktop) else ("desktop" if has_desktop else "cli")
 
-    if level == "direct":
-        connected = bool(spec and spec.get("enabled") and spec.get("driver") in ("claude", "codex", "acp", "cli")
+    cli_connected = bool(spec and spec.get("enabled") and spec.get("driver") in ("claude", "codex", "acp", "cli")
                          and conn.get("state") == "ready")
+    cli_configured = bool(spec and spec.get("enabled") and spec.get("driver") in ("claude", "codex", "acp", "cli")
+                          and (spec.get("user") or spec.get("settings_fields") or conn.get("state") in ("ready", "failed", "configured")))
+    cli_via = "acp" if via == "acp" else (cli_drv if cli_drv in ("claude", "codex") else ("acp" if acp_exe else ("cli" if cli_exe else "")))
+    desktop_configured = bool(mcp_installed or (spec and spec.get("driver") == "external" and conn.get("has_key")))
+
+    if level == "direct":
+        connected = cli_connected
     elif level == "mcp":
         connected = member_live
     else:
@@ -276,6 +282,13 @@ def _inspect_entry(entry, installed_names, specs, conn_cat, host_map, dismissed)
         "automation_label": adapters.automation_badge(cands),
         "present": present,
         "kind": kind,
+        "has_cli": has_direct,
+        "has_desktop": has_desktop or (bool(host_id) and mcp_installed),
+        "cli_via": cli_via,
+        "cli_connected": cli_connected,
+        "cli_configured": cli_configured,
+        "desktop_standby": standby_live,
+        "desktop_configured": desktop_configured,
         "level": level,
         "via": via,
         "options": options,
@@ -383,6 +396,13 @@ def _scan_bridge_items(specs, conn_cat, dismissed):
             "color": str(manifest.get("color") or "#7c5cff"),
             "present": True,
             "kind": "bridge",
+            "has_cli": False,
+            "has_desktop": True,
+            "cli_via": "",
+            "cli_connected": False,
+            "cli_configured": False,
+            "desktop_standby": connected,
+            "desktop_configured": bool(matched),
             "level": "bridge",
             "via": "bridge",
             "options": ["bridge"],
@@ -455,6 +475,13 @@ def scan():
                 "automation_label": adapters.automation_badge(ucands) if ucands else "暂不支持自动回复",
                 "present": bool(s.get("enabled")),
                 "kind": "cli" if s.get("driver") in ("cli", "acp", "claude", "codex") else "desktop",
+                "has_cli": s.get("driver") in ("cli", "acp", "claude", "codex"),
+                "has_desktop": s.get("driver") == "external",
+                "cli_via": s.get("driver") if s.get("driver") in ("cli", "acp", "claude", "codex") else "",
+                "cli_connected": uconn if s.get("driver") in ("cli", "acp", "claude", "codex") else False,
+                "cli_configured": s.get("driver") in ("cli", "acp", "claude", "codex"),
+                "desktop_standby": bool(s.get("driver") == "external" and members.broker.status(pid).get("standby")),
+                "desktop_configured": bool(s.get("driver") == "external" and conn.get("has_key")),
                 "level": "direct" if s.get("driver") in ("cli", "acp", "claude", "codex", "http") else "mcp",
                 "via": s.get("driver"),
                 "options": [s.get("driver")],
@@ -572,7 +599,9 @@ def prepare(pid, via=None):
     if not item or not item.get("present"):
         raise ValueError("未找到已安装的 Agent")
     chosen = str(via or item.get("via") or "cli").lower()
-    if chosen not in item.get("options", []) and chosen != item.get("via"):
+    allowed_mcp = chosen == "mcp" and bool(item.get("has_desktop") or item.get("mcp_host") or item.get("kind") in ("desktop", "both"))
+    allowed_cli = chosen in ("cli", "acp", "claude", "codex") and bool(item.get("has_cli") or item.get("exe"))
+    if chosen not in item.get("options", []) and chosen != item.get("via") and not allowed_mcp and not allowed_cli:
         raise ValueError("此 Agent 未检测到所选接入方式")
     registry.restore_preset(pid)
     current = registry.get(pid)

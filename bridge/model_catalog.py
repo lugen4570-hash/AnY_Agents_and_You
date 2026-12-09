@@ -246,6 +246,88 @@ def cli_settings(pid, workdir=None):
     return "", ""
 
 
+def reference_context_window_for(model: str = "") -> int:
+    """Return a conservative reference context window (tokens) for well-known model families; 0 if unknown.
+
+    Only used as a clearly labelled fallback when neither CLI runtime reporting,
+    local metadata, nor user-configured context windows are available.
+    """
+    raw = str(model or "").strip().lower()
+    if not raw:
+        return 0
+    tail = raw.split("/")[-1]
+    base = _DISPLAY_EFFORT_SUFFIX_RE.sub("", tail).strip()
+    if re.search(r"(?:^|[\s\-_\[/(])1m(?:[\s\-_\])]|$)", tail):
+        return 1_000_000
+    if re.search(r"(?:^|[\s\-_\[/(])2m(?:[\s\-_\])]|$)", tail):
+        return 2_000_000
+    if base.startswith((
+        "gemini-4", "gemini-3", "gemini-2.5", "gemini-2.0", "gemini-1.5",
+        "gemini-pro-orchestrator",
+    )):
+        return 1_000_000
+    if base.startswith((
+        "claude-opus-5", "claude-sonnet-5", "claude-haiku-5",
+        "claude-opus-4", "claude-sonnet-4", "claude-haiku-4",
+        "claude-3-7-", "claude-3.7-", "claude-3-5-", "claude-3.5-",
+        "claude-3-", "claude-sonnet", "claude-opus", "claude-haiku",
+    )):
+        return 200_000
+    if base.startswith(("gpt-4.1", "gpt-4-1")):
+        return 1_000_000
+    if base.startswith(("gpt-6", "gpt-5")):
+        return 272_000
+    if base.startswith(("o3", "o4", "o1")):
+        return 200_000
+    if base.startswith("gpt-4o"):
+        return 128_000
+    if base.startswith(("qwen3", "qwen-3", "qwen2.5", "qwen-2.5", "qwen-coder", "qwen-max", "qwen-plus")):
+        return 131_072
+    if base.startswith(("deepseek-", "kimi-k2", "glm-5", "glm-4")):
+        return 128_000
+    if base.startswith(("grok-4", "grok-3")):
+        return 131_072
+    return 0
+
+
+def _user_context_window_for(pid: str, model: str = "") -> int:
+    spec = registry.get(pid) or {}
+    target = str(model or "").strip()
+    mcw = spec.get("model_context_windows") or {}
+    if target and isinstance(mcw, dict):
+        base = _DISPLAY_EFFORT_SUFFIX_RE.sub("", target)
+        for key in (target, base):
+            val = mcw.get(key)
+            if isinstance(val, int) and not isinstance(val, bool) and val > 0:
+                return val
+    default_cw = spec.get("context_window")
+    if isinstance(default_cw, int) and not isinstance(default_cw, bool) and default_cw > 0:
+        return default_cw
+    return 0
+
+
+def resolve_context_window(
+    pid: str,
+    model: str = "",
+    workdir: str | None = None,
+    capabilities: dict[str, Any] | None = None,
+    *,
+    allow_reference: bool = True,
+) -> tuple[int, str]:
+    """Resolve context window tokens and its provenance: 'custom' | 'metadata' | 'reference' | ''."""
+    custom_win = _user_context_window_for(pid, model)
+    if custom_win:
+        return custom_win, "custom"
+    meta_win = context_window_for(pid, model, workdir, capabilities)
+    if meta_win:
+        return meta_win, "metadata"
+    if allow_reference:
+        ref_win = reference_context_window_for(model)
+        if ref_win:
+            return ref_win, "reference"
+    return 0, ""
+
+
 def context_window_for(pid: str, model: str = "", workdir: str | None = None, capabilities: dict[str, Any] | None = None) -> int:
     """Return real declared context window (tokens) for pid/model from local metadata; 0 if unknown."""
     target = str(model or "").strip()

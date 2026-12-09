@@ -1030,17 +1030,22 @@
     const fmtTokens = n => typeof fmtK === 'function'
       ? fmtK(n)
       : (n >= 1e6 ? (n / 1e6).toFixed(n % 1e6 ? 1 : 0) + 'M' : Math.round(n / 1000) + 'k');
+    const winSource = String(ctx.window_source || '');
+    const winTag = winSource === 'reference' ? '（参考上限）'
+      : winSource === 'custom' ? '（自定义上限）' : '';
     let ctxSummary = '暂无数据';
     let ctxDetail = '回过一轮话后显示上下文用量';
+    let ctxUnknownWindow = false;
     if (ctx.used > 0 && ctx.window > 0) {
       ctxSummary = ctxPct + '%';
-      ctxDetail = fmtTokens(ctx.used) + ' / ' + fmtTokens(ctx.window) + ' tokens' + (ctx.time ? ' · ' + ctx.time : '');
+      ctxDetail = fmtTokens(ctx.used) + ' / ' + fmtTokens(ctx.window) + ' tokens' + winTag + (ctx.time ? ' · ' + ctx.time : '');
     } else if (ctxPct != null) {
       ctxSummary = ctxPct + '%';
       ctxDetail = '已用比例 ' + ctxPct + '%' + (ctx.time ? ' · ' + ctx.time : '');
     } else if (ctx.used > 0) {
       ctxSummary = fmtTokens(ctx.used);
-      ctxDetail = fmtTokens(ctx.used) + ' tokens（窗口上限未回报）' + (ctx.time ? ' · ' + ctx.time : '');
+      ctxDetail = '已用 ' + fmtTokens(ctx.used) + ' tokens · 上限未知' + (ctx.time ? ' · ' + ctx.time : '');
+      ctxUnknownWindow = true;
     }
     const modelLabel = (info && info.model && info.model.label) || '未获取模型索引';
     const endpointLabel = (execInfo && execInfo.label)
@@ -1058,6 +1063,8 @@
       ctxPct,
       ctxSummary,
       ctxDetail,
+      ctxWindowSource: winSource,
+      ctxUnknownWindow,
       modelLabel,
       endpointLabel,
       hasApproval: !!(info && info.approval),
@@ -2320,8 +2327,8 @@
         + (status ? '<span class="ext-badge">' + esc(status) + '</span>' : '')
         + '<button type="button" style="margin-left:auto" data-settings-agent="' + esc(a.id) + '">配置</button></div></div>';
     }).join('');
-    return '<div class="ext-toolbar"><p class="hint" style="margin:0">修改 Agent 的程序路径、默认模型、思考强度与桌面 MCP 接入。</p>'
-      + '<div class="ext-actions"><button type="button" id="settingsOpenManager">管理与扫描</button><button type="button" class="pri" id="settingsAddAgent">＋ 接入</button></div></div>'
+    return '<div class="ext-toolbar"><p class="hint" style="margin:0">一键扫描并配置本机桌面端、CLI 端或自定义 Harness。</p>'
+      + '<div class="ext-actions"><button type="button" id="settingsOpenHeartbeat">连接与心跳</button><button type="button" class="pri" id="settingsAddAgent">＋ 扫描与接入 Harness</button></div></div>'
       + '<div class="ext-list">' + (rows(active) || '<p class="hint">尚未接入 Agent。</p>') + '</div>'
       + (presets.length ? '<details class="connection-advanced"><summary>其他预置 Agent（' + presets.length + '）</summary><div class="ext-list">' + rows(presets) + '</div></details>' : '');
   }
@@ -2495,10 +2502,10 @@
       const pushSettingsAgentsBack = () => {
         if (typeof pushModalBack === 'function') pushModalBack(() => openAppSettings('agents'));
       };
-      const mgr = document.getElementById('settingsOpenManager');
-      if (mgr) mgr.onclick = () => { if (typeof openAgentManager === 'function') { pushSettingsAgentsBack(); openAgentManager(); } };
+      const hb = document.getElementById('settingsOpenHeartbeat');
+      if (hb) hb.onclick = () => { if (typeof openConnectionSettingsModal === 'function') { pushSettingsAgentsBack(); openConnectionSettingsModal(); } };
       const add = document.getElementById('settingsAddAgent');
-      if (add) add.onclick = () => { if (typeof startConnectionWizard === 'function') { pushSettingsAgentsBack(); startConnectionWizard(); } };
+      if (add) add.onclick = () => { if (typeof openDiscoveryModal === 'function') { pushSettingsAgentsBack(); openDiscoveryModal(false); } else if (typeof startConnectionWizard === 'function') { pushSettingsAgentsBack(); startConnectionWizard('', 'ai'); } };
       body.querySelectorAll('[data-settings-agent]').forEach(btn => {
         btn.onclick = () => { if (typeof openAgentSettings === 'function') { pushSettingsAgentsBack(); openAgentSettings(btn.dataset.settingsAgent); } };
       });
@@ -2934,7 +2941,9 @@
       ].filter(Boolean).join(' ');
       const arcSvg = m.ctxRatio != null && m.ctxRatio > 0
         ? '<circle class="hr-ctx-arc" cx="9" cy="9" r="' + HR_RING_R + '" fill="none" stroke-width="2" stroke-dasharray="' + HR_RING_C + '" stroke-dashoffset="' + m.dashOffset + '" transform="rotate(-90 9 9)" />'
-        : '';
+        : (m.ctxUnknownWindow
+          ? '<circle class="hr-ctx-arc is-unknown-win" cx="9" cy="9" r="' + HR_RING_R + '" fill="none" stroke-width="1.8" stroke-dasharray="3.2 2.4" />'
+          : '');
       const ringSvg = '<span class="hr-ring-wrap" aria-hidden="true">'
         + '<svg class="hr-ring" viewBox="0 0 18 18">'
         + '<circle class="hr-ctx-track" cx="9" cy="9" r="' + HR_RING_R + '" fill="none" stroke-width="2" />'

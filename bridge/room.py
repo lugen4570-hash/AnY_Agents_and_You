@@ -756,24 +756,54 @@ class Room:
             self.add_message("系统", "看板：%s %s" % (by, "；".join(changes)), not_for=not_for)
 
     # ---------- 上下文用量 ----------
+    def _lookup_context_window(self, ai):
+        try:
+            caps = model_catalog.capabilities(self, ai)
+            resolved = model_catalog.resolve_effective(self, ai, caps)
+            active_model = resolved["effective_model"] or resolved["default_model"]
+            win, src = model_catalog.resolve_context_window(ai, active_model, self.workdir(), caps)
+            if win:
+                return win, src
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            logger.debug("context window lookup skipped for %s: %s", ai, exc)
+        return 0, ""
+
+    def ctx_info(self, ai):
+        raw = self.meta.get("ctx", {}).get(ai)
+        if not isinstance(raw, dict):
+            return raw
+        entry = dict(raw)
+        used = entry.get("used") or 0
+        win = entry.get("window") or 0
+        src = str(entry.get("window_source") or "")
+        # Refresh dynamic window when missing (e.g. historical records) or when
+        # only a non-reported fallback was stored so user custom edits apply immediately.
+        if used and (not win or src in ("custom", "reference")):
+            looked_up, looked_src = self._lookup_context_window(ai)
+            if looked_up:
+                entry["window"] = int(looked_up)
+                entry["window_source"] = looked_src
+            elif src == "custom":
+                entry["window"] = None
+                entry.pop("window_source", None)
+        return entry
+
     def note_ctx(self, ai, res):
         used, win = res.get("ctx_used"), res.get("ctx_win")
+        win_src = "reported" if win else ""
         raw_ratio = res.get("ctx_ratio")
         ratio = None
         if isinstance(raw_ratio, (int, float)) and not isinstance(raw_ratio, bool) and raw_ratio > 0:
             ratio = min(1.0, float(raw_ratio))
         if used and not win:
-            try:
-                caps = model_catalog.capabilities(self, ai)
-                resolved = model_catalog.resolve_effective(self, ai, caps)
-                active_model = resolved["effective_model"] or resolved["default_model"]
-                looked_up = model_catalog.context_window_for(ai, active_model, self.workdir(), caps)
-                if looked_up:
-                    win = looked_up
-            except (OSError, ValueError, KeyError, TypeError) as exc:
-                logger.debug("context window lookup skipped for %s: %s", ai, exc)
+            looked_up, looked_src = self._lookup_context_window(ai)
+            if looked_up:
+                win = looked_up
+                win_src = looked_src
         if used or ratio is not None:
             entry: dict[str, Any] = {"used": int(used) if used else 0, "window": int(win) if win else None, "time": now_str()}
+            if win and win_src:
+                entry["window_source"] = win_src
             if ratio is not None:
                 entry["ratio"] = round(ratio, 4)
             self.last_ctx[ai] = entry
@@ -2581,7 +2611,7 @@ class Room:
                           "can_compact": self._can_compact_locked(a)[0] and a not in self.state["compacting"],
                           "compact_at": cp_at, "cmd": self.handoff_cmd(a),
                           "caps": dict((registry.get(a) or {}).get("caps") or {}), "handoff": self.can_handoff(a),
-                          "model": self.model_info(a), "ctx": self.meta["ctx"].get(a),
+                          "model": self.model_info(a), "ctx": self.ctx_info(a),
                           "tools": agents.tools_summary(a, self.meta["tools"][a])}
             return {"meeting": self.id, "title": self.meta["title"], "status": self.meta["status"],
                     "participants": list(self.ais), "agents": registry.catalog()["agents"],

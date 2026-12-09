@@ -1,4 +1,4 @@
-// Persistent, structured Agent preferences. No raw configuration editor.
+// Persistent, structured Agent preferences. Lightweight one-click setup with expandable full advanced parameters.
 let agentSettingsSequence = 0;
 const AGENT_ARG_LABELS = {base:'通用启动参数',new:'新会话参数',resume:'续接会话参数',read:'讨论模式参数',work:'干活模式参数',model:'模型参数',effort:'思考强度参数',acp:'ACP 启动参数'};
 const AGENT_EFFORTS = ['none','minimal','low','medium','high','xhigh','max'];
@@ -15,9 +15,32 @@ function agentListRow(value, placeholder) {
 function agentListEditor(key, values, placeholder) {
   return '<div class="agent-list-editor" data-agent-list="'+key+'"><div data-agent-rows>'+values.map(v=>agentListRow(v,placeholder)).join('')+'</div><button type="button" data-agent-add>＋ 添加一项</button></div>';
 }
-function agentModelRow(id, efforts) {
+function formatContextWindowInput(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return '';
+  return String(Math.round(n));
+}
+function parseContextWindowInput(raw) {
+  const text = String(raw ?? '').trim().toLowerCase().replace(/[,_]/g, '');
+  if (!text || text === '0') return null;
+  const m = text.match(/^(\d+(?:\.\d+)?)\s*([km])?$/);
+  if (!m) throw Error('上下文窗口请填写正整数，例如 200000、272k 或 1M');
+  const num = Number(m[1]);
+  const unit = m[2];
+  const n = unit === 'm' ? Math.round(num * 1e6) : unit === 'k' ? Math.round(num * 1e3) : Math.round(num);
+  if (!Number.isFinite(n) || n < 1024 || n > 100000000) throw Error('上下文窗口需在 1024 到 100,000,000 tokens 之间');
+  return n;
+}
+function agentModelRow(id, efforts, ctxWin = '') {
   const levels = [...new Set([...AGENT_EFFORTS,...efforts])];
-  return '<div class="agent-model-row"><div class="agent-value-row"><input data-agent-model-id value="'+esc(id)+'" placeholder="模型 ID"><button type="button" data-agent-remove-model aria-label="删除模型">×</button></div><div class="agent-efforts">'+levels.map(e=>'<label><input type="checkbox" data-agent-model-effort="'+esc(e)+'"'+(efforts.includes(e)?' checked':'')+'>'+esc(e)+'</label>').join('')+'</div></div>';
+  return '<div class="agent-model-row">'
+    +'<div class="agent-value-row">'
+    +'<input data-agent-model-id value="'+esc(id)+'" placeholder="模型 ID">'
+    +'<input data-agent-model-ctx class="agent-model-ctx" value="'+esc(formatContextWindowInput(ctxWin))+'" placeholder="窗口上限(如 200k / 1M)" aria-label="模型上下文窗口">'
+    +'<button type="button" data-agent-remove-model aria-label="删除模型">×</button>'
+    +'</div>'
+    +'<div class="agent-efforts">'+levels.map(e=>'<label><input type="checkbox" data-agent-model-effort="'+esc(e)+'"'+(efforts.includes(e)?' checked':'')+'>'+esc(e)+'</label>').join('')+'</div>'
+    +'</div>';
 }
 function agentDefaultModelOptions(caps, models, current, custom = false, programDefault = '') {
   const choices = [...new Set([...(caps.models || []), ...models])];
@@ -34,40 +57,193 @@ function agentDefaultModelOptions(caps, models, current, custom = false, program
     +'<option value="__custom__"'+(showCustom?' selected':'')+'>自定义模型 ID…</option>';
   return {options, showCustom, selected};
 }
-function agentSettingsMarkup(config) {
+function resolveHarnessConfigMode(config, preferred) {
+  const local = ['cli','acp','claude','codex'].includes(config.driver);
+  if (preferred === 'desktop' || preferred === 'mcp') return 'desktop';
+  if (preferred === 'cli' && local) return 'cli';
+  if (config.driver === 'http') return 'http';
+  if (config.driver === 'external') return 'desktop';
+  return local ? 'cli' : 'desktop';
+}
+function agentSettingsMarkup(config, options = {}) {
   const v = config.values, caps = config.capabilities || {}, desktop = v.desktop || {};
+  const status = config.connection || {};
+  const member = ((typeof agCat !== 'undefined' && agCat && agCat.members) || {})[config.id] || {};
   const local = ['cli','acp','claude','codex'].includes(config.driver), builtin = ['claude','codex'].includes(config.driver);
+  const mode = resolveHarnessConfigMode(config, options.mode);
+  const canSwitchMode = local && Array.isArray(config.hosts) && config.hosts.length > 0;
+  const openAdvanced = !!options.openAdvanced;
+  const canBack = !!options.canBack;
   const defaultModel = agentDefaultModelOptions(caps, v.models || [], v.default[0], false, (config.program_default || {}).model || '');
   const modelMap = v.model_efforts || {};
-  let html = '<div id="agentSettings" class="agent-settings"><div class="connection-heading"><button type="button" class="modal-back" id="agentSettingsBack">← 返回</button><span class="eyebrow">高级设置</span><button type="button" id="agentSettingsClose" aria-label="关闭设置">×</button></div>'
-    +'<h3>'+esc(v.label)+'</h3><p class="hint">@'+esc(config.id)+' · '+esc(AG_DRV[config.driver] || config.driver)+' · '+(config.enabled?'已检测到':'程序未找到或未启用')+'</p>'
-    +'<nav class="agent-settings-tabs" aria-label="Agent 设置分组">'+[['general','基本'],['cli','CLI'],['desktop','桌面 / MCP'],['models','模型'],['joining','加入会话']].map(([id,label])=>'<button type="button" data-agent-tab="'+id+'" aria-pressed="'+(id==='general')+'">'+label+'</button>').join('')+'</nav>'
-    +'<section data-agent-panel="general">'+agentInput('agentLabel','名称',v.label,'maxlength="40"')+'<p class="hint">联系人 ID 保持不变，已有会话和 @ 引用继续使用。默认模型和加入规则只作为默认值；各会议的单独设置优先。</p>'
-    +(config.driver==='http'?agentInput('agentEndpoint','服务地址',v.endpoint,'type="url"'):'')
-    +'<button type="button" id="agentConnectionGuide">连接验证与接入</button></section>';
-  html += '<section data-agent-panel="cli" hidden>'+(local?'<h4>程序位置与备用命令</h4><p class="hint">按顺序查找程序。完整路径无需加引号；修改后下一次调用使用新位置。</p>'+agentListEditor('bin',v.bin || [],'程序完整路径或命令名称')+'<button type="button" id="agentBrowseCli" data-agent-file="cli" hidden>选择 CLI 程序…</button>'
-    +'<details><summary>启动参数</summary><p class="hint">每项单独输入，不需要引号或 JSON。可使用 {prompt}、{session}、{model}、{effort}、{cwd} 占位符。</p>'
-    +Object.entries(AGENT_ARG_LABELS).filter(([key])=>!builtin || key==='base').map(([key,label])=>'<h4>'+label+'</h4>'+agentListEditor('arg-'+key,(v.args || {})[key] || [])).join('')+'</details>'
-    +(!builtin?'<label for="agentPrompt">提示词传递</label><select id="agentPrompt"><option value="arg"'+(v.prompt==='arg'?' selected':'')+'>命令行参数</option><option value="stdin"'+(v.prompt==='stdin'?' selected':'')+'>标准输入</option></select><label for="agentContext">聊天记录传递</label><select id="agentContext"><option value="delta"'+(v.context==='delta'?' selected':'')+'>只传新增内容</option><option value="full"'+(v.context==='full'?' selected':'')+'>传递会话记录</option></select>':'')
-    :'<p class="hint">此联系人当前通过 '+esc(AG_DRV[config.driver] || config.driver)+' 接入，没有本机 CLI 启动项。</p>')+'</section>';
-  html += '<section data-agent-panel="desktop" hidden><p class="hint">设置桌面程序的位置和 MCP 保存位置，应用会自动写入接入配置。写入后重启桌面软件，并开启 /any_standby；收到待命心跳后才显示在线。</p>'
-    +agentInput('agentDesktopPath','桌面程序位置',desktop.path,'placeholder="程序完整路径"')+'<button type="button" data-agent-file="desktop" hidden>选择桌面程序…</button>'
-    +'<label for="agentDesktopHost">桌面软件 / MCP 格式</label><select id="agentDesktopHost"><option value="">请选择软件</option>'+(config.hosts || []).map(h=>'<option value="'+esc(h.id)+'"'+(desktop.host===h.id?' selected':'')+'>'+esc(h.label)+'</option>').join('')+'</select>'
-    +agentInput('agentMcpPath','MCP 保存位置',desktop.mcp_path,'placeholder="可使用自动填入的位置，也可手动选择"')+'<button type="button" data-agent-file="mcp" hidden>选择已有 MCP 文件…</button>'
-    +'<p class="hint" id="agentMcpPathHint"></p>'
-    +(config.connection.has_key?'<label class="agent-check"><input type="checkbox" id="agentReplaceKey">应用时更换已有接入密钥（旧客户端需重新接入）</label>':'')
-    +'<button type="button" id="agentApplyMcp">保存并应用 MCP 配置</button><button type="button" id="agentStopStandby">停止待命</button></section>';
-  html += '<section data-agent-panel="models" hidden><p class="hint">这里设置此 Agent 的初始模型和思考强度；各会话里仍可单独切换。</p>'
-    +'<label for="agentDefaultModelChoice">模型</label><select id="agentDefaultModelChoice">'+defaultModel.options+'</select>'
-    +'<div id="agentCustomModel"'+(defaultModel.showCustom?'':' hidden')+'>'+agentInput('agentDefaultModel','自定义模型 ID',v.default[0] || defaultModel.selected,'placeholder="填写此 Agent 支持的模型 ID"')+'</div>'
-    +'<label for="agentDefaultEffort">思考强度</label><select id="agentDefaultEffort"></select><p class="hint" id="agentEffortHint"></p>'
-    +'<details><summary>编辑可选模型和 effort</summary><p class="hint">可补充当前接入支持的模型。勾选该模型可用的 effort；此索引不改变账户权限，也不会让不支持切换的客户端获得切换能力。</p><div id="agentModelRows">'
-    +(v.models || []).map(m=>agentModelRow(m,modelMap[m] || v.efforts || [])).join('')+'</div><button type="button" id="agentAddModel">＋ 添加模型</button></details>'
-    +'<p class="hint">'+esc(caps.note || '')+'</p></section>';
-  html += '<section data-agent-panel="joining" hidden><label for="agentDefaultJoin">新建会话时默认邀请</label><select id="agentDefaultJoin"><option value="auto"'+(v.default_join==null?' selected':'')+'>沿用当前推荐规则</option><option value="yes"'+(v.default_join===true?' selected':'')+'>默认勾选此 Agent</option><option value="no"'+(v.default_join===false?' selected':'')+'>默认不勾选</option></select><h4>新加入会话的默认权限</h4>'+agentPermissionFields(v.default_permissions || {},'data-agent-default-permission')
-    +'<p class="hint">修改默认值不会覆盖已经授予的会话权限。干活还需要会议处于干活模式。</p><h4>已有会话</h4><div id="agentJoinedRooms">正在读取…</div></section>'
-    +'<p id="agentSettingsMessage" class="hint" role="status" aria-live="polite"></p><div class="btns agent-settings-actions"><button type="button" id="agentSettingsCancel">关闭</button><button type="button" class="pri" id="agentSettingsSave">保存设置</button></div></div>';
-  return html;
+  const modelCtxMap = v.model_context_windows || {};
+  const primaryBin = Array.isArray(v.bin) && v.bin.length ? v.bin[0] : '';
+
+  const isCliReady = local && status.state === 'ready';
+  const isStandby = !!member.standby;
+  let heroTone = 'pending', heroTitle = status.label || '尚未验证', heroDesc = status.detail || '';
+  if (mode === 'cli') {
+    if (isCliReady) {
+      heroTone = 'ok';
+      heroTitle = 'CLI 已验证，可自动回复';
+      heroDesc = status.detail || '已确认程序可启动；现在可以直接分配到会话或微调默认模型。';
+    } else if (status.state === 'failed') {
+      heroTone = 'err';
+      heroTitle = status.label || '连接验证失败';
+      heroDesc = status.detail || '请检查下方程序路径或本机 CLI 登录状态后重试。';
+    } else {
+      heroTitle = config.enabled ? '已检测到本机程序，待验证' : '未找到程序，请检查路径';
+      heroDesc = '点击右侧按钮一键检测程序能否正常启动，通过后即可立即加入会话。';
+    }
+  } else if (mode === 'desktop') {
+    if (isStandby) {
+      heroTone = 'ok';
+      heroTitle = 'MCP 待命中';
+      heroDesc = '桌面软件已通过 /any_standby 在线接单，可在会话中直接 @ 它。';
+    } else if (status.has_key) {
+      heroTone = 'pending';
+      heroTitle = 'MCP 已配置，等待待命心跳';
+      heroDesc = '请重启桌面软件并在会话里发送 /any_standby；收到心跳后状态会自动变为在线。';
+    } else {
+      heroTitle = '一键写入桌面 MCP 配置';
+      heroDesc = '确认下方桌面软件与 MCP 保存位置，点击按钮自动写入并生成接入密钥。';
+    }
+  } else if (mode === 'http') {
+    if (status.state === 'ready') {
+      heroTone = 'ok';
+      heroTitle = 'HTTP 服务已验证';
+      heroDesc = status.detail || '服务已成功返回验证回复。';
+    } else {
+      heroTitle = status.label || '等待测试 HTTP 服务';
+      heroDesc = status.detail || '填写服务地址后点击测试连接与回复。';
+    }
+  }
+
+  const modeTabs = canSwitchMode
+    ? '<div class="hc-mode-switch" role="tablist" aria-label="接入方式">'
+      + '<button type="button" data-hc-mode-btn="cli" aria-pressed="'+(mode==='cli')+'">CLI 直连</button>'
+      + '<button type="button" data-hc-mode-btn="desktop" aria-pressed="'+(mode==='desktop')+'">桌面 / MCP</button>'
+      + '</div>'
+    : '';
+
+  const heroActions = mode === 'desktop'
+    ? '<div class="hc-hero-actions">'
+      + (status.has_key ? '<label class="agent-check hc-replace-key"><input type="checkbox" id="agentReplaceKey">更换已有接入密钥</label>' : '')
+      + '<div class="btns" style="justify-content:flex-start;margin:0">'
+      + '<button type="button" id="agentApplyMcp" class="pri">'+(status.has_key ? '重新写入 MCP 配置' : '一键写入 MCP 配置')+'</button>'
+      + '<button type="button" id="agentStopStandby"'+(isStandby?'':' hidden')+'>停止待命</button>'
+      + '<button type="button" id="agentAssignRoom">分配到会话…</button>'
+      + '</div></div>'
+    : '<div class="hc-hero-actions"><div class="btns" style="justify-content:flex-start;margin:0">'
+      + '<button type="button" id="agentQuickVerify" class="pri">'+(mode==='http' ? '一键测试连接' : (isCliReady ? '重新检测连接' : '一键检测并验证'))+'</button>'
+      + '<button type="button" id="agentAssignRoom">分配到会话…</button>'
+      + (config.driver==='external' ? '<button type="button" id="agentQuickConnWizard">连接配置与密钥</button>' : '')
+      + '</div></div>';
+
+  const cliBasicFields = local
+    ? '<div class="hc-field-row" data-hc-basic="cli"'+(mode==='cli'?'':' hidden')+'>'
+      + '<label for="agentPrimaryBin">程序位置</label>'
+      + '<div class="hc-input-inline"><input id="agentPrimaryBin" value="'+esc(primaryBin)+'" placeholder="命令名或完整可执行文件路径"><button type="button" id="agentBrowsePrimaryCli" data-agent-file="cli" hidden>选择程序…</button></div>'
+      + '<p class="hint">修改后会自动同步到备用命令列表首位，下一次调用立即生效。</p>'
+      + '</div>'
+    : '';
+
+  const desktopBasicFields = '<div class="hc-field-block" data-hc-basic="desktop"'+(mode==='desktop'?'':' hidden')+'>'
+    + '<label for="agentDesktopHost">桌面软件 / MCP 格式</label>'
+    + '<select id="agentDesktopHost"><option value="">请选择桌面软件</option>'+(config.hosts || []).map(h=>'<option value="'+esc(h.id)+'"'+(desktop.host===h.id?' selected':'')+'>'+esc(h.label)+'</option>').join('')+'</select>'
+    + '<label for="agentMcpPath">MCP 保存位置</label>'
+    + '<div class="hc-input-inline"><input id="agentMcpPath" value="'+esc(desktop.mcp_path || '')+'" placeholder="自动填入默认路径，也可手动选择"><button type="button" data-agent-file="mcp" hidden>选择文件…</button></div>'
+    + '<p class="hint" id="agentMcpPathHint"></p>'
+    + '</div>';
+
+  const httpBasicFields = config.driver === 'http'
+    ? '<div class="hc-field-block">'+agentInput('agentEndpoint','服务地址',v.endpoint,'type="url" placeholder="http://127.0.0.1:9100/bridge"')+'</div>'
+    : '';
+
+  const cliAdvancedBlock = local
+    ? '<div class="hc-adv-group"><h4>CLI 备用命令与启动参数</h4>'
+      + '<p class="hint">按顺序查找可执行程序；完整路径无需加引号。</p>'
+      + agentListEditor('bin', v.bin || [], '程序完整路径或命令名称')
+      + '<button type="button" id="agentBrowseCli" data-agent-file="cli" hidden>选择 CLI 程序…</button>'
+      + '<div class="hc-adv-sub"><h5>启动参数</h5><p class="hint">每项单独输入，不需要引号或 JSON。支持 {prompt}、{session}、{model}、{effort}、{cwd} 占位符。</p>'
+      + Object.entries(AGENT_ARG_LABELS).filter(([key])=>!builtin || key==='base').map(([key,label])=>'<h6>'+label+'</h6>'+agentListEditor('arg-'+key,(v.args || {})[key] || [])).join('')
+      + '</div>'
+      + (!builtin
+        ? '<div class="hc-two-col"><div><label for="agentPrompt">提示词传递</label><select id="agentPrompt"><option value="arg"'+(v.prompt==='arg'?' selected':'')+'>命令行参数</option><option value="stdin"'+(v.prompt==='stdin'?' selected':'')+'>标准输入</option></select></div>'
+          + '<div><label for="agentContext">聊天记录传递</label><select id="agentContext"><option value="delta"'+(v.context==='delta'?' selected':'')+'>只传新增内容</option><option value="full"'+(v.context==='full'?' selected':'')+'>传递会话记录</option></select></div></div>'
+        : '')
+      + '</div>'
+    : '';
+
+  const desktopAdvancedBlock = '<div class="hc-adv-group"><h4>桌面程序路径'+(mode!=='desktop' ? '与 MCP 接入' : '')+'</h4>'
+    + '<label for="agentDesktopPath">桌面程序位置</label>'
+    + '<div class="hc-input-inline"><input id="agentDesktopPath" value="'+esc(desktop.path || '')+'" placeholder="桌面软件完整路径（可选）"><button type="button" data-agent-file="desktop" hidden>选择桌面程序…</button></div>'
+    + (mode !== 'desktop'
+      ? '<p class="hint">如需改用桌面软件 MCP 待命接入，可点顶部切换至「桌面 / MCP」一键写入配置。</p>'
+      : '')
+    + '</div>';
+
+  const modelAdvancedBlock = '<div class="hc-adv-group"><h4>自定义模型目录、思考强度与模型级上下文窗口</h4>'
+    + '<p class="hint">可补充此接入支持的模型、可用 effort 及单模型上下文窗口上限（如 200k / 1M，留空则沿用上方默认窗口或实测/参考值）。</p>'
+    + '<div id="agentModelRows">'
+    + (v.models || []).map(m=>agentModelRow(m, modelMap[m] || v.efforts || [], modelCtxMap[m] || '')).join('')
+    + '</div><button type="button" id="agentAddModel">＋ 添加模型</button>'
+    + (caps.note ? '<p class="hint">'+esc(caps.note)+'</p>' : '')
+    + '</div>';
+
+  const joiningAdvancedBlock = '<div class="hc-adv-group"><h4>加入会话规则与默认权限</h4>'
+    + '<label for="agentDefaultJoin">新建会话时默认邀请</label>'
+    + '<select id="agentDefaultJoin"><option value="auto"'+(v.default_join==null?' selected':'')+'>沿用当前推荐规则</option><option value="yes"'+(v.default_join===true?' selected':'')+'>默认勾选此 Agent</option><option value="no"'+(v.default_join===false?' selected':'')+'>默认不勾选</option></select>'
+    + '<h5>新加入会话的默认权限</h5>'+agentPermissionFields(v.default_permissions || {},'data-agent-default-permission')
+    + '<p class="hint">修改默认值不会覆盖已有会话权限；干活仍需会话处于干活模式。</p>'
+    + '<h5>已有会话</h5><div id="agentJoinedRooms">正在读取…</div>'
+    + '<div class="btns" style="justify-content:flex-start;margin-top:12px">'
+    + '<button type="button" id="agentConnectionGuide">打开完整连接向导</button>'
+    + '<button type="button" id="agentHeartbeatBtn">心跳与超时设置</button>'
+    + '</div></div>';
+
+  return '<div id="agentSettings" class="agent-settings harness-config" data-hc-mode="'+esc(mode)+'">'
+    + '<div class="connection-heading">'
+    + (canBack ? '<button type="button" class="modal-back" id="agentSettingsBack">← 返回</button>' : '')
+    + '<span class="eyebrow">Harness 配置</span>'
+    + '<button type="button" id="agentSettingsClose" aria-label="关闭设置">×</button>'
+    + '</div>'
+    + '<div class="hc-header">'
+    + '<div><h3>'+esc(v.label)+'</h3><p class="hint" style="margin:2px 0 0">@'+esc(config.id)+' · '+esc(AG_DRV[config.driver] || config.driver)+' · '+(config.enabled?'已就绪/已检测':'程序未找到或未启用')+'</p></div>'
+    + modeTabs
+    + '</div>'
+    + '<div class="hc-hero is-'+heroTone+'" id="agentQuickHero">'
+    + '<div class="hc-hero-text"><b id="agentQuickTitle">'+esc(heroTitle)+'</b><p id="agentQuickStatus" class="hint" role="status" style="margin:4px 0 0">'+esc(heroDesc)+'</p></div>'
+    + heroActions
+    + '</div>'
+    + '<div class="hc-basics">'
+    + '<div class="hc-field-block">'+agentInput('agentLabel','显示名称',v.label,'maxlength="40"')+'</div>'
+    + httpBasicFields
+    + cliBasicFields
+    + desktopBasicFields
+    + '<div class="hc-two-col">'
+    + '<div><label for="agentDefaultModelChoice">默认模型</label><select id="agentDefaultModelChoice">'+defaultModel.options+'</select>'
+    + '<div id="agentCustomModel"'+(defaultModel.showCustom?'':' hidden')+'>'+agentInput('agentDefaultModel','自定义模型 ID',v.default[0] || defaultModel.selected,'placeholder="填写模型 ID"')+'</div></div>'
+    + '<div><label for="agentDefaultEffort">思考强度</label><select id="agentDefaultEffort"></select><p class="hint" id="agentEffortHint" style="margin:4px 0 0"></p></div>'
+    + '</div>'
+    + '<div class="hc-field-block">'
+    + '<label for="agentContextWindow">上下文窗口上限（tokens，可选）</label>'
+    + '<input id="agentContextWindow" value="'+esc(formatContextWindowInput(v.context_window))+'" placeholder="留空自动识别，或填写如 200000 / 1M">'
+    + '<p class="hint">优先使用 CLI 实测值与本地元数据；留空时主流已知模型会自动采用带「参考上限」标注的窗口大小。</p>'
+    + '</div>'
+    + '</div>'
+    + '<details id="agentAdvancedDetails" class="hc-advanced"'+(openAdvanced?' open':'')+'>'
+    + '<summary>详细高级参数（启动参数、备用命令、模型目录、默认权限与已有会话）</summary>'
+    + '<div class="hc-advanced-body">'
+    + cliAdvancedBlock
+    + desktopAdvancedBlock
+    + modelAdvancedBlock
+    + joiningAdvancedBlock
+    + '</div>'
+    + '</details>'
+    + '<p id="agentSettingsMessage" class="hint" role="status" aria-live="polite"></p>'
+    + '<div class="btns agent-settings-actions"><button type="button" id="agentSettingsCancel">关闭</button><button type="button" class="pri" id="agentSettingsSave">保存设置</button></div>'
+    + '</div>';
 }
 function collectAgentSettings(root, config) {
   const v = config.values, changes = {}, get = id=>root.querySelector('#'+id);
@@ -83,98 +259,119 @@ function collectAgentSettings(root, config) {
   if(lists.bin)put('args',args);
   if(get('agentPrompt'))put('prompt',get('agentPrompt').value);
   if(get('agentContext'))put('context',get('agentContext').value);
-  const desktop={path:get('agentDesktopPath').value.trim(),host:get('agentDesktopHost').value,mcp_path:get('agentMcpPath').value.trim()};
+  const desktop={
+    path: get('agentDesktopPath') ? get('agentDesktopPath').value.trim() : ((v.desktop || {}).path || ''),
+    host: get('agentDesktopHost') ? get('agentDesktopHost').value : ((v.desktop || {}).host || ''),
+    mcp_path: get('agentMcpPath') ? get('agentMcpPath').value.trim() : ((v.desktop || {}).mcp_path || ''),
+  };
   put('desktop',desktop);
+  if(get('agentContextWindow')) {
+    const parsedCw = parseContextWindowInput(get('agentContextWindow').value);
+    const origCw = v.context_window || null;
+    if (parsedCw !== origCw) changes.context_window = parsedCw;
+  }
   const defaultSelect = get('agentDefaultModelChoice');
-  const defaultTouched = !!(root.dataset && root.dataset.defaultTouched === 'true');
-  if (defaultTouched) {
+  const touchedState = root.dataset ? root.dataset.defaultTouched : undefined;
+  if (touchedState !== 'false') {
     const rawM = get('agentDefaultModel').value.trim();
     const selM = (defaultSelect && defaultSelect.value !== '__custom__') ? defaultSelect.value : rawM;
     put('default', [selM || rawM, get('agentDefaultEffort').value]);
-  } else {
-    const rawM = get('agentDefaultModel').value.trim();
-    const rawE = get('agentDefaultEffort').value;
-    if (v.default[0] || v.default[1]) {
-      put('default', [rawM, rawE]);
-    }
   }
   const join=get('agentDefaultJoin').value;
   put('default_join',join==='auto'?null:join==='yes');
   const permissions=Object.fromEntries([...root.querySelectorAll('[data-agent-default-permission]')].map(i=>[i.dataset.agentDefaultPermission,i.checked]));
   const defaults={read:true,post:true,trigger:true,board:false,files:false,work:false,...v.default_permissions};
   if(JSON.stringify(permissions)!==JSON.stringify(defaults))put('default_permissions',permissions);
-  const models=[], perModel={...v.model_efforts};
-  root.querySelectorAll('.agent-model-row').forEach(row=>{const id=row.querySelector('[data-agent-model-id]').value.trim();if(!id)return;models.push(id);perModel[id]=[...row.querySelectorAll('[data-agent-model-effort]:checked')].map(i=>i.dataset.agentModelEffort);});
+  const models=[], perModel={...v.model_efforts}, perModelCtx={...(v.model_context_windows || {})};
+  root.querySelectorAll('.agent-model-row').forEach(row=>{
+    const id=row.querySelector('[data-agent-model-id]').value.trim();
+    if(!id)return;
+    models.push(id);
+    perModel[id]=[...row.querySelectorAll('[data-agent-model-effort]:checked')].map(i=>i.dataset.agentModelEffort);
+    const ctxInput = row.querySelector('[data-agent-model-ctx]');
+    if (ctxInput) {
+      const parsed = parseContextWindowInput(ctxInput.value);
+      if (parsed) perModelCtx[id] = parsed;
+      else delete perModelCtx[id];
+    }
+  });
   put('models',[...new Set(models)]);
-  // Don't create per-model overrides merely by opening an existing form.
   const originalRows=(v.models || []).map(id=>[id,(v.model_efforts || {})[id] || v.efforts || []]);
   const editedRows=models.map(id=>[id,perModel[id]]);
   if(JSON.stringify(originalRows)!==JSON.stringify(editedRows)){
     (v.models || []).filter(id=>!models.includes(id)).forEach(id=>delete perModel[id]);
     put('model_efforts',perModel);
   }
+  (v.models || []).filter(id=>!models.includes(id)).forEach(id=>delete perModelCtx[id]);
+  if(stable(perModelCtx)!==stable(v.model_context_windows || {})){
+    changes.model_context_windows = perModelCtx;
+  }
   return changes;
 }
-async function openAgentSettings(id) {
-  const seq=++agentSettingsSequence;
-  const canBack=typeof hasModalBack==='function'&&hasModalBack();
-  document.body.classList.remove('nav-open');stopConnectionWizard();
-  showModal('<div id="agentSummaryLoading"><h3>正在读取联系人…</h3>'+(canBack?'<div class="btns"><button type="button" id="agentSummaryLoadingBack">返回</button><button onclick="hideModal()">关闭</button></div>':'')+'</div>');
-  const loadingBack=canBack&&document.getElementById('agentSummaryLoadingBack');if(loadingBack)loadingBack.onclick=()=>popModalBack();
-  const loading=document.getElementById('agentSummaryLoading');
-  try{
-    const [ok,config]=await connectionGet('/api/agents/config?id='+encodeURIComponent(id));
-    if(seq!==agentSettingsSequence||document.getElementById('agentSummaryLoading')!==loading)return;
-    if(!ok)throw Error(config.error||'读取失败');
-    const status=config.connection||{};
-    showModal('<div id="agentSummary"><div class="connection-heading">'+(canBack?'<button type="button" class="modal-back" id="agentSummaryBack">← 返回</button>':'')+'<h3>'+esc(config.values.label)+'</h3><button id="agentSummaryClose" aria-label="关闭">×</button></div>'
-      +agentInput('agentSummaryName','名称',config.values.label,'maxlength="40"')
-      +'<p id="agentSummaryStatus" class="hint" role="status">'+esc(status.label||'尚未连接')+'</p>'
-      +'<div class="btns"><button id="agentSummaryConnect">'+(['external','http'].includes(config.driver)?'连接设置':'检查连接')+'</button><button id="agentSummarySave" class="pri">完成</button></div>'
-      +'<button id="agentSummaryAdvanced" class="agent-advanced-entry">高级设置…</button></div>');
-    const root=document.getElementById('agentSummary'),get=name=>root.querySelector('#'+name);
-    if(canBack&&get('agentSummaryBack'))get('agentSummaryBack').onclick=()=>popModalBack();
-    get('agentSummaryClose').onclick=hideModal;
-    get('agentSummaryAdvanced').onclick=()=>{if(typeof pushModalBack==='function')pushModalBack(()=>openAgentSettings(id));openAgentAdvancedSettings(id);};
-    get('agentSummarySave').onclick=async()=>{
-      const label=get('agentSummaryName').value.trim();if(!label){get('agentSummaryStatus').textContent='请输入名称。';return}
-      if(label!==config.values.label){const [saved,result]=await post('/api/agents/config',{id,revision:config.revision,changes:{label}});if(!saved){get('agentSummaryStatus').textContent=result.error||'保存失败';return}await refreshContacts()}
-      if(document.getElementById('agentSummary')===root){if(canBack)popModalBack();else hideModal();}
-    };
-    get('agentSummaryConnect').onclick=async()=>{
-      if(['external','http'].includes(config.driver)){if(typeof pushModalBack==='function')pushModalBack(()=>openAgentSettings(id));startConnectionWizard(id);return}
-      const button=get('agentSummaryConnect');button.disabled=true;
-      try{const [connected,result]=await post('/api/contacts/check',{id});if(document.getElementById('agentSummary')===root)get('agentSummaryStatus').textContent=connected?(result.connection.label||'检查完成'):(result.error||'连接失败');await refreshContacts()}
-      catch(error){if(document.getElementById('agentSummary')===root)get('agentSummaryStatus').textContent=error.message||'检查失败，请重试。'}
-      finally{button.disabled=false}
-    };
-  }catch(error){if(seq===agentSettingsSequence&&document.getElementById('agentSummaryLoading')===loading){showModal('<h3>无法打开联系人</h3><p role="alert">'+esc(error.message)+'</p><div class="btns">'+(canBack?'<button type="button" id="agentSummaryErrBack">返回</button>':'')+'<button onclick="hideModal()">关闭</button></div>');const eb=canBack&&document.getElementById('agentSummaryErrBack');if(eb)eb.onclick=()=>popModalBack();}}
-}
-async function openAgentAdvancedSettings(id, tab = 'general') {
+async function openAgentSettings(id, focusMode = '', openAdvanced = false) {
   const seq=++agentSettingsSequence;
   const canBack=typeof hasModalBack==='function'&&hasModalBack();
   document.body.classList.remove('nav-open');
   stopConnectionWizard();
-  showModal('<div id="agentSettingsLoading"><h3>正在读取 Agent 设置…</h3><div class="btns">'+(canBack?'<button type="button" id="agentSettingsLoadingBack">返回</button>':'')+'<button onclick="hideModal()">关闭</button></div></div>');
+  showModal('<div id="agentSettingsLoading"><h3>正在读取 Harness 配置…</h3><div class="btns">'+(canBack?'<button type="button" id="agentSettingsLoadingBack">返回</button>':'')+'<button onclick="hideModal()">关闭</button></div></div>');
   const loadingBack=canBack&&document.getElementById('agentSettingsLoadingBack');if(loadingBack)loadingBack.onclick=()=>popModalBack();
   const loading=document.getElementById('agentSettingsLoading');
   try{
     const [ok,config]=await connectionGet('/api/agents/config?id='+encodeURIComponent(id));
     if(seq!==agentSettingsSequence || document.getElementById('agentSettingsLoading')!==loading)return;
-    if(!ok)throw Error(config.error || '读取 Agent 设置失败');
-    showModal(agentSettingsMarkup(config));bindAgentSettings(config);
-    const choice = document.querySelector('[data-agent-tab="'+tab+'"]');if(choice)choice.click();
-  }catch(error){if(seq===agentSettingsSequence && document.getElementById('agentSettingsLoading')===loading){showModal('<h3>无法打开设置</h3><p role="alert">'+esc(error.message)+'</p><div class="btns">'+(canBack?'<button type="button" id="agentSettingsErrBack">返回</button>':'')+'<button onclick="hideModal()">关闭</button></div>');const eb=canBack&&document.getElementById('agentSettingsErrBack');if(eb)eb.onclick=()=>popModalBack();}}
+    if(!ok)throw Error(config.error || '读取 Harness 配置失败');
+    const mode = resolveHarnessConfigMode(config, focusMode);
+    showModal(agentSettingsMarkup(config, { mode, openAdvanced, canBack }));
+    bindAgentSettings(config, { mode, canBack });
+  }catch(error){
+    if(seq===agentSettingsSequence && document.getElementById('agentSettingsLoading')===loading){
+      showModal('<h3>无法打开配置</h3><p role="alert">'+esc(error.message)+'</p><div class="btns">'+(canBack?'<button type="button" id="agentSettingsErrBack">返回</button>':'')+'<button onclick="hideModal()">关闭</button></div>');
+      const eb=canBack&&document.getElementById('agentSettingsErrBack');if(eb)eb.onclick=()=>popModalBack();
+    }
+  }
 }
-function bindAgentSettings(config) {
+async function openAgentAdvancedSettings(id, tab = 'general') {
+  const mode = tab === 'desktop' ? 'desktop' : tab === 'cli' ? 'cli' : '';
+  return openAgentSettings(id, mode, true);
+}
+function bindAgentSettings(config, opts = {}) {
   const root=document.getElementById('agentSettings'),get=id=>root.querySelector('#'+id);
   const current=()=>document.getElementById('agentSettings')===root;
+  if (root.dataset) root.dataset.defaultTouched = 'false';
   let saving=false;
-  const message=text=>{if(current())get('agentSettingsMessage').textContent=text;};
-  root.querySelectorAll('[data-agent-tab]').forEach(button=>button.onclick=()=>{
-    root.querySelectorAll('[data-agent-tab]').forEach(b=>b.setAttribute('aria-pressed',String(b===button)));
-    root.querySelectorAll('[data-agent-panel]').forEach(panel=>panel.hidden=panel.dataset.agentPanel!==button.dataset.agentTab);
+  const message=text=>{if(current() && get('agentSettingsMessage'))get('agentSettingsMessage').textContent=text;};
+
+  // Sync primary CLI path input with bin[0] in advanced list editor
+  const primaryBinInput = get('agentPrimaryBin');
+  const syncPrimaryToBinList = () => {
+    if (!primaryBinInput) return;
+    const box = root.querySelector('[data-agent-list="bin"] [data-agent-rows]');
+    if (!box) return;
+    const val = primaryBinInput.value.trim();
+    const first = box.querySelector('[data-agent-value]');
+    if (first) first.value = val;
+    else if (val) box.innerHTML = agentListRow(val, '程序完整路径或命令名称');
+  };
+  const syncBinListToPrimary = () => {
+    if (!primaryBinInput) return;
+    const first = root.querySelector('[data-agent-list="bin"] [data-agent-value]');
+    primaryBinInput.value = first ? first.value : '';
+  };
+  if (primaryBinInput) primaryBinInput.oninput = syncPrimaryToBinList;
+  const binEditor = root.querySelector('[data-agent-list="bin"]');
+  if (binEditor) binEditor.addEventListener('input', syncBinListToPrimary);
+
+  root.querySelectorAll('[data-hc-mode-btn]').forEach(btn => {
+    btn.onclick = () => {
+      const nextMode = btn.dataset.hcModeBtn;
+      if (!nextMode || nextMode === (root.dataset.hcMode || opts.mode)) return;
+      const openAdv = !!(get('agentAdvancedDetails') && get('agentAdvancedDetails').open);
+      if (typeof setModalBeforeClose === 'function') setModalBeforeClose(null);
+      showModal(agentSettingsMarkup(config, { mode: nextMode, openAdvanced: openAdv, canBack: !!opts.canBack }));
+      bindAgentSettings(config, { ...opts, mode: nextMode });
+    };
   });
+
   const hasDirtyChanges=()=>{
     try{return Object.keys(collectAgentSettings(root,config)).length>0;}catch(e){return false;}
   };
@@ -187,31 +384,39 @@ function bindAgentSettings(config) {
     return await askDiscard(text);
   };
   if(typeof setModalBeforeClose==='function'){
-    setModalBeforeClose(()=>canLeave('尚有未保存的 Agent 设置，关闭并放弃这些修改？'));
+    setModalBeforeClose(()=>canLeave('尚有未保存的 Harness 配置，关闭并放弃这些修改？'));
   }
   const close=()=>{
     if(saving)return;
     if(!hasDirtyChanges()){hideModal();return;}
     if(typeof requestCloseModal==='function'){requestCloseModal();return;}
-    askDiscard('尚有未保存的 Agent 设置，关闭并放弃这些修改？').then(ok=>{if(ok)hideModal();});
+    askDiscard('尚有未保存的 Harness 配置，关闭并放弃这些修改？').then(ok=>{if(ok)hideModal();});
   };
   const goBack=()=>{
     if(typeof setModalBeforeClose==='function')setModalBeforeClose(null);
     if(typeof hasModalBack==='function'&&hasModalBack())popModalBack();
-    else openAgentSettings(config.id);
+    else hideModal();
   };
-  get('agentSettingsBack').onclick=()=>{
-    if(saving)return;
-    if(!hasDirtyChanges()){goBack();return;}
-    askDiscard('放弃未保存的高级设置并返回？').then(ok=>{if(ok)goBack();});
-  };
-  get('agentSettingsClose').onclick=close;get('agentSettingsCancel').onclick=close;
+  if(get('agentSettingsBack')) {
+    get('agentSettingsBack').onclick=()=>{
+      if(saving)return;
+      if(!hasDirtyChanges()){goBack();return;}
+      askDiscard('放弃未保存的配置并返回？').then(ok=>{if(ok)goBack();});
+    };
+  }
+  get('agentSettingsClose').onclick=close;
+  get('agentSettingsCancel').onclick=close;
+
   root.onclick=event=>{
-    const remove=event.target.closest('[data-agent-remove]');if(remove)remove.closest('.agent-value-row').remove();
-    const add=event.target.closest('[data-agent-add]');if(add){const rows=add.closest('[data-agent-list]').querySelector('[data-agent-rows]');rows.insertAdjacentHTML('beforeend',agentListRow(''));rows.lastElementChild.querySelector('input').focus();}
-    const model=event.target.closest('[data-agent-remove-model]');if(model){model.closest('.agent-model-row').remove();refreshModelChoices();refreshEfforts();}
+    const remove=event.target.closest('[data-agent-remove]');
+    if(remove){remove.closest('.agent-value-row').remove();syncBinListToPrimary();}
+    const add=event.target.closest('[data-agent-add]');
+    if(add){const rows=add.closest('[data-agent-list]').querySelector('[data-agent-rows]');rows.insertAdjacentHTML('beforeend',agentListRow(''));rows.lastElementChild.querySelector('input').focus();}
+    const model=event.target.closest('[data-agent-remove-model]');
+    if(model){model.closest('.agent-model-row').remove();refreshModelChoices();refreshEfforts();}
   };
-  get('agentAddModel').onclick=()=>{get('agentModelRows').insertAdjacentHTML('beforeend',agentModelRow('',[]));get('agentModelRows').lastElementChild.querySelector('input').focus();};
+  if(get('agentAddModel')) get('agentAddModel').onclick=()=>{get('agentModelRows').insertAdjacentHTML('beforeend',agentModelRow('',[],''));get('agentModelRows').lastElementChild.querySelector('input').focus();};
+
   const refreshEfforts=()=>{
     const model=get('agentDefaultModel').value.trim() || (config.program_default||{}).model || ((config.capabilities||{}).models||[])[0] || '';
     const values=config.values,caps=config.capabilities || {};
@@ -231,7 +436,7 @@ function bindAgentSettings(config) {
       select.value='';
     }
     select.dataset.initialized='true';
-    get('agentEffortHint').textContent=options.length?'可选 effort 随模型变化。':'当前索引没有此模型的 effort 选项，可在下方补充。';
+    get('agentEffortHint').textContent=options.length?'可选 effort 随模型变化。':'当前索引无 effort 选项，可在下方高级参数补充。';
   };
   const modelChoice=get('agentDefaultModelChoice'),modelInput=get('agentDefaultModel'),customModel=get('agentCustomModel');
   const refreshModelChoices=()=>{
@@ -248,10 +453,20 @@ function bindAgentSettings(config) {
   };
   modelInput.oninput=()=>{ if (root.dataset) root.dataset.defaultTouched = 'true'; refreshEfforts(); };
   get('agentDefaultEffort').onchange=()=>{ if (root.dataset) root.dataset.defaultTouched = 'true'; };
-  get('agentModelRows').onchange=event=>{if(event.target.matches('[data-agent-model-id]'))refreshModelChoices();refreshEfforts();};
+  if(get('agentModelRows')) get('agentModelRows').onchange=event=>{if(event.target.matches('[data-agent-model-id]'))refreshModelChoices();refreshEfforts();};
   refreshEfforts();
-  const hostChanged=()=>{const host=config.hosts.find(h=>h.id===get('agentDesktopHost').value);get('agentMcpPath').disabled=!!host && host.kind==='claude';get('agentMcpPathHint').textContent=host && host.kind==='claude'?'此宿主通过 Claude 命令管理 MCP，无需指定保存位置。':'应用会保留其他 MCP 项目，并备份原文件。';};
-  get('agentDesktopHost').onchange=()=>{const host=config.hosts.find(h=>h.id===get('agentDesktopHost').value);get('agentMcpPath').value=host?host.path:'';hostChanged();};hostChanged();
+
+  const hostChanged=()=>{
+    if(!get('agentDesktopHost') || !get('agentMcpPath')) return;
+    const host=(config.hosts||[]).find(h=>h.id===get('agentDesktopHost').value);
+    get('agentMcpPath').disabled=!!host && host.kind==='claude';
+    if(get('agentMcpPathHint')) get('agentMcpPathHint').textContent=host && host.kind==='claude'?'此宿主通过 Claude 命令管理 MCP，无需指定保存位置。':'应用会保留其他 MCP 项目，并自动备份原文件。';
+  };
+  if(get('agentDesktopHost')) {
+    get('agentDesktopHost').onchange=()=>{const host=(config.hosts||[]).find(h=>h.id===get('agentDesktopHost').value);if(get('agentMcpPath'))get('agentMcpPath').value=host?host.path:'';hostChanged();};
+    hostChanged();
+  }
+
   const fileButtons=[...root.querySelectorAll('[data-agent-file]')];
   const bridge=window.anyDesktop||window.cojamDesktop||null;
   const legacyFileApi=()=>window.pywebview&&window.pywebview.api&&typeof window.pywebview.api.choose_agent_file==='function'?window.pywebview.api:null;
@@ -259,40 +474,156 @@ function bindAgentSettings(config) {
   exposePicker();
   if(bridge&&typeof bridge.ready==='function')bridge.ready(exposePicker);
   else window.addEventListener('pywebviewready',exposePicker,{once:true});
-  fileButtons.forEach(button=>button.onclick=async()=>{button.disabled=true;try{const path=await (bridge?bridge.chooseAgentFile():legacyFileApi().choose_agent_file());if(!current() || !path)return;const kind=button.dataset.agentFile;if(kind==='cli'){const box=root.querySelector('[data-agent-list="bin"] [data-agent-rows]');if(!box.firstElementChild)box.innerHTML=agentListRow('');box.querySelector('input').value=path;}else get(kind==='desktop'?'agentDesktopPath':'agentMcpPath').value=path;}catch(error){message(error.message || '无法选择程序');}finally{button.disabled=false;}});
-  const save=async()=>{
+  fileButtons.forEach(button=>button.onclick=async()=>{
+    button.disabled=true;
+    try{
+      const path=await (bridge?bridge.chooseAgentFile():legacyFileApi().choose_agent_file());
+      if(!current() || !path)return;
+      const kind=button.dataset.agentFile;
+      if(kind==='cli'){
+        const box=root.querySelector('[data-agent-list="bin"] [data-agent-rows]');
+        if(box){if(!box.firstElementChild)box.innerHTML=agentListRow('');box.querySelector('input').value=path;}
+        if(primaryBinInput)primaryBinInput.value=path;
+      } else {
+        const target = get(kind==='desktop'?'agentDesktopPath':'agentMcpPath');
+        if(target) target.value=path;
+      }
+    }catch(error){message(error.message || '无法选择程序');}
+    finally{button.disabled=false;}
+  });
+
+  const save=async(silentNoChange = false)=>{
     if(saving)return false;
-    let changes;try{changes=collectAgentSettings(root,config);}catch(error){message(error.message);return false;}
-    if(!Object.keys(changes).length){message('设置未发生变化。');return true;}
+    let changes;
+    try{changes=collectAgentSettings(root,config);}catch(error){message(error.message);return false;}
+    if(!Object.keys(changes).length){if(!silentNoChange)message('设置未发生变化。');return true;}
     saving=true;get('agentSettingsSave').disabled=true;message('正在保存…');
     try{
       const [ok,result]=await post('/api/agents/config',{id:config.id,revision:config.revision,changes});
       if(!ok)throw Error(result.error || '保存失败');
       config=result.config;
       if(current()){
-        // Keep the user's active tab and inputs; use the server's revision for subsequent saves.
-        message('已保存。默认值与程序位置已更新；已有会议的单独设置保留。');
-        root.querySelector('h3').textContent=config.values.label;
+        message('已保存。默认配置与程序位置已更新；已有会话单独设置保留。');
+        const h3 = root.querySelector('h3');
+        if(h3) h3.textContent=config.values.label;
       }
-      await refreshContacts();if(current() && RID)await loadState();
+      await refreshContacts();if(current() && typeof RID !== 'undefined' && RID)await loadState();
       return true;
     }catch(error){message(error.message || '保存失败，请重试');return false;}
     finally{saving=false;if(current())get('agentSettingsSave').disabled=false;}
   };
-  get('agentSettingsSave').onclick=save;
-  get('agentApplyMcp').onclick=async()=>{
-    const replace=get('agentReplaceKey');if(config.connection.has_key && !(replace && replace.checked)){message('请确认更换已有密钥；这会使旧客户端的密钥失效。');return;}
-    if(!await save() || !current())return;
-    const button=get('agentApplyMcp');button.disabled=true;message('正在应用 MCP 配置…');
-    try{const [ok,result]=await post('/api/agents/config/mcp',{id:config.id,revision:config.revision,replace_key:!!(replace && replace.checked)});if(!ok)throw Error(result.error || '应用失败');config.connection.has_key=true;message(result.message);if(!get('agentReplaceKey'))button.insertAdjacentHTML('beforebegin','<label class="agent-check"><input type="checkbox" id="agentReplaceKey">应用时更换已有接入密钥（旧客户端需重新接入）</label>');await refreshContacts();}catch(error){message(error.message);}finally{if(current())button.disabled=false;}
+  get('agentSettingsSave').onclick=()=>save(false);
+
+  const quickVerify = get('agentQuickVerify');
+  if (quickVerify) quickVerify.onclick = async () => {
+    if (!await save(true) || !current()) return;
+    quickVerify.disabled = true;
+    const titleEl = get('agentQuickTitle'), statusEl = get('agentQuickStatus'), heroEl = get('agentQuickHero');
+    if (statusEl) statusEl.textContent = '正在检测连接与程序状态…';
+    try {
+      const [connected, result] = await post('/api/contacts/check', { id: config.id });
+      if (!current()) return;
+      const conn = (result && result.connection) || {};
+      const okState = connected && ['ready', 'connected'].includes(conn.state);
+      if (heroEl) { heroEl.classList.remove('is-ok', 'is-err', 'is-pending'); heroEl.classList.add(okState ? 'is-ok' : 'is-err'); }
+      if (titleEl) titleEl.textContent = okState ? '✓ 已验证，可自动回复' : (conn.label || '连接验证失败');
+      if (statusEl) statusEl.textContent = okState
+        ? (conn.detail || '检测通过！点击「分配到会话…」即可拉进会议室协作。')
+        : ((result && result.error) || conn.detail || '请检查程序路径或登录状态后重试。');
+      quickVerify.textContent = okState ? '重新检测连接' : '重试检测';
+      await refreshContacts();
+    } catch (error) {
+      if (current() && statusEl) statusEl.textContent = error.message || '检测失败，请重试。';
+    } finally {
+      if (current()) quickVerify.disabled = false;
+    }
   };
-  get('agentStopStandby').onclick=async()=>{const [ok,result]=await post('/api/members/standby/stop',{id:config.id});message(ok?'待命已停止。':result.error || '停止失败');await refreshContacts();};
-  get('agentConnectionGuide').onclick=async()=>{if(Object.keys(collectAgentSettings(root,config)).length && !await save())return;if(current()){const activeTab=root.querySelector('[data-agent-tab][aria-pressed="true"]')?.dataset.agentTab||'general';if(typeof pushModalBack==='function')pushModalBack(()=>openAgentAdvancedSettings(config.id,activeTab));startConnectionWizard(config.id);}};
+
+  if (get('agentApplyMcp')) get('agentApplyMcp').onclick = async () => {
+    const replace = get('agentReplaceKey');
+    if (config.connection.has_key && !(replace && replace.checked)) {
+      message('请先勾选「更换已有接入密钥」以确认重新写入。');
+      return;
+    }
+    if (!await save(true) || !current()) return;
+    const button = get('agentApplyMcp');
+    button.disabled = true;
+    const statusEl = get('agentQuickStatus');
+    if (statusEl) statusEl.textContent = '正在写入 MCP 配置并生成密钥…';
+    try {
+      const [ok, result] = await post('/api/agents/config/mcp', { id: config.id, revision: config.revision, replace_key: !!(replace && replace.checked) });
+      if (!ok) throw Error(result.error || '应用失败');
+      config.connection.has_key = true;
+      const heroEl = get('agentQuickHero'), titleEl = get('agentQuickTitle');
+      if (heroEl) { heroEl.classList.remove('is-err'); heroEl.classList.add('is-pending'); }
+      if (titleEl) titleEl.textContent = 'MCP 已写入，等待待命心跳';
+      if (statusEl) statusEl.textContent = result.message;
+      message(result.message);
+      if (!get('agentReplaceKey')) {
+        const act = root.querySelector('.hc-hero-actions');
+        if (act) act.insertAdjacentHTML('afterbegin', '<label class="agent-check hc-replace-key"><input type="checkbox" id="agentReplaceKey">更换已有接入密钥</label>');
+      }
+      button.textContent = '重新写入 MCP 配置';
+      await refreshContacts();
+    } catch (error) {
+      message(error.message);
+      if (statusEl) statusEl.textContent = error.message;
+    } finally {
+      if (current()) button.disabled = false;
+    }
+  };
+
+  if (get('agentStopStandby')) get('agentStopStandby').onclick = async () => {
+    const [ok, result] = await post('/api/members/standby/stop', { id: config.id });
+    message(ok ? '待命已停止。' : result.error || '停止失败');
+    await refreshContacts();
+    if (ok && current()) {
+      get('agentStopStandby').hidden = true;
+      if (get('agentQuickTitle')) get('agentQuickTitle').textContent = '待命已停止';
+    }
+  };
+
+  const openAssign = async () => {
+    if (hasDirtyChanges() && !await save(true)) return;
+    if (!current()) return;
+    if (typeof setModalBeforeClose === 'function') setModalBeforeClose(null);
+    if (typeof pushModalBack === 'function') pushModalBack(() => openAgentSettings(config.id, root.dataset.hcMode || opts.mode));
+    startConnectionWizard(config.id, 'assign');
+  };
+  if (get('agentAssignRoom')) get('agentAssignRoom').onclick = openAssign;
+
+  const openWizard = async () => {
+    if (hasDirtyChanges() && !await save(true)) return;
+    if (!current()) return;
+    if (typeof setModalBeforeClose === 'function') setModalBeforeClose(null);
+    if (typeof pushModalBack === 'function') pushModalBack(() => openAgentSettings(config.id, root.dataset.hcMode || opts.mode));
+    startConnectionWizard(config.id);
+  };
+  if (get('agentConnectionGuide')) get('agentConnectionGuide').onclick = openWizard;
+  if (get('agentQuickConnWizard')) get('agentQuickConnWizard').onclick = openWizard;
+
+  if (get('agentHeartbeatBtn')) get('agentHeartbeatBtn').onclick = () => {
+    if (typeof openConnectionSettingsModal !== 'function') return;
+    if (typeof setModalBeforeClose === 'function') setModalBeforeClose(null);
+    if (typeof pushModalBack === 'function') pushModalBack(() => openAgentSettings(config.id, root.dataset.hcMode || opts.mode, true));
+    openConnectionSettingsModal(config.id);
+  };
+
   const membership=async()=>{
     await pollRooms();if(!current())return;
-    get('agentJoinedRooms').innerHTML=ROOMS.filter(r=>!r.archived).map(r=>'<div class="agent-room-row"><span>'+esc(r.title)+'<small>'+((r.participants || []).includes(config.id)?'已加入':'未加入')+'</small></span><button type="button" data-agent-room="'+esc(r.id)+'">设置成员与权限</button></div>').join('') || '<p class="hint">暂无会话，创建后可在这里设置。</p>';
-    root.querySelectorAll('[data-agent-room]').forEach(button=>button.onclick=async()=>{if(Object.keys(collectAgentSettings(root,config)).length && !await save())return;if(current()){if(typeof pushModalBack==='function')pushModalBack(()=>openAgentAdvancedSettings(config.id,'joining'));openAgentMembership(config.id,button.dataset.agentRoom);}});
-  };membership().catch(error=>message(error.message));
+    const box = get('agentJoinedRooms');
+    if(!box) return;
+    box.innerHTML=ROOMS.filter(r=>!r.archived).map(r=>'<div class="agent-room-row"><span>'+esc(r.title)+'<small>'+((r.participants || []).includes(config.id)?'已加入':'未加入')+'</small></span><button type="button" data-agent-room="'+esc(r.id)+'">设置成员与权限</button></div>').join('') || '<p class="hint">暂无会话，创建后可在这里设置。</p>';
+    root.querySelectorAll('[data-agent-room]').forEach(button=>button.onclick=async()=>{
+      if(hasDirtyChanges() && !await save(true))return;
+      if(current()){
+        if (typeof setModalBeforeClose === 'function') setModalBeforeClose(null);
+        if(typeof pushModalBack==='function')pushModalBack(()=>openAgentSettings(config.id, root.dataset.hcMode || opts.mode, true));
+        openAgentMembership(config.id,button.dataset.agentRoom);
+      }
+    });
+  };
+  membership().catch(error=>message(error.message));
 }
 function groupAgentSettings(contacts, catalog){
   const active=[], presets=[];
@@ -312,37 +643,32 @@ async function openAgentManager() {
   if(!agCat&&!await loadContactPanel('Agent 与连接',pollContacts(),openAgentManager))return;
   const local=agCat.local_workspace!==false;
   const {active,presets}=groupAgentSettings(CONTACTS,agCat);
-  const agentRows=agents=>agents.map(a=>'<div class="agent-room-row"><span><b>'+esc(a.label)+'</b><small>'+esc(a.enabled?contactStatusLabel(a):'未找到程序，可修改路径')+'</small></span><button type="button" data-agent-settings="'+esc(a.id)+'">详情</button></div>').join('');
+  const agentRows=agents=>agents.map(a=>'<div class="agent-room-row"><span><b>'+esc(a.label)+'</b><small>'+esc(a.enabled?contactStatusLabel(a):'未找到程序，可修改路径')+'</small></span><button type="button" data-agent-settings="'+esc(a.id)+'">配置</button></div>').join('');
   showModal('<div id="agentManager"><div class="connection-heading">'+(canBack?'<button type="button" class="modal-back" id="agentManagerBack">← 返回</button>':'')+'<div><span class="eyebrow">应用设置</span><h3>Agent 与连接</h3></div><button id="agentManagerClose" aria-label="关闭设置">×</button></div>'
-    +'<p class="hint">选择联系人查看状态，或添加新的 AI。</p>'
-    +'<div class="agent-manager-tools">'+(local?'<button id="contactsScan">查找已安装的 AI</button>':'')+'<button id="connSettingsBtn">连接与心跳</button></div>'
+    +'<p class="hint">选择联系人修改配置，或扫描并接入新的 Harness。</p>'
+    +'<div class="agent-manager-tools">'+(local?'<button id="contactsScan" class="pri">扫描与接入 Harness</button>':'')+'<button id="connSettingsBtn">连接与心跳</button></div>'
     +'<h4>我的 Agent <span class="badge">'+active.length+'</span></h4>'
     +(agentRows(active)||'<p class="nav-empty">还没有接入 Agent。</p>')
-    +(presets.length?'<details class="connection-advanced"><summary>其他预置 Agent（'+presets.length+'）</summary>'+agentRows(presets)+'</details>':'')
-    +'<div class="btns agent-settings-actions"><button id="agentManagerDone">完成</button><button id="agentManagerAdd" class="pri">添加 Agent</button></div></div>');
+    +(presets.length?'<details class="connection-advanced"><summary>其他预置（'+presets.length+'）</summary>'+agentRows(presets)+'</details>':'')
+    +'<div class="btns"><button id="agentManagerAdd">＋ 添加 Harness</button><button id="agentManagerDone" class="pri">完成</button></div></div>');
   if(canBack&&document.getElementById('agentManagerBack'))document.getElementById('agentManagerBack').onclick=()=>popModalBack();
   mbox.querySelectorAll('[data-agent-settings]').forEach(b=>b.onclick=()=>{pushBack(()=>openAgentManager());openAgentSettings(b.dataset.agentSettings)});
-  document.getElementById('agentManagerAdd').onclick=()=>{pushBack(()=>openAgentManager());startConnectionWizard('','ai')};
+  document.getElementById('agentManagerAdd').onclick=()=>{pushBack(()=>openAgentManager());openDiscoveryModal(false)};
   document.getElementById('agentManagerClose').onclick=hideModal;
   document.getElementById('agentManagerDone').onclick=()=>{if(canBack)popModalBack();else hideModal();};
   document.getElementById('connSettingsBtn').onclick=()=>{pushBack(()=>openAgentManager());openConnectionSettingsModal()};
   if(local)document.getElementById('contactsScan').onclick=()=>{pushBack(()=>openAgentManager());openDiscoveryModal(true)};
 }
 async function openAgentMembership(id, roomId) {
-  document.body.classList.remove('nav-open');
   const canBack=typeof hasModalBack==='function'&&hasModalBack();
-  const goBack=()=>{if(canBack)popModalBack();else openAgentSettings(id);};
-  showModal('<div id="agentMembershipLoading"><h3>正在读取会话权限…</h3><div class="btns"><button type="button" id="agentMembershipLoadingBack">返回</button><button onclick="hideModal()">关闭</button></div></div>');
-  document.getElementById('agentMembershipLoadingBack').onclick=goBack;
-  const loading=document.getElementById('agentMembershipLoading');
   const [ok,state]=await connectionGet('/api/r/'+encodeURIComponent(roomId)+'/state');
-  if(document.getElementById('agentMembershipLoading')!==loading)return;
-  if(!ok){showModal('<h3>读取失败</h3><p>'+esc(state.error || '会话不可用')+'</p><div class="btns"><button type="button" id="agentMembershipErrBack">返回</button><button onclick="hideModal()">关闭</button></div>');document.getElementById('agentMembershipErrBack').onclick=goBack;return;}
-  const contact=CONTACTS.find(a=>a.id===id),perms=(state.permissions || {})[id] || (contact && contact.default_permissions) || {};
-  showModal('<div id="agentMembership"><div class="connection-heading"><button type="button" class="modal-back" id="agentMembershipTopBack">← 返回</button><h3>'+esc(contact?contact.label:id)+' · '+esc(state.title)+'</h3><button type="button" id="agentMembershipClose" aria-label="关闭">×</button></div><label class="agent-check"><input id="agentRoomJoined" type="checkbox"'+(state.participants.includes(id)?' checked':'')+'>加入此会话</label><h4>此会话内的权限</h4>'+agentPermissionFields(perms,'data-agent-room-permission')+'<p class="hint">只修改此联系人；其他成员和权限保持不变。</p><p id="agentMembershipMessage" role="status"></p><div class="btns"><button id="agentMembershipBack">返回 Agent 设置</button><button id="agentMembershipSave" class="pri">保存</button></div></div>');
-  const root=document.getElementById('agentMembership');
-  document.getElementById('agentMembershipClose').onclick=hideModal;
-  document.getElementById('agentMembershipTopBack').onclick=goBack;
-  document.getElementById('agentMembershipBack').onclick=goBack;
-  document.getElementById('agentMembershipSave').onclick=async event=>{const button=event.currentTarget;button.disabled=true;try{const permissions=Object.fromEntries([...root.querySelectorAll('[data-agent-room-permission]')].map(i=>[i.dataset.agentRoomPermission,i.checked]));const [ok,result]=await post('/api/r/'+encodeURIComponent(roomId)+'/invite',{contact:id,joined:root.querySelector('#agentRoomJoined').checked,permissions});if(document.getElementById('agentMembership')!==root)return;root.querySelector('#agentMembershipMessage').textContent=ok?'成员和权限已保存。':result.error || '保存失败';if(ok){await pollRooms();if(RID===roomId)await loadState();}}catch(error){if(document.getElementById('agentMembership')===root)root.querySelector('#agentMembershipMessage').textContent=error.message;}finally{button.disabled=false;}};
+  if(!ok){showModal('<h3>无法读取会话</h3><p role="alert">'+esc(state.error || '读取失败')+'</p><div class="btns">'+(canBack?'<button type="button" id="amErrBack">返回</button>':'')+'<button onclick="hideModal()">关闭</button></div>');const eb=canBack&&document.getElementById('amErrBack');if(eb)eb.onclick=()=>popModalBack();return;}
+  const contact=CONTACTS.find(a=>a.id===id) || {label:id},joined=(state.participants || []).includes(id);
+  const perms=(state.permissions || {})[id] || contact.default_permissions || {};
+  showModal('<div id="agentMembership"><div class="connection-heading">'+(canBack?'<button type="button" class="modal-back" id="amBack">← 返回</button>':'')+'<span class="eyebrow">会话成员与权限</span><button id="amClose" aria-label="关闭">×</button></div><h3>'+esc(contact.label)+' · '+esc(state.title)+'</h3><p class="hint">权限只作用于这个会话；干活还需要会话切换到干活模式。</p>'+agentPermissionFields(perms,'data-member-permission')+'<p id="amMsg" class="hint" role="alert"></p><div class="btns">'+(joined?'<button type="button" id="amRemove">移出此会话</button>':'')+'<button type="button" id="amSave" class="pri">'+(joined?'保存权限':'加入此会话')+'</button></div></div>');
+  const leave=()=>{if(canBack)popModalBack();else openAgentSettings(id,'',true);};
+  if(canBack&&document.getElementById('amBack'))document.getElementById('amBack').onclick=leave;
+  document.getElementById('amClose').onclick=hideModal;
+  document.getElementById('amSave').onclick=async()=>{const permissions=Object.fromEntries([...mbox.querySelectorAll('[data-member-permission]')].map(i=>[i.dataset.memberPermission,i.checked]));const inviteRequest=typeof postWithDeviceApproval==='function'?postWithDeviceApproval:post;const [saved,result]=await inviteRequest('/api/r/'+encodeURIComponent(roomId)+'/invite',{contact:id,permissions});if(!saved){document.getElementById('amMsg').textContent=result.error || '保存失败';return;}await pollRooms();if(typeof RID !== 'undefined' && RID===roomId)await loadState();leave();};
+  if(joined)document.getElementById('amRemove').onclick=async()=>{const [removed,result]=await post('/api/r/'+encodeURIComponent(roomId)+'/kick',{ai:id});if(!removed){document.getElementById('amMsg').textContent=result.error || '移出失败';return;}await pollRooms();if(typeof RID !== 'undefined' && RID===roomId)await loadState();leave();};
 }

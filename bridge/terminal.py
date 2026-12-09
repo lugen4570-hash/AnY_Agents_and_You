@@ -166,6 +166,8 @@ def _format_ctx_line(ctx):
     used = ctx.get("used") or 0
     win = ctx.get("window") or 0
     ratio = ctx.get("ratio") or 0
+    win_src = str(ctx.get("window_source") or "")
+    tag = "·参考" if win_src == "reference" else ("·自定义" if win_src == "custom" else "")
     if used and win:
         pct = min(100, max(0, round(used * 100 / win)))
         filled = min(10, max(0, round(pct / 10)))
@@ -173,7 +175,7 @@ def _format_ctx_line(ctx):
         ctx_style = f"bold {RED}" if pct >= 80 else (GOLD if pct >= 60 else f"dim {MUTED_TEXT}")
         used_k = f"{used / 1000:.0f}k" if used < 1_000_000 else f"{used / 1_000_000:.1f}M"
         win_k = f"{win / 1000:.0f}k" if win < 1_000_000 else f"{win / 1_000_000:.1f}M"
-        return f"上下文 {pct}% [{bar}] {used_k}/{win_k}", ctx_style
+        return f"上下文 {pct}% [{bar}] {used_k}/{win_k}{tag}", ctx_style
     if isinstance(ratio, (int, float)) and ratio > 0:
         pct = min(100, max(0, round(ratio * 100)))
         filled = min(10, max(0, round(pct / 10)))
@@ -182,7 +184,7 @@ def _format_ctx_line(ctx):
         return f"上下文 {pct}% [{bar}]", ctx_style
     if used:
         used_k = f"{used / 1000:.0f}k" if used < 1_000_000 else f"{used / 1_000_000:.1f}M"
-        return f"上下文 {used_k} tokens", f"dim {MUTED_TEXT}"
+        return f"上下文 已用 {used_k} tokens · 上限未知", f"dim {MUTED_TEXT}"
     return None
 
 

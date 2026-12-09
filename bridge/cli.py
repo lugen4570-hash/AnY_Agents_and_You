@@ -345,6 +345,75 @@ def filter_rooms_listing(listing, *, query="", project="", agent="", mode="", st
     return {**listing, "rooms": out_rooms, "projects": out_projects}
 
 
+def _group_discovery_items(detected):
+    desktop, cli = [], []
+    seen_desktop, seen_cli, seen_exe = set(), set(), set()
+    for item in detected or []:
+        if not isinstance(item, dict) or not item.get("id"):
+            continue
+        pid = item["id"]
+        is_bridge = item.get("level") == "bridge"
+        is_desktop = is_bridge or item.get("has_desktop") or item.get("level") == "mcp" or item.get("kind") in ("desktop", "both")
+        is_cli = (not is_bridge) and (item.get("has_cli") or item.get("level") == "direct" or item.get("kind") in ("cli", "both"))
+        if is_desktop and pid not in seen_desktop:
+            seen_desktop.add(pid)
+            status = ("已验证" if item.get("connected") else "待信任/配对") if is_bridge else (
+                "MCP 待命中" if item.get("desktop_standby") else (
+                    "已配置" if (item.get("desktop_configured") or item.get("mcp_configured") or item.get("mcp_installed")) else "未配置"))
+            desktop.append({"id": pid, "label": item.get("label") or pid, "status": status,
+                            "via": "bridge" if is_bridge else "mcp",
+                            "path": item.get("desktop_path") or (item.get("bridge") or {}).get("endpoint") or ""})
+        if is_cli and pid not in seen_cli:
+            exe = str(item.get("exe") or "").strip()
+            norm_exe = exe.lower()
+            if norm_exe and norm_exe in seen_exe:
+                continue
+            if norm_exe:
+                seen_exe.add(norm_exe)
+            seen_cli.add(pid)
+            ready = bool(item.get("cli_connected") or (item.get("level") == "direct" and item.get("connected")))
+            status = "已验证" if ready else ("已配置" if item.get("cli_configured") else "未配置")
+            cli.append({"id": pid, "label": item.get("label") or pid, "status": status,
+                        "via": item.get("cli_via") or item.get("via") or "cli", "path": exe})
+    return {"desktop": desktop, "cli": cli}
+
+
+def _run_agents(client, args):
+    if args.set_window:
+        pid, raw_win = args.set_window
+        from urllib.parse import quote
+        cfg = client.call("/api/agents/config?id=" + quote(pid, safe=""))
+        rev = cfg.get("revision") or ""
+        return client.call("/api/agents/config", {"id": pid, "revision": rev, "changes": {"context_window": raw_win}})
+    if args.verify:
+        pid = args.verify
+        client.call("/api/discovery/prepare", {"id": pid})
+        return client.call("/api/contacts/check", {"id": pid})
+    disc = client.call("/api/discovery/scan", {}) if args.scan else client.call("/api/discovery")
+    grouped = _group_discovery_items(disc.get("detected") or [])
+    payload = {
+        "detected_count": len(disc.get("detected") or []),
+        "desktop": grouped["desktop"],
+        "cli": grouped["cli"],
+    }
+    if not args.json:
+        print(f"已发现 {payload['detected_count']} 个本机 Harness（桌面端 {len(grouped['desktop'])} · CLI 端 {len(grouped['cli'])}）")
+        print("\n[桌面端]")
+        if grouped["desktop"]:
+            for row in grouped["desktop"]:
+                print(f"  - {row['label']} (@{row['id']})  [{row['status']}]  {row['path']}")
+        else:
+            print("  （未检测到受支持的桌面软件）")
+        print("\n[CLI 端]")
+        if grouped["cli"]:
+            for row in grouped["cli"]:
+                print(f"  - {row['label']} (@{row['id']})  [{row['status']}]  {row['path']}")
+        else:
+            print("  （未检测到命令行 CLI）")
+        return None
+    return payload
+
+
 def _run_device(client, args):
     if args.device_action == "list":
         return client.call("/api/devices")
@@ -452,6 +521,12 @@ def main(argv=None):
     upd.add_argument("--json", action="store_true", help="以 JSON 输出结果")
     doc = commands.add_parser("doctor", help="一键诊断本机 AnY CLI 与 Harness 环境")
     doc.add_argument("--json", action="store_true", help="以 JSON 输出结果")
+    ag_cmd = commands.add_parser("agents", help="按桌面端与 CLI 端查看本机 Harness 扫描状态、验证或设置上下文窗口")
+    ag_cmd.add_argument("--scan", action="store_true", help="立即重新扫描本机已安装的桌面端与 CLI 端 Harness")
+    ag_cmd.add_argument("--verify", metavar="AGENT_ID", help="一键准备并检测验证指定本机 Harness")
+    ag_cmd.add_argument("--set-window", nargs=2, metavar=("AGENT_ID", "TOKENS"),
+                        help="设置指定 Agent 的上下文窗口上限（如 200000 / 1M，填 0 清空）")
+    ag_cmd.add_argument("--json", action="store_true", help="以 JSON 输出结果")
     args = parser.parse_args(argv)
 
     if args.command == "doctor":
@@ -477,7 +552,7 @@ def main(argv=None):
             from .cli_account import run_account
 
             return run_account(client, args)
-        if args.command in ("device", "rooms", "messages", "send"):
+        if args.command in ("device", "rooms", "messages", "send", "agents"):
             from .cli_autostart import discover_port, server_ready
             if not server_ready(client.port):
                 state, found_port = discover_port(client.port)
@@ -485,6 +560,10 @@ def main(argv=None):
                     client.port = found_port
         if args.command == "device":
             result = _run_device(client, args)
+        elif args.command == "agents":
+            result = _run_agents(client, args)
+            if result is None:
+                return 0
         elif args.command == "rooms":
             result = client.call("/api/rooms")
             if any((args.query, args.project, args.agent, args.mode, args.status, args.only != "all")):

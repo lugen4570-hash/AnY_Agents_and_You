@@ -530,6 +530,61 @@ assert.equal(resRecent.projectGroups[0].rooms.map(r => r.id).join(','), 'r2,r1')
 const resPinned = applyRoomFilters(sampleRooms, sampleProjects, { status: 'pinned' }, { pinned: new Set(['r4']) });
 assert.equal(resPinned.totalRooms, 1);
 assert.equal(resPinned.standaloneRooms[0].id, 'r4');
+
+// 10. Context window provenance badges (reference / custom / unknown) + Dual-column Harness hub grouping & dedupe
+const refPill = h.buildHeaderRosterPillModel(
+  'antigravity',
+  { id: 'antigravity', label: 'Antigravity', color: '#3b82f6', enabled: true },
+  { ctx: { used: 22000, window: 1000000, window_source: 'reference', time: '12:00:00' }, model: { label: 'Gemini 4 Neon · high' } },
+  null,
+  { label: 'CLI 直连' },
+  new Set()
+);
+assert.equal(refPill.ctxPct, 2);
+assert.match(refPill.ctxDetail, /参考上限/);
+assert.equal(refPill.ctxUnknownWindow, false);
+
+const customPill = h.buildHeaderRosterPillModel(
+  'antigravity',
+  { id: 'antigravity', label: 'Antigravity', color: '#3b82f6', enabled: true },
+  { ctx: { used: 100000, window: 500000, window_source: 'custom', time: '12:01:00' }, model: { label: 'Custom' } },
+  null,
+  { label: 'CLI 直连' },
+  new Set()
+);
+assert.equal(customPill.ctxPct, 20);
+assert.match(customPill.ctxDetail, /自定义上限/);
+
+const unknownPill = h.buildHeaderRosterPillModel(
+  'customcli',
+  { id: 'customcli', label: 'Custom', color: '#666', enabled: true },
+  { ctx: { used: 18000, window: null, time: '12:02:00' }, model: { label: 'mystery-1' } },
+  null,
+  { label: 'CLI 直连' },
+  new Set()
+);
+assert.equal(unknownPill.ctxUnknownWindow, true);
+assert.match(unknownPill.ctxDetail, /上限未知/);
+
+// Dual-column Harness hub split & Qoder CLI exe deduplication
+const connCtx = vm.createContext({
+  URL, uiIcon: () => '', esc: s => String(s ?? ''),
+  document: { querySelector: () => null, body: { classList: { remove() {} } }, getElementById: () => null },
+  location: { origin: 'http://127.0.0.1:8765' },
+  CONTACTS: [], agCat: {}, ROOMS: [], PROJECTS: [],
+});
+vm.runInContext(connSrc, connCtx);
+const cols = connCtx.splitDiscoveryColumns([
+  { id: 'claude', label: 'Claude', kind: 'both', has_desktop: true, has_cli: true, level: 'direct', via: 'claude', cli_via: 'claude', cli_connected: true, mcp_installed: true, exe: 'D:/npm/claude.cmd' },
+  { id: 'qoder', label: 'Qoder', kind: 'both', has_desktop: true, has_cli: true, level: 'direct', via: 'cli', cli_via: 'cli', exe: 'C:/qoder/qodercli.exe' },
+  { id: 'qodercli', label: 'Qoder CLI', kind: 'cli', has_cli: true, level: 'direct', via: 'cli', cli_via: 'cli', exe: 'C:/qoder/qodercli.exe' },
+], { claude: { standby: true } });
+assert.equal(cols.desktop.length, 2);
+assert.equal(cols.desktop[0].item.id, 'claude');
+assert.equal(cols.desktop[0].badgeText, 'MCP 待命中');
+assert.equal(cols.cli.length, 2);
+assert.equal(cols.cli.map(r => r.item.id).join(','), 'claude,qoder');
+assert.equal(cols.cli[0].badgeText, '已验证');
 ''')
 
 

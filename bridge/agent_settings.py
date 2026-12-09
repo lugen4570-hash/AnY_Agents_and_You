@@ -14,6 +14,7 @@ LOCK = threading.RLock()
 ARG_KEYS = ("base", "new", "resume", "read", "work", "model", "effort", "acp")
 PERMISSIONS = {"read": True, "post": True, "trigger": True, "board": False, "files": False, "work": False}
 EDITABLE = {"label", "bin", "args", "prompt", "context", "models", "efforts", "model_efforts",
+            "context_window", "model_context_windows",
             "default", "desktop", "default_join", "default_permissions", "endpoint"}
 
 
@@ -76,6 +77,35 @@ def _strings(value, label, limit=100):
     return list(value)
 
 
+def _parse_context_window_value(value: Any, label: str = "上下文窗口") -> int | None:
+    if value is None or value == "" or value == 0:
+        return None
+    if isinstance(value, bool):
+        raise ValueError(label + "格式不正确")
+    if isinstance(value, int):
+        n = value
+    elif isinstance(value, str):
+        s = value.strip().lower().replace(",", "").replace("_", "")
+        if not s or s == "0":
+            return None
+        m = re.fullmatch(r"(\d+(?:\.\d+)?)\s*([km])?", s)
+        if not m:
+            raise ValueError(label + "请填写正整数，例如 200000 或 1M")
+        num = float(m.group(1))
+        unit = m.group(2)
+        if unit == "m":
+            n = int(round(num * 1_000_000))
+        elif unit == "k":
+            n = int(round(num * 1_000))
+        else:
+            n = int(round(num))
+    else:
+        raise ValueError(label + "格式不正确")
+    if n < 1024 or n > 100_000_000:
+        raise ValueError(label + "需在 1024 到 100,000,000 tokens 之间")
+    return n
+
+
 def validate(changes):
     if not isinstance(changes, dict) or set(changes) - EDITABLE:
         raise ValueError("包含不可修改的 Agent 字段")
@@ -111,6 +141,20 @@ def validate(changes):
         if any(not re.fullmatch(r"[A-Za-z0-9_\-]{1,20}", level)
                for levels in out["model_efforts"].values() for level in levels):
             raise ValueError("effort ID 格式不正确")
+    if "context_window" in out:
+        out["context_window"] = _parse_context_window_value(out["context_window"], "默认上下文窗口")
+    if "model_context_windows" in out:
+        raw_cw = out["model_context_windows"]
+        if not isinstance(raw_cw, dict) or len(raw_cw) > 100:
+            raise ValueError("模型上下文窗口格式不正确")
+        cleaned_cw: dict[str, int] = {}
+        for key, val in raw_cw.items():
+            if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9][\w.\-:/\[\]]{0,79}", key):
+                raise ValueError("模型 ID 格式不正确")
+            parsed = _parse_context_window_value(val, "模型上下文窗口")
+            if parsed is not None:
+                cleaned_cw[key] = parsed
+        out["model_context_windows"] = cleaned_cw
     for key, allowed in (("prompt", ("arg", "stdin")), ("context", ("delta", "full"))):
         if key in out and out[key] not in allowed:
             raise ValueError("提示词或上下文传递方式不正确")

@@ -595,8 +595,19 @@ function renderConnectionQrUrl(id, text) {
 async function startConnectionWizard(id, type) {
   stopConnectionWizard();
   document.body.classList.remove('nav-open');
-  const w = {seq: ++connectionSequence, step: 1, type: ['ai', 'external'].includes(type) ? '' : type || '',
-    page: type === 'ai' ? 'harness' : type === 'external' ? 'device' : 'entry', device: type === 'external' ? 'remote' : 'local', id: id || '', token: '', base: connectionBrowserOrigin(),
+  if (!id && type === 'ai') {
+    return openDiscoveryModal(false);
+  }
+  const directCustomLocal = !id && type === 'local_custom';
+  const directAssign = !!id && type === 'assign';
+  const normalizedType = directCustomLocal ? 'local'
+    : directAssign ? ''
+    : ['ai', 'external'].includes(type) ? '' : type || '';
+  const w = {seq: ++connectionSequence, step: 1, type: normalizedType,
+    page: type === 'external' ? 'device' : 'entry', device: type === 'external' ? 'remote' : 'local',
+    id: id || '', token: '', base: connectionBrowserOrigin(),
+    localChoice: directCustomLocal ? '__custom__' : '',
+    directCustomLocal,
     form: {}, status: null, busy: false, permissions: connectionDefaultPermissions()};
   connectionWizard = w;
   w.controller = new AbortController();
@@ -617,8 +628,14 @@ async function startConnectionWizard(id, type) {
       if (w.legacyDirect) {
         w.status = {state:'unsupported', label:'API Key 直连已停用', detail:'这个旧联系人使用已取消的 API Key 直连。已有会话和历史消息保留，但不能再验证或新建这种连接。'};
       }
-      w.localChoice = id; w.saved = true; w.step = 2;
+      w.localChoice = id; w.saved = true; w.step = directAssign ? 3 : 2;
       w.permissions = {...w.permissions, ...(contact.default_permissions || {})};
+      if (directAssign) {
+        await pollRooms();
+        if (connectionWizard !== w) return;
+        w.target = (typeof RID !== 'undefined' && RID) || (ROOMS.find(r => !r.archived) || {}).id || '__new__';
+        w.project = (PROJECTS[0] || {}).id || '__new__';
+      }
     } else if (w.type) w.step = 2;
     w.info = info;
     w.base = connectionDefaultBase(w.page === 'device' ? 'external' : w.type, info, connectionBrowserOrigin());
@@ -647,19 +664,31 @@ function connectionLeaveModal() {
 }
 function connectionBack(w) {
   if (w.busy) return;
-  if (w.step > 2) { w.step = w.step === 3 ? 2 : 3; renderConnectionWizard(); return; }
+  if (w.step > 2) {
+    if (w.step === 3 && w.initialContact && typeof hasModalBack === 'function' && hasModalBack()) {
+      connectionLeaveModal();
+      return;
+    }
+    w.step = w.step === 3 ? 2 : 3;
+    renderConnectionWizard();
+    return;
+  }
   if (w.step === 2 && !w.initialContact && w.type !== 'mydevice') {
-    const page = w.type === 'user' ? 'entry' : w.type === 'local' || w.type === 'http' || w.device === 'remote' ? 'kind' : 'desktop';
+    if (w.directCustomLocal || (w.type === 'http' && typeof hasModalBack === 'function' && hasModalBack())) {
+      connectionLeaveModal();
+      return;
+    }
+    const page = w.type === 'user' ? 'entry' : w.device === 'remote' ? 'kind' : 'entry';
     const {info, base, device, detected} = w;
     stopConnectionWizard();
     connectionWizard = {
-      seq: ++connectionSequence, step: w.type === 'http' ? 2 : 1, type: w.type === 'http' ? 'local' : '', page, device, info, base, detected,
+      seq: ++connectionSequence, step: 1, type: '', page, device, info, base, detected,
       form: {}, controller: new AbortController(), permissions: connectionDefaultPermissions(),
     };
     renderConnectionWizard();
     return;
   }
-  const previous = {join:'entry', harness:'entry', device:'harness', kind:w.device === 'remote' ? 'device' : 'harness', desktop:'kind'}[w.page];
+  const previous = {join:'entry', kind:w.device === 'remote' ? 'device' : ''}[w.page];
   if (w.step === 1 && previous) { w.page = previous; renderConnectionWizard(); }
   else connectionLeaveModal();
 }
@@ -756,11 +785,20 @@ function renderConnectionWizard() {
         connectionGo(w, w.device === 'remote' ? 'device' : 'kind');
       });
     } else {
-      connectionChoices(w, '连接 AnY 会话', '邀请成员进入本机，或加入其他主机的会议室。', [
-        ['join', ['加入其他 AnY 会议室', '粘贴邀请链接或 AnY 地址。', uiIcon('link')]],
+      connectionChoices(w, '连接 AnY 会话', '接入本机或远程 Harness，邀请成员进入本机，或加入其他主机的会议室。', [
+        ['harness', ['Harness 接入', '一键扫描并接入桌面端、CLI 端或自定义 Harness。', uiIcon('terminal')]],
         ['user', CONNECTION_TYPES.user],
-        ['harness', ['Harness 接入', '接入本机或其他设备上的 Harness。', uiIcon('terminal')]],
-      ], type => type === 'user' ? connectionSetup(w, 'user') : connectionGo(w, type));
+        ['join', ['加入其他 AnY 会议室', '粘贴邀请链接或 AnY 地址。', uiIcon('link')]],
+      ], type => {
+        if (type === 'harness') {
+          if (typeof pushModalBack === 'function') pushModalBack(() => startConnectionWizard());
+          openDiscoveryModal(false);
+        } else if (type === 'user') {
+          connectionSetup(w, 'user');
+        } else {
+          connectionGo(w, type);
+        }
+      });
     }
   } else if (w.step === 2) renderConnectionSetup(w);
   else if (w.step === 3) renderConnectionAssignment(w);
@@ -867,7 +905,13 @@ function renderConnectionSetup(w) {
       { id: 'codex', name: 'Codex CLI', cmd: 'npm install -g @openai/codex', doc: 'https://github.com/openai/codex', tip: '安装后在终端运行 codex 登录 OpenAI 账号' },
       { id: 'gemini', name: 'Gemini CLI', cmd: 'npm install -g @google/gemini-cli', doc: 'https://github.com/google-gemini/gemini-cli', tip: '安装后在终端运行 gemini 登录 Google 账号' },
     ];
-    if (!hasLocal && w.localChoice !== '__custom__') {
+    if (w.directCustomLocal) {
+      content += '<section id="connCustom"><h4>手动填写本机 CLI / ACP 程序</h4>' + connectionNameFields({...w, saved: false})
+        + '<label>协议类型<select id="connLocalDriver"><option value="cli"' + (w.form.localDriver !== 'acp' ? ' selected' : '') + '>无头命令行 (CLI)</option><option value="acp"' + (w.form.localDriver === 'acp' ? ' selected' : '') + '>ACP 协议 (Agent Client Protocol)</option></select></label>'
+        + '<label>命令或可执行文件路径<input id="connCommand" placeholder="my-agent 或完整程序路径" value="' + esc(w.form.command || '') + '"></label>'
+        + '<h4>调用参数</h4><p class="hint">每个参数单独添加，不需要引号或配置文件。</p><div id="connArgs">' + connectionArgsMarkup(w) + '</div></section>'
+        + '<button id="connCheck" class="pri">检测并验证程序</button><p class="hint">检查程序是否可用；登录和模型权限将在首次回复时确认。</p>';
+    } else if (!hasLocal && w.localChoice !== '__custom__') {
       content += '<div class="cli-install-guide"><h4>本机还没有可用的 AI CLI？2 分钟装好一个</h4>'
         + '<p class="hint">先在终端安装任意一个命令行 AI 工具并登录一次，然后点下方「重新检索」即可自动接入：</p>'
         + '<div class="cli-install-cards">' + installStarters.map(item =>
@@ -937,13 +981,14 @@ function renderConnectionSetup(w) {
     };
     const driverChoice = document.getElementById('connLocalDriver');
     if (driverChoice) driverChoice.onchange = () => { captureConnectionForm(w); w.form.args = driverChoice.value === 'acp' ? ['acp'] : ['-p','{prompt}']; renderConnectionWizard(); };
-    document.getElementById('connCustomHttp').onclick = () => {
+    const customHttpBtn = document.getElementById('connCustomHttp');
+    if (customHttpBtn) customHttpBtn.onclick = () => {
       if (w.busy) return;
       w.id = ''; w.saved = false; w.status = null; w.form = {};
       connectionSetup(w, 'http');
     };
     const rescan = document.getElementById('connRescan');
-    rescan.onclick = async () => {
+    if (rescan) rescan.onclick = async () => {
       if (w.busy || w.scanning) return;
       captureConnectionForm(w);
       w.scanning = true;
@@ -1006,8 +1051,20 @@ function renderConnectionSetup(w) {
   if (w.type === 'external' && w.id) w.timer = setInterval(() => pollConnectionEvidence(w), 2000);
 }
 function localAgentChoices() {
-  return [...new Map([...CONTACTS, ...((agCat && agCat.discovered_presets) || [])]
-    .filter(a => ['cli', 'acp', 'claude', 'codex'].includes(a.driver) && a.enabled && a.cli_available !== false).map(a => [a.id, a])).values()];
+  const byId = new Map();
+  const seenLabels = new Map();
+  for (const a of [...CONTACTS, ...((agCat && agCat.discovered_presets) || [])]) {
+    if (!a || !['cli', 'acp', 'claude', 'codex'].includes(a.driver) || !a.enabled || a.cli_available === false) continue;
+    if (byId.has(a.id)) continue;
+    // Deduplicate catalog-backed entries (e.g. qoder) against legacy preset aliases (e.g. qodercli)
+    const normLabel = String(a.label || '').trim().toLowerCase();
+    const aliasGroup = (a.id === 'qoder' || a.id === 'qodercli') ? 'qoder-cli' : '';
+    const dedupeKey = aliasGroup || normLabel;
+    if (dedupeKey && seenLabels.has(dedupeKey)) continue;
+    byId.set(a.id, a);
+    if (dedupeKey) seenLabels.set(dedupeKey, a.id);
+  }
+  return [...byId.values()];
 }
 function captureConnectionForm(w) {
   const value = id => { const e = document.getElementById(id); return e ? e.value.trim() : undefined; };
@@ -1353,18 +1410,101 @@ function renderConnectionComplete(w) {
   const enter = document.getElementById('connEnter'); if (enter) enter.onclick = () => { const rid = w.target; hideModal(); switchRoom(rid); };
 }
 
+function splitDiscoveryColumns(detected, membersMap) {
+  const list = Array.isArray(detected) ? detected : [];
+  const members = membersMap || {};
+  const desktop = [];
+  const cli = [];
+  const seenDesktop = new Set();
+  const seenCli = new Set();
+  const seenCliExe = new Set();
+
+  const pushUnique = (arr, set, key, entry) => {
+    if (!key || set.has(key)) return;
+    set.add(key);
+    arr.push(entry);
+  };
+
+  for (const item of list) {
+    if (!item || !item.id) continue;
+    const member = members[item.id] || {};
+    const isBridge = item.level === 'bridge';
+    const isDesktop = isBridge || item.has_desktop === true || item.level === 'mcp' || ['desktop', 'both'].includes(item.kind);
+    const isCli = !isBridge && (item.has_cli === true || item.level === 'direct' || ['cli', 'both'].includes(item.kind));
+
+    if (isDesktop) {
+      const binfo = item.bridge || {};
+      let badgeText = '未配置', badgeTone = 'idle', rank = 2, detail = item.desktop_path || '';
+      if (isBridge) {
+        if (item.connected) { badgeText = '已验证'; badgeTone = 'ok'; rank = 0; }
+        else if (binfo.trusted) { badgeText = '待配对'; badgeTone = 'warn'; rank = 1; }
+        else { badgeText = '查看并信任'; badgeTone = 'warn'; rank = 1; }
+        detail = binfo.endpoint || 'any-harness-bridge/1';
+      } else if (member.standby || item.desktop_standby) {
+        badgeText = 'MCP 待命中'; badgeTone = 'ok'; rank = 0;
+        detail = '已在软件内开启 /any_standby 待命';
+      } else if (item.desktop_configured || item.mcp_configured || item.mcp_installed) {
+        badgeText = '已配置'; badgeTone = 'warn'; rank = 1;
+        detail = 'MCP 已写入，待开启 /any_standby';
+      } else if (item.level === 'unsupported' && !item.mcp_host) {
+        badgeText = '未适配'; badgeTone = 'idle'; rank = 3;
+        detail = item.reason || item.desktop_path || '暂未适配自动写入';
+      } else {
+        detail = item.desktop_path || '支持 MCP 写入与 /any_standby 待命';
+      }
+      pushUnique(desktop, seenDesktop, item.id, {
+        item,
+        kind: isBridge ? 'bridge' : 'desktop',
+        via: isBridge ? 'bridge' : 'mcp',
+        badgeText,
+        badgeTone,
+        rank,
+        detail,
+        bridgeTag: isBridge ? 'any-harness-bridge/1' : '',
+      });
+    }
+
+    if (isCli) {
+      const normExe = String(item.exe || '').trim().toLowerCase();
+      if (normExe && seenCliExe.has(normExe)) continue;
+      if (normExe) seenCliExe.add(normExe);
+      const cliVia = item.cli_via || (item.via && item.via !== 'mcp' ? item.via : 'cli');
+      const ready = item.cli_connected === true || (item.level === 'direct' && item.connected === true);
+      const configured = item.cli_configured === true;
+      let badgeText = '未配置', badgeTone = 'idle', rank = 2;
+      if (ready) { badgeText = '已验证'; badgeTone = 'ok'; rank = 0; }
+      else if (configured) { badgeText = '已配置'; badgeTone = 'warn'; rank = 1; }
+      pushUnique(cli, seenCli, item.id, {
+        item,
+        kind: 'cli',
+        via: cliVia,
+        badgeText,
+        badgeTone,
+        rank,
+        detail: item.exe || '命令行直连',
+      });
+    }
+  }
+
+  desktop.sort((a, b) => a.rank - b.rank || String(a.item.label || '').localeCompare(String(b.item.label || ''), 'zh-CN'));
+  cli.sort((a, b) => a.rank - b.rank || String(a.item.label || '').localeCompare(String(b.item.label || ''), 'zh-CN'));
+  return { desktop, cli };
+}
+
 async function openDiscoveryModal(forceRescan = false) {
   stopConnectionWizard();
   document.body.classList.remove('nav-open');
   const canBack = typeof hasModalBack === 'function' && hasModalBack();
-  showModal('<div id="discoveryModal"><h3>正在扫描本机 Agent…</h3><p class="hint" role="status">正在检索命令行、ACP 程序、桌面软件与 MCP 配置。</p><div class="btns">' + (canBack ? '<button type="button" id="discLoadingBack">返回</button>' : '') + '<button onclick="hideModal()">关闭</button></div></div>');
+  showModal('<div id="discoveryModal"><div class="connection-heading">' + (canBack ? '<button type="button" class="modal-back" id="discLoadingBack">← 返回</button>' : '') + '<span class="eyebrow">Harness 接入</span><button onclick="hideModal()" aria-label="关闭">×</button></div><h3>正在扫描本机 Harness…</h3><p class="hint" role="status">正在检索本机桌面软件、MCP 配置、命令行与 ACP 程序。</p><div class="btns"><button onclick="hideModal()">关闭</button></div></div>');
   const loadingBack = canBack && document.getElementById('discLoadingBack');
   if (loadingBack) loadingBack.onclick = () => popModalBack();
   const [ok, disc] = forceRescan ? await post('/api/discovery/scan', {}) : await connectionGet('/api/discovery');
   if (!ok || !disc) {
-    showModal('<h3>扫描失败</h3><p role="alert">' + esc((disc && disc.error) || '无法读取本机扫描结果') + '</p><div class="btns">' + (canBack ? '<button type="button" id="discErrBack">返回</button>' : '') + '<button onclick="hideModal()">关闭</button></div>');
+    showModal('<div id="discoveryModal"><div class="connection-heading">' + (canBack ? '<button type="button" class="modal-back" id="discErrBack">← 返回</button>' : '') + '<span class="eyebrow">Harness 接入</span><button onclick="hideModal()" aria-label="关闭">×</button></div><h3>扫描失败</h3><p role="alert">' + esc((disc && disc.error) || '无法读取本机扫描结果') + '</p><div class="btns"><button id="discErrRetry" class="pri">重试扫描</button><button onclick="hideModal()">关闭</button></div></div>');
     const errBack = canBack && document.getElementById('discErrBack');
     if (errBack) errBack.onclick = () => popModalBack();
+    const errRetry = document.getElementById('discErrRetry');
+    if (errRetry) errRetry.onclick = () => openDiscoveryModal(true);
     return;
   }
   await refreshContacts();
@@ -1374,43 +1514,135 @@ async function openDiscoveryModal(forceRescan = false) {
 function renderDiscoveryModal(disc) {
   const canBack = typeof hasModalBack === 'function' && hasModalBack();
   const detected = (disc && disc.detected) || [];
-  const rows = detected.map(item => {
-    const member = ((agCat || {}).members || {})[item.id] || {};
-    const cliDirect = item.level === 'direct';
-    const desktop = item.level === 'mcp' || item.kind === 'desktop' || item.kind === 'both';
-    const bridge = item.level === 'bridge';
-    const binfo = item.bridge || {};
-    const label = bridge
-      ? (item.connected ? '桥协议已验证接入' : !binfo.trusted ? '发现桥接 Harness，待信任' : !binfo.paired ? '清单已信任，待配对' : '已配对，待验证')
-      : member.standby ? 'MCP 待命中' : member.automatic ? '自动响应端在线' : cliDirect && item.connected ? 'CLI 已验证' : item.mcp_installed ? 'MCP 已配置，等待待命' : '已检测，待配置';
-    const actions = (cliDirect ? '<button data-disc-config="'+esc(item.id)+'" data-via="'+esc(item.via)+'">配置 CLI</button>' : '')
-      + (desktop && item.mcp_host ? '<button data-disc-config="'+esc(item.id)+'" data-via="mcp">配置桌面 / MCP</button>' : '')
-      + (bridge && !item.connected ? '<button data-disc-bridge="'+esc(item.id)+'" class="'+(binfo.trusted?'pri':'')+'">' + (binfo.trusted ? '配对接入' : '查看并信任') + '</button>' : '')
-      + (item.level === 'unsupported' ? '<span class="hint">暂未适配自动接入</span>' : '');
-    const detail = bridge ? esc(binfo.endpoint || '') : esc(item.exe || item.desktop_path || '');
-    const badge = item.automation_label ? ' <small class="disc-automation">'+esc(item.automation_label)+'</small>' : '';
-    return '<div class="disc-row agent-room-row"><div><b>'+esc(item.label)+'</b> <small>@'+esc(item.id)+'</small>'+(bridge?' <small>any-harness-bridge/1</small>':'')+badge+'<p class="hint">'+esc(label)+'</p><small>'+detail+'</small></div><div class="btns">'+actions+'</div></div>';
-  }).join('');
-  showModal('<div id="discoveryModal"><div class="connection-heading">'+(canBack?'<button type="button" class="modal-back" id="discBack">← 返回</button>':'')+'<span class="eyebrow">本机 Agent 自动发现</span><button id="discClose" aria-label="关闭">×</button></div><h3>在这台电脑上发现 '+detected.length+' 个 Agent</h3><p class="hint">CLI 走直连；桌面配置 MCP 后开启 /any_standby，以真实心跳保持接入。扫描只提供候选程序，所有修改均进入同一个 Agent 设置页。</p>'+rows+'<p id="discError" role="alert"></p><div class="btns"><button id="discRescan">重新扫描</button><button id="discManual">手动添加</button><button id="discDone" class="pri">完成</button></div></div>');
+  const { desktop, cli } = splitDiscoveryColumns(detected, (agCat || {}).members || {});
+  const scanTime = disc && disc.last_scan ? new Date(disc.last_scan * 1000).toLocaleTimeString() : '刚刚';
+
+  const renderCard = row => {
+    const item = row.item;
+    const color = item.color || '#4285f4';
+    const isBridge = row.kind === 'bridge';
+    const attr = isBridge
+      ? 'data-disc-bridge="' + esc(item.id) + '"'
+      : 'data-disc-config="' + esc(item.id) + '" data-via="' + esc(row.via) + '"';
+    const sub = row.bridgeTag ? '<span class="harness-item-tag">' + esc(row.bridgeTag) + '</span>' : '';
+    return '<button type="button" class="harness-item" ' + attr + '>'
+      + '<span class="harness-dot" style="background:' + esc(color) + '" aria-hidden="true"></span>'
+      + '<span class="harness-item-main">'
+      + '<span class="harness-item-title"><b>' + esc(item.label) + '</b><small>@' + esc(item.id) + '</small>' + sub + '</span>'
+      + '<span class="harness-item-sub" title="' + esc(row.detail) + '">' + esc(row.detail) + '</span>'
+      + '</span>'
+      + '<span class="harness-badge is-' + row.badgeTone + '">' + esc(row.badgeText) + '</span>'
+      + '<span class="harness-arrow" aria-hidden="true">›</span>'
+      + '</button>';
+  };
+
+  const cliEmptyGuide = '<div class="harness-empty-guide">'
+    + '<p class="harness-empty-title">本机暂未检测到命令行 CLI</p>'
+    + '<p class="hint">安装任意一个 CLI 并登录一次，再点上方「一键扫描」即可接入：</p>'
+    + '<div class="harness-starter-list">'
+    + [
+      { name: 'Claude Code', cmd: 'npm install -g @anthropic-ai/claude-code' },
+      { name: 'Codex CLI', cmd: 'npm install -g @openai/codex' },
+      { name: 'Gemini CLI', cmd: 'npm install -g @google/gemini-cli' },
+    ].map(s => '<div class="harness-starter-row"><b>' + esc(s.name) + '</b><code>' + esc(s.cmd) + '</code><button type="button" data-disc-copy="' + esc(s.cmd) + '">复制</button></div>').join('')
+    + '</div></div>';
+
+  const desktopEmpty = '<div class="harness-empty-guide">'
+    + '<p class="harness-empty-title">未检测到受支持的桌面软件</p>'
+    + '<p class="hint">安装 Claude Desktop、Antigravity、Cursor、Qoder 等桌面软件后点「一键扫描」，或点击下方「自定义」接入。</p>'
+    + '</div>';
+
+  showModal('<div id="discoveryModal" class="harness-hub">'
+    + '<div class="connection-heading">'
+    + (canBack ? '<button type="button" class="modal-back" id="discBack">← 返回</button>' : '')
+    + '<span class="eyebrow">Harness 接入</span>'
+    + '<button id="discClose" aria-label="关闭">×</button>'
+    + '</div>'
+    + '<div class="harness-hub-head">'
+    + '<h3>Harness</h3>'
+    + '<p class="hint">在这台电脑上发现 ' + detected.length + ' 个 Agent（桌面端 ' + desktop.length + ' · CLI 端 ' + cli.length + '）。点击任意一项直接配置；桌面端写入 MCP 后开启 /any_standby 待命接入。</p>'
+    + '</div>'
+    + '<button type="button" id="discRescan" class="harness-scan-bar">'
+    + '<span class="harness-scan-bar-main">↻ 一键扫描</span>'
+    + '<small>上次扫描：' + esc(scanTime) + '</small>'
+    + '</button>'
+    + '<div class="harness-split">'
+    + '<section class="harness-pane is-desktop" aria-label="桌面端 Harness">'
+    + '<div class="harness-pane-head"><h4>桌面端</h4><span class="harness-pane-count">' + desktop.length + '</span></div>'
+    + '<p class="harness-pane-hint">MCP 自动写入 / 桥接应用</p>'
+    + '<div class="harness-pane-list">' + (desktop.length ? desktop.map(renderCard).join('') : desktopEmpty) + '</div>'
+    + '</section>'
+    + '<section class="harness-pane is-cli" aria-label="CLI 端 Harness">'
+    + '<div class="harness-pane-head"><h4>CLI 端</h4><span class="harness-pane-count">' + cli.length + '</span></div>'
+    + '<p class="harness-pane-hint">命令行 / ACP 直连，支持自动回复</p>'
+    + '<div class="harness-pane-list">' + (cli.length ? cli.map(renderCard).join('') : cliEmptyGuide) + '</div>'
+    + '</section>'
+    + '</div>'
+    + '<div class="harness-custom-wrap">'
+    + '<button type="button" id="discManual" class="harness-custom-bar" aria-expanded="false">'
+    + '<span>＋ 自定义</span><small>手动 CLI / ACP · 其他设备上的 Harness · HTTP 服务</small>'
+    + '</button>'
+    + '<div id="discCustomDrawer" class="harness-custom-drawer" hidden>'
+    + '<button type="button" class="harness-custom-option" id="discCustomCli"><b>手动添加本机 CLI / ACP 程序</b><small>填写未在扫描列表中的命令行或 ACP 程序路径与参数</small></button>'
+    + '<button type="button" class="harness-custom-option" id="discCustomRemote"><b>其他设备上的 Harness</b><small>连接另一台电脑上的 CLI 成员连接端或远程桌面 MCP</small></button>'
+    + '<button type="button" class="harness-custom-option" id="discCustomHttp"><b>自建 HTTP Harness 服务</b><small>填写你自己的 HTTP 回调地址与服务密钥</small></button>'
+    + '</div>'
+    + '</div>'
+    + '<p id="discError" role="alert"></p>'
+    + '</div>');
+
   const current = document.getElementById('discoveryModal');
   if (canBack && document.getElementById('discBack')) document.getElementById('discBack').onclick = () => popModalBack();
   document.getElementById('discClose').onclick = hideModal;
-  document.getElementById('discDone').onclick = () => { if (canBack) popModalBack(); else hideModal(); };
   document.getElementById('discRescan').onclick = () => openDiscoveryModal(true);
-  document.getElementById('discManual').onclick = () => { if (typeof pushModalBack === 'function') pushModalBack(() => openDiscoveryModal(false)); startConnectionWizard(); };
+
+  const manualBtn = document.getElementById('discManual');
+  const drawer = document.getElementById('discCustomDrawer');
+  if (manualBtn && drawer) {
+    manualBtn.onclick = () => {
+      const open = drawer.hidden;
+      drawer.hidden = !open;
+      manualBtn.setAttribute('aria-expanded', String(open));
+    };
+  }
+  const openCustomFlow = flow => {
+    if (typeof pushModalBack === 'function') pushModalBack(() => openDiscoveryModal(false));
+    startConnectionWizard('', flow);
+  };
+  const customCli = document.getElementById('discCustomCli');
+  if (customCli) customCli.onclick = () => openCustomFlow('local_custom');
+  const customRemote = document.getElementById('discCustomRemote');
+  if (customRemote) customRemote.onclick = () => openCustomFlow('external');
+  const customHttp = document.getElementById('discCustomHttp');
+  if (customHttp) customHttp.onclick = () => openCustomFlow('http');
+
+  mbox.querySelectorAll('[data-disc-copy]').forEach(btn => {
+    btn.onclick = async () => {
+      const ok = typeof copyText === 'function' ? await copyText(btn.dataset.discCopy) : false;
+      btn.textContent = ok ? '已复制' : '失败';
+      setTimeout(() => { if (btn.isConnected) btn.textContent = '复制'; }, 1800);
+    };
+  });
+
   mbox.querySelectorAll('[data-disc-config]').forEach(button => button.onclick = async () => {
     button.disabled = true;
+    const errEl = document.getElementById('discError');
+    if (errEl) errEl.textContent = '';
     try {
-      const [ok,result] = await post('/api/discovery/prepare',{id:button.dataset.discConfig,via:button.dataset.via});
-      if(document.getElementById('discoveryModal')!==current)return;
-      if(!ok)throw Error(result.error || '无法准备 Agent 设置');
+      const via = button.dataset.via;
+      const [ok, result] = await post('/api/discovery/prepare', { id: button.dataset.discConfig, via });
+      if (document.getElementById('discoveryModal') !== current) return;
+      if (!ok) throw Error(result.error || '无法准备 Agent 设置');
       await refreshContacts();
-      if(document.getElementById('discoveryModal')===current){
+      if (document.getElementById('discoveryModal') === current) {
         if (typeof pushModalBack === 'function') pushModalBack(() => openDiscoveryModal(false));
-        openAgentSettings(result.id,result.tab);
+        openAgentSettings(result.id, result.tab || (via === 'mcp' ? 'desktop' : 'cli'));
       }
-    } catch(error) { if(document.getElementById('discoveryModal')===current)document.getElementById('discError').textContent=error.message; }
-    finally { button.disabled=false; }
+    } catch (error) {
+      if (document.getElementById('discoveryModal') === current && errEl) errEl.textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
   });
   mbox.querySelectorAll('[data-disc-bridge]').forEach(button => button.onclick = () => {
     const item = detected.find(row => row.id === button.dataset.discBridge);

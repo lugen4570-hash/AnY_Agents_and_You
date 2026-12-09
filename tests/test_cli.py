@@ -626,6 +626,23 @@ class CojamCliTest(unittest.TestCase):
             self.assertEqual([r["id"] for r in term_mod.filter_tui_rooms(listing["rooms"], pmap, "p:独立")], ["r4"])
             self.assertEqual([r["id"] for r in term_mod.filter_tui_rooms(listing["rooms"], pmap, "s:running")], ["r1"])
 
+    def test_cli_agents_dual_grouping_and_dedupe(self):
+        from bridge import cli as cli_mod
+
+        grouped = cli_mod._group_discovery_items([
+            {"id": "claude", "label": "Claude", "kind": "both", "has_desktop": True, "has_cli": True,
+             "level": "direct", "via": "claude", "cli_via": "claude", "cli_connected": True,
+             "desktop_standby": True, "exe": "/bin/claude", "desktop_path": "/Applications/Claude.app"},
+            {"id": "qoder", "label": "Qoder", "kind": "cli", "has_cli": True, "level": "direct",
+             "via": "cli", "exe": "C:/qoder/qodercli.exe"},
+            {"id": "qodercli", "label": "Qoder CLI", "kind": "cli", "has_cli": True, "level": "direct",
+             "via": "cli", "exe": "C:/qoder/qodercli.exe"},
+        ])
+        self.assertEqual([r["id"] for r in grouped["desktop"]], ["claude"])
+        self.assertEqual(grouped["desktop"][0]["status"], "MCP 待命中")
+        self.assertEqual([r["id"] for r in grouped["cli"]], ["claude", "qoder"])
+        self.assertEqual(grouped["cli"][0]["status"], "已验证")
+
 
 if __name__ == "__main__":
     unittest.main()

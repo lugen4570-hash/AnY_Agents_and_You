@@ -242,6 +242,12 @@ def _norm(raw, idx=0):
         "efforts": _as_list(raw.get("efforts")),
         "model_efforts": {str(k): _as_list(v) for k, v in (raw.get("model_efforts") or {}).items()}
                          if isinstance(raw.get("model_efforts"), dict) else {},
+        "context_window": int(raw["context_window"])
+                          if isinstance(raw.get("context_window"), int) and not isinstance(raw.get("context_window"), bool) and raw["context_window"] > 0
+                          else None,
+        "model_context_windows": {str(k): int(v) for k, v in (raw.get("model_context_windows") or {}).items()
+                                  if str(k).strip() and isinstance(v, int) and not isinstance(v, bool) and v > 0}
+                                 if isinstance(raw.get("model_context_windows"), dict) else {},
         "default": _as_list(raw.get("default"))[:2] or ["", ""],
         "caps": caps,
         "handoff": str(raw.get("handoff") or ""),

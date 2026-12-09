@@ -440,5 +440,31 @@ class ModelCatalog(unittest.TestCase):
             self.assertTrue(done.wait(timeout=3))
         self.assertEqual(called, ['codex'])
 
+    def test_reference_and_custom_context_window_with_historical_ctx_backfill(self):
+        from bridge import agent_settings
+
+        # Known model family reference fallback
+        self.assertEqual(model_catalog.reference_context_window_for('gemini-4-neon-high'), 1_000_000)
+        self.assertEqual(model_catalog.reference_context_window_for('claude-opus-5-5-high'), 200_000)
+        self.assertEqual(model_catalog.reference_context_window_for('claude-sonnet-4[1m]'), 1_000_000)
+        self.assertEqual(model_catalog.reference_context_window_for('unknown-vendor-xyz'), 0)
+
+        # Historical last_ctx with window=None backfills reference window dynamically
+        self.r.meta['ctx']['antigravity'] = {'used': 22000, 'window': None, 'time': '2026-12-06 16:20:25'}
+        self.r.meta['models']['antigravity'] = {'model': 'gemini-4-neon-high', 'effort': 'high'}
+        info = self.r.ctx_info('antigravity')
+        self.assertEqual(info['window'], 1_000_000)
+        self.assertEqual(info['window_source'], 'reference')
+
+        # User custom context_window overrides reference fallback immediately
+        cfg = agent_settings.view('antigravity')
+        saved = agent_settings.save('antigravity', {'context_window': '512k'}, cfg['revision'])
+        try:
+            info_custom = self.r.ctx_info('antigravity')
+            self.assertEqual(info_custom['window'], 512_000)
+            self.assertEqual(info_custom['window_source'], 'custom')
+        finally:
+            agent_settings.save('antigravity', {'context_window': None}, saved['revision'])
+
 
 if __name__=='__main__':unittest.main()
