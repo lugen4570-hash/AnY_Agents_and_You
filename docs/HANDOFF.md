@@ -1,30 +1,31 @@
 # AnY 交接摘要
 
-## AnY 2.8.60 / CLI 2.8.51 · 模型直显、全 Agent 上下文、交互精修与会话/项目筛选发布（2026-12-08）
+## AnY 2.8.60 / CLI 2.8.51 · 模型直显、全 Agent 上下文、交互精修与会话/项目筛选全平台发布（2026-12-08 ~ 2026-12-09）
 
 - **范围与源码提交**：
   - `5217177`：所有 Agent（桌面端、CLI TUI、Agent 设置）移除「默认模型 / 跟随接入设置 / 由 Agent 决定 / 由程序决定 / 思考强度未回报」占位文案，直接显示具体生效模型与思考强度并支持后台去重自动拉取模型索引（`bridge/model_catalog.py`、`room.py`、`web.py`、`agent_settings.py`、`terminal.py` 及前端模型面板）；全 Agent 真实上下文采集与窗口上限元数据补齐（覆盖 Antigravity `step_update.usage`、Cursor `cacheReadTokens` + `cli-config.json` `272k`、OpenCode `limit.context`、Qoder CLI `-o json` + `context_usage_ratio`、Gemini、ACP、HTTP、Harness Bridge、桌面 MCP 与成员连接端）。
   - `1767c05`：侧边栏项目会话数量右对齐并与悬浮按钮平滑切换；设备配置补齐「连接有效期」设置（后端 `devices.configure` / `/api/devices/config` + 桌面端 `#devCfgTtl` + CLI `any device config --ttl`）并修复「只允许查看」复选框对齐；重构设置页「使用教学」排版覆盖 `#mbox h3` 巨型标题与双重套框；聊天顶栏成员胶囊升级为 18×18 SVG 上下文圆弧圈（满载闭合）+ 工作/空闲/断联内芯填充色 + 悬浮轻量浮窗 `#headerRosterPopover`（点击不再弹出配置大窗）。
   - `e16c632`：新增项目与会话多维筛选功能——桌面端侧边栏 `#roomFilterBtn` / `#roomFilterPanel` / `#roomFilterBar`（支持范围、状态/模式、指定项目、参与成员、排序与已归档直达）；CLI `any rooms` 新增 `-q/-p/-a/-m/-s/--only` 参数；TUI `Ctrl+R` 支持 `p:项目`、`@成员`、`m:work|discuss`、`s:running|archived|active|all` 结构化筛选。
-  - `54a87e0` / `ddd926c`：版本递增至桌面端 `2.8.60` / CLI `2.8.51`（`API_REVISION = 3`），修复 CI 在无可选 `rich`/`textual` 依赖及无本机 CLI 环境下的 4 处单测隔离问题，并消除改动文件的 mypy 告警；`182184d` 同步官网下载链接与更新清单。
-- **跨平台构建、验证与 GitHub Release 状态**：
+  - `54a87e0` / `ddd926c`：版本递增至桌面端 `2.8.60` / CLI `2.8.51`（`API_REVISION = 3`），修复 CI 在无可选 `rich`/`textual` 依赖及无本机 CLI 环境下的 4 处单测隔离问题，并消除改动文件的 mypy 告警；`182184d` 同步 Windows/CLI 官网下载；`4d76766` 在 macOS 双架构补发后同步官网 macOS `2.8.60` 下载链接与 `website/update.json`。
+- **跨平台构建、验证与 GitHub Release 状态（全平台齐全）**：
   - **Windows（完整通过并发布）**：[Windows CI `48077231075`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48077231075) 跑通静态检查、全量 62 模块回归测试、CLI 独立 Python 安装烟测、Electron 窗口与安装保留数据验证、MSIX 构建校验；[Windows 发布 `48078949851`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48078949851) 通过 `2.8.59 -> 2.8.60` 覆盖升级实测并发布 [v2.8.60-unsigned-windows](https://github.com/lugen4570-hash/AnY_Agents_and_You/releases/tag/v2.8.60-unsigned-windows)：
     - `AnY-Setup-2.8.60.exe`：`155062866` 字节，SHA-256 `8c70b656a7614ade1ea7d0954786ebf0c054a9749d3ab6bc214141e6c26b5c8a`
     - `AnY-Desktop-2.8.60-win64.zip`：`173073513` 字节，SHA-256 `cb89dbe093f362383c84ed8160c03bc62ecf52561224e15fdfc1c7cf748743ba`
     - `AnY-Portable-2.8.60.exe`：`13816488` 字节，SHA-256 `2b913f6d81ea75a8e5aabbd0ff3cb47995cae6d847c73db77c9e2df80cd8b808`
     - `AnY-2.8.60-win64.zip`：`13569467` 字节，SHA-256 `2d497dbd6ae19d6c3f92fbd939548e84eec3162524171a7a7a6d4e4b2366d116`
     - `AnY-Member-2.8.60.zip`：`374016` 字节，SHA-256 `c3a59a572ce0d83eb7b8142c498d8896acae80000c0686877839a21aaef3a7ce`
-  - **CLI（`cli-v2.8.51` 已上线，3/4 端通过、macOS arm64 托管机拥堵阻塞）**：[CLI CI `48077220750`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48077220750) 中 `ubuntu-latest`（含 Docker 隔离干活，25s）、`windows-latest`（49s）与 `macos-15-intel`（含 macOS 终端键盘交互，1m37s）全部通过；仅 `macos-15`（Apple Silicon）连续两次因 GitHub Actions 托管机容量排队超时 15m 未分配运行器。
-  - **macOS 桌面端（Intel 2.8.60 已通过构建与冒烟，Apple Silicon 2.8.60 受 GitHub 托管机拥堵阻塞，暂未发布 `v2.8.60-macos-electron`）**：[macOS 构建 `48077244586`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48077244586) 中 `macos-15-intel (x86_64)` 已完整通过 DMG 构建、校验、安装与 Electron 窗口冒烟（5m32s）；`macos-26 (arm64)` 连续两次因 GitHub Actions Apple Silicon 托管运行器容量排队超时未分配（`The job was not acquired by Runner of type hosted even after multiple attempts`）。为确保线上 macOS 下载可用，官网 `website/update.json` 与页面文案如实保留已验证的 `v2.8.59-macos-electron`（`2.8.59`），未虚报 `2.8.60`。
-- **官网同步与线上复核**：[Pages 部署与校验 `48089178417`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48089178417) 部署成功，本机直连复核全部通过：
-  - `https://lugen4570-hash.github.io/AnY_Agents_and_You/update.json`：`200`，`version = 2.8.60`，`size = 155062866`，SHA-256 `8c70b656a7614ade1ea7d0954786ebf0c054a9749d3ab6bc214141e6c26b5c8a`，`macos_version = 2.8.59`；
-  - `https://lugen4570-hash.github.io/AnY_Agents_and_You/cli/current.json`：`200`，`version = 2.8.51`，`commit = ddd926c289c18307be9da8b64f0e9c4a89448a4e`，完整下载 `any-cli-ddd926c289c18307be9da8b64f0e9c4a89448a4e.tar.gz` 核对为 `634940` 字节、SHA-256 `9117636c8196233d63406dbea634a4a5e82e6668b1d079688a7d7aa8c4e69551` 一致；
-  - 线上 `HEAD` 确认 `/downloads/AnY-Setup-2.8.60.exe`（`155062866`）、`/downloads/AnY-Portable-2.8.60.exe`（`13816488`）、`/downloads/AnY-macOS-arm64.dmg`（`134241594`，2.8.59）、`/downloads/AnY-macOS-x86_64.dmg`（`142347311`，2.8.59）均为 `200` 且长度逐字节一致。
-- **阻塞项后续收口命令**（待 GitHub Actions Apple Silicon 托管运行器队列恢复后执行）：
-  1. `gh run rerun 48077244586 --failed` 与 `gh run rerun 48077220750 --failed` 补跑 Apple Silicon 构建与 CLI 校验；
-  2. `48077244586` 全绿后运行 `gh workflow run publish-macos-electron.yml --ref main -f build_run=48077244586 -f source_tag=v2.8.60-macos-electron` 发布 `v2.8.60-macos-electron`；
-  3. 更新 `website/update.json`（`macos_version` / `macos_release` 至 `2.8.60`）与 `website/download.html`、`website/index.html`、`website/support.html` 的 macOS 版本文案并推送触发 Pages 部署。
-  4. Windows MSIX（`AnY-2.8.60-win-x64.msix`）已在 `48077231075` 构建并校验通过，Microsoft Store 提审仍需在配置好 Partner Center secrets 后由 `publish-store.yml` 单独提交。
+  - **macOS 双架构（Apple Silicon 与 Intel 均已构建验证并发布）**：2026-12-09 补跑通过 [macOS 构建 `48077244586`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48077244586)（`macos-26 arm64` 3m44s + `macos-15-intel x86_64` 5m32s，双架构均完成 DMG 校验、安装与 Electron 窗口冒烟），并通过 [macOS 发布 `48211574307`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48211574307) 核对全部附件哈希后发布 [v2.8.60-macos-electron](https://github.com/lugen4570-hash/AnY_Agents_and_You/releases/tag/v2.8.60-macos-electron)：
+    - `AnY-2.8.60-macOS-arm64.dmg`：`134309466` 字节，SHA-256 `582fa2ace483a575f5e81f8860a9b3377cee127065d7cda8ad2232cd66fcb42a`
+    - `AnY-2.8.60-macOS-arm64.zip`：`129614236` 字节，SHA-256 `d1b7ca1449d9abf8d18742851985f0d7ec9fcde06a98195429a1f00de0a09087`
+    - `AnY-2.8.60-macOS-x86_64.dmg`：`142395056` 字节，SHA-256 `10331ba72acd4e5df948635a9f2dd5cf31e3e9dd2c98b448b1507e9a3be872d1`
+    - `AnY-2.8.60-macOS-x86_64.zip`：`137713529` 字节，SHA-256 `c19f789467da71713d8bb52104bdabe04047142512f49a0dabf9f5c5cd4fb023`
+    - `AnY-2.8.60-macOS-Python.zip`：`2240577` 字节，SHA-256 `a8add09e646ad61bf6cfc5c7cea33bb97455f395d9e00d94cdb4cf0d197f5d92`
+  - **CLI（`cli-v2.8.51` 四端全部通过）**：[CLI CI `48077220750`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48077220750) 中 `ubuntu-latest`（含 Docker 隔离干活）、`windows-latest`、`macos-15-intel` 与 2026-12-09 补跑的 `macos-15`（Apple Silicon）四端全部通过。
+- **官网同步与线上复核**：[Pages 部署与校验 `48211760571`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48211760571) 部署并自动通过 macOS 清单与下载核验，本机直连官网二次复核全部通过：
+  - `https://lugen4570-hash.github.io/AnY_Agents_and_You/update.json`：`200`，`version = 2.8.60`，`size = 155062866`，SHA-256 `8c70b656a7614ade1ea7d0954786ebf0c054a9749d3ab6bc214141e6c26b5c8a`，`macos_version = 2.8.60`，`macos_release = v2.8.60-macos-electron`；
+  - `https://lugen4570-hash.github.io/AnY_Agents_and_You/cli/current.json`：`200`，`version = 2.8.51`，`commit = ddd926c289c18307be9da8b64f0e9c4a89448a4e`，SHA-256 `9117636c8196233d63406dbea634a4a5e82e6668b1d079688a7d7aa8c4e69551`；
+  - 线上 `HEAD` 确认 `/downloads/AnY-Setup-2.8.60.exe`（`155062866`）、`/downloads/AnY-Portable-2.8.60.exe`（`13816488`）、`/downloads/AnY-macOS-arm64.dmg`（`134309466`）、`/downloads/AnY-macOS-x86_64.dmg`（`142395056`）、`/downloads/AnY-macOS-Python.zip`（`2240577`）均为 `200` 且与 GitHub Release 逐字节一致；`/index.html`、`/download.html`、`/support.html` 均已更新为 `2.8.60` 且无残留 `2.8.59`。
+- **说明（Store 渠道）**：Windows MSIX（`AnY-2.8.60-win-x64.msix`）已在 `48077231075` 构建并校验通过，Microsoft Store 提审仍需在配置好 Partner Center secrets 后由 `publish-store.yml` 单独提交。
 
 ## AnY 2.8.59 / CLI 2.8.50 · 桌面端与 CLI UI/UX 三批全量同步升级与发布（2026-12-08）
 
