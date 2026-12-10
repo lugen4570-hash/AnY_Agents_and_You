@@ -2,10 +2,12 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 import zipfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from bridge.version import API_REVISION, RUNTIME_ABI, VERSION
 
 

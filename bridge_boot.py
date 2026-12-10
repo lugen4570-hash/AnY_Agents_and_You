@@ -71,21 +71,31 @@ def read_base_runtime_abi(
     meipass: str | None = None,
     root_dir: Path | None = None,
 ) -> int:
-    """Read RUNTIME_ABI from the frozen base or repo without importing bridge.*."""
+    """Read RUNTIME_ABI from the frozen base or repo without leaving bridge.* in sys.modules."""
     base = Path(meipass) if (frozen and meipass) else (root_dir or Path(__file__).resolve().parent)
     version_file = base / "bridge" / "version.py"
-    if not version_file.is_file():
-        return 1
-    try:
-        tree = ast.parse(version_file.read_text(encoding="utf-8"))
-        for node in tree.body:
-            if isinstance(node, ast.Assign):
-                for target in node.targets:
-                    if isinstance(target, ast.Name) and target.id == "RUNTIME_ABI":
-                        if isinstance(node.value, ast.Constant) and isinstance(node.value.value, int):
-                            return int(node.value.value)
-    except (OSError, SyntaxError, ValueError):
-        pass
+    if version_file.is_file():
+        try:
+            tree = ast.parse(version_file.read_text(encoding="utf-8"))
+            for node in tree.body:
+                if isinstance(node, ast.Assign):
+                    for target in node.targets:
+                        if isinstance(target, ast.Name) and target.id == "RUNTIME_ABI":
+                            if isinstance(node.value, ast.Constant) and isinstance(node.value.value, int):
+                                return int(node.value.value)
+        except (OSError, SyntaxError, ValueError):
+            pass
+    if frozen:
+        try:
+            import bridge.version as base_version
+
+            abi = getattr(base_version, "RUNTIME_ABI", 1)
+            return int(abi) if isinstance(abi, int) else 1
+        except Exception:
+            return 1
+        finally:
+            sys.modules.pop("bridge.version", None)
+            sys.modules.pop("bridge", None)
     return 1
 
 
@@ -172,6 +182,7 @@ def verify_generation(gen_dir: Path, expected_sha256: str, base_runtime_abi: int
         if required not in checksums:
             raise ValueError(f"CHECKSUMS.json 缺少关键条目: {required}")
 
+    gen_root = gen_dir.resolve()
     for rel, digest in checksums.items():
         posix = _is_safe_rel_path(rel)
         if posix is None or rel in (".complete", "CHECKSUMS.json"):
@@ -182,10 +193,20 @@ def verify_generation(gen_dir: Path, expected_sha256: str, base_runtime_abi: int
         target = gen_dir.joinpath(*posix.parts)
         if not target.is_file() or target.is_symlink():
             raise ValueError(f"热更文件缺失或非法: {rel}")
-        if _sha256_file(target) != expected_file_sha:
+        resolved_target = target.resolve()
+        if not resolved_target.is_relative_to(gen_root):
+            raise ValueError(f"热更文件越界或含符号链接目录: {rel}")
+        if _sha256_file(resolved_target) != expected_file_sha:
             raise ValueError(f"热更文件校验失败: {rel}")
 
     return meta
+
+
+def _safe_attempts(value: Any) -> int:
+    try:
+        return max(0, int(value or 0))
+    except (TypeError, ValueError):
+        return 0
 
 
 def _valid_entry_dir(app_dir: Path, entry: Any) -> Path | None:
@@ -246,7 +267,7 @@ def activate_bundle(
 
     pending = state.get("pending")
     if isinstance(pending, dict) and pending.get("dir") == active.get("dir"):
-        attempts = int(pending.get("attempts") or 0)
+        attempts = _safe_attempts(pending.get("attempts"))
         if attempts >= _MAX_PENDING_ATTEMPTS:
             state = _rollback_state(state, app_dir, base_runtime_abi)
             active = state.get("active")
@@ -269,7 +290,7 @@ def activate_bundle(
         pending = state.get("pending")
         if isinstance(pending, dict) and pending.get("dir") == active.get("dir"):
             updated = dict(state)
-            updated["pending"] = {"dir": active["dir"], "attempts": int(pending.get("attempts") or 0) + 1}
+            updated["pending"] = {"dir": active["dir"], "attempts": _safe_attempts(pending.get("attempts")) + 1}
             try:
                 write_state_atomic(app_dir, updated)
             except OSError:

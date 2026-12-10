@@ -68,8 +68,9 @@ with zipfile.ZipFile(target) as archive:
     assert archive.testzip() is None
 print(target)
 print(connector)
-app_bundle = _load_bundle_builder().build_bundle(ROOT, DIST)
-print(app_bundle['path'])
+if '--electron' in sys.argv[1:] or (ROOT / 'index.html').is_file():
+    app_bundle = _load_bundle_builder().build_bundle(ROOT, DIST)
+    print(app_bundle['path'])
 desktop_exe = DIST/'AnYDesktop.exe'
 if '--electron' in sys.argv[1:]:
     electron = ROOT/'desktop_electron'/'dist'/'win-unpacked'

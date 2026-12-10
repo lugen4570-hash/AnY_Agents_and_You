@@ -131,7 +131,9 @@ jobs:
 
           $sourceVersion = (Select-String '^VERSION = "(.*)"' bridge/version.py).Matches[0].Groups[1].Value
           $sourceAbi = [int](Select-String '^RUNTIME_ABI = (\d+)' bridge/version.py).Matches[0].Groups[1].Value
-          $sourceApiRev = [int](Select-String '^API_REVISION = (\d+)' bridge/version.py).Matches[0].Groups[1].Value
+          if ($manifest.version -eq $sourceVersion -and $manifest.runtime_abi -and [int]$manifest.runtime_abi -ne $sourceAbi) {
+            throw "website/update.json runtime_abi ($($manifest.runtime_abi)) does not match bridge/version.py ($sourceAbi)"
+          }
           $bundleVer = if ($manifest.bundle -and $manifest.bundle.version) { [string]$manifest.bundle.version } else { $sourceVersion }
           if ($bundleVer -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid bundle version: $bundleVer" }
           $bundleRef = "HEAD"
@@ -151,7 +153,18 @@ jobs:
           $bundleFile = "_site/downloads/AnY-App-$bundleVer.zip"
           $bundleHash = (Get-FileHash $bundleFile -Algorithm SHA256).Hash.ToLowerInvariant()
           $bundleSize = (Get-Item $bundleFile).Length
+          $bundleMetaJson = python -c "import sys,zipfile; z=zipfile.ZipFile(sys.argv[1]); print(z.read('BUNDLE.json').decode())" $bundleFile
+          if ($LASTEXITCODE -ne 0) { throw "Failed to read BUNDLE.json from $bundleFile" }
+          $bundleMeta = $bundleMetaJson | ConvertFrom-Json
+          $bundleAbi = [int]$bundleMeta.runtime_abi
+          $bundleApiRev = [int]$bundleMeta.api_revision
+          if ($bundleVer -eq $sourceVersion -and $bundleAbi -ne $sourceAbi) {
+            throw "Bundle runtime_abi ($bundleAbi) does not match source ($sourceAbi)"
+          }
           if ($manifest.bundle) {
+            if ($manifest.bundle.runtime_abi -and [int]$manifest.bundle.runtime_abi -ne $bundleAbi) {
+              throw "AnY-App-$bundleVer.zip runtime_abi ($bundleAbi) does not match website/update.json ($($manifest.bundle.runtime_abi))"
+            }
             if ($manifest.bundle.sha256 -and $manifest.bundle.sha256.ToLowerInvariant() -ne $bundleHash) {
               throw "AnY-App-$bundleVer.zip does not match website/update.json bundle.sha256"
             }
@@ -160,10 +173,13 @@ jobs:
             }
           }
           $runtimeAbi = if ($manifest.runtime_abi) { [int]$manifest.runtime_abi } else { $sourceAbi }
+          if ($bundleAbi -ne $runtimeAbi) {
+            throw "Bundle runtime_abi ($bundleAbi) is incompatible with base runtime_abi ($runtimeAbi)"
+          }
           $bundleObj = @{
             version = $bundleVer
-            api_revision = $sourceApiRev
-            runtime_abi = $runtimeAbi
+            api_revision = $bundleApiRev
+            runtime_abi = $bundleAbi
             url = "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/downloads/AnY-App-$bundleVer.zip"
             sha256 = $bundleHash
             size = $bundleSize

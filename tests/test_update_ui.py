@@ -210,5 +210,48 @@ vm.runInContext(fs.readFileSync('static/update.js','utf8'),ctx);
         r = subprocess.run(['node', '-e', code], cwd=root, capture_output=True, text=True, timeout=15)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
+    @unittest.skipUnless(shutil.which('node'), 'Node is needed for the update UI test')
+    def test_browser_restarting_polls_and_reloads_when_core_returns(self):
+        root = Path(__file__).resolve().parents[1]
+        code = r'''
+const fs=require('fs'),vm=require('vm'),assert=require('assert/strict');
+const elements={};
+function node(id){return elements[id]||=({innerHTML:'',textContent:'',disabled:false,hidden:true,classList:{toggle(){}},insertAdjacentHTML(){}})}
+let reloaded=false;
+let fetches=0;
+const timers=[];
+const ctx=vm.createContext({
+  document:{getElementById:node},esc:String,showModal(){},hideModal(){},confirm:()=>true,
+  location:{reload(){reloaded=true}},
+  setTimeout:(fn,ms)=>{timers.push([fn,ms]);return timers.length;},clearTimeout(){},
+  fetch:async(url)=>{
+    fetches++;
+    if(url==='/api/update/check'){
+      return {ok:true,json:async()=>({state:'restarting',current:'2.9.0',latest:'2.9.1',update_mode:'bundle'})};
+    }
+    if(url==='/api/server/info'){
+      if(fetches<3)throw Error('ECONNREFUSED');
+      return {ok:true,json:async()=>({app:'AI Bridge',version:'2.9.1'})};
+    }
+    throw Error('unexpected '+url);
+  },
+  post:async()=>[true,{}]
+});
+vm.runInContext(fs.readFileSync('static/update.js','utf8'),ctx);
+(async()=>{
+  node('updateApp').onclick();
+  await new Promise(r=>global.setTimeout(r,10));
+  const pollTimer=timers.find(t=>t[1]===1000);
+  assert.ok(pollTimer,'should schedule poll on restarting');
+  await pollTimer[0]();
+  assert.equal(reloaded,false);
+  const retryTimer=timers[timers.length-1];
+  await retryTimer[0]();
+  assert.equal(reloaded,true);
+})().catch(e=>{console.error(e);process.exitCode=1});
+'''
+        r = subprocess.run(['node', '-e', code], cwd=root, capture_output=True, text=True, timeout=15)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
 
 if __name__ == '__main__': unittest.main()

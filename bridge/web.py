@@ -869,7 +869,7 @@ class Handler(BaseHTTPRequestHandler):
                 if data.get('auto_install') is True:
                     return self._json(200, updater.start_download(auto_install=True,
                         busy=lambda: any(row.get('running') or row.get('queued') for row in R.rooms.listing()),
-                        stop_backend=lambda: stop_idle_for_update(self.server)))
+                        stop_backend=lambda on_abort=None: stop_idle_for_update(self.server, on_abort=on_abort)))
                 return self._json(200, updater.start_download())
             except ValueError as error:
                 return self._json(409, {"error": str(error)})
@@ -889,7 +889,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(409, {"error": "还有任务正在运行或排队，请等待完成后再更新"})
             from . import updater
             try:
-                return self._json(200, updater.start_install(lambda: stop_idle_for_update(self.server)))
+                return self._json(200, updater.start_install(lambda on_abort=None: stop_idle_for_update(self.server, on_abort=on_abort)))
             except ValueError as error:
                 return self._json(409, {"error": str(error)})
         if path == "/api/invites":
@@ -1880,7 +1880,7 @@ def stop_application(server: Any) -> None:
     server.shutdown()
 
 
-def stop_idle_for_update(server: Any) -> bool:
+def stop_idle_for_update(server: Any, on_abort: Any = None) -> bool:
     """Do not interrupt work if it started while an update was downloading."""
     if any(row.get('running') or row.get('queued') for row in R.rooms.listing()):
         return False
@@ -1890,6 +1890,11 @@ def stop_idle_for_update(server: Any) -> bool:
         for room in snapshot:
             with room.lock:
                 if room.state['running'] or room.pending or not room.jobs.empty():
+                    if callable(on_abort):
+                        try:
+                            on_abort()
+                        except Exception as err:
+                            logger.debug("Update abort callback failed: %s", err)
                     return
         for room in snapshot:
             agents.stop_codex(room)

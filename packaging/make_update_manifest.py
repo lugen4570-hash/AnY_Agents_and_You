@@ -21,14 +21,19 @@ def _read_version_meta(root: Path) -> tuple[str, int, int]:
     version_py = root / 'bridge' / 'version.py'
     if version_py.is_file():
         tree = ast.parse(version_py.read_text(encoding='utf-8'))
+        py_version = None
         for node in tree.body:
             if isinstance(node, ast.Assign):
                 for target in node.targets:
                     if isinstance(target, ast.Name) and isinstance(node.value, ast.Constant):
-                        if target.id == 'API_REVISION' and isinstance(node.value.value, int):
+                        if target.id == 'VERSION' and isinstance(node.value.value, str):
+                            py_version = node.value.value
+                        elif target.id == 'API_REVISION' and isinstance(node.value.value, int):
                             api_revision = int(node.value.value)
                         elif target.id == 'RUNTIME_ABI' and isinstance(node.value.value, int):
                             runtime_abi = int(node.value.value)
+        if py_version is not None and py_version != version:
+            raise RuntimeError(f'pyproject.toml ({version}) 与 bridge/version.py ({py_version}) 版本不一致')
     return version, api_revision, runtime_abi
 
 

@@ -1,13 +1,14 @@
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const Module = require('node:module');
 const os = require('node:os');
 const path = require('node:path');
 
-function loadCore() {
+function loadCore(electronMock = { net: {} }) {
   const origLoad = Module._load;
   Module._load = function (req, ...rest) {
-    if (req === 'electron') return { net: {} };
+    if (req === 'electron') return electronMock;
     return origLoad.call(this, req, ...rest);
   };
   try {
@@ -27,7 +28,27 @@ function writeVersionPy(file, version, apiRevision, runtimeAbi) {
   );
 }
 
-function test() {
+function writeValidGen(appDir, dirName, version, runtimeAbi, bundleSha, indexContent = 'hot') {
+  const genDir = path.join(appDir, dirName);
+  writeVersionPy(path.join(genDir, 'bridge', 'version.py'), version, 3, runtimeAbi);
+  fs.writeFileSync(path.join(genDir, 'index.html'), indexContent, 'utf8');
+  fs.writeFileSync(
+    path.join(genDir, 'BUNDLE.json'),
+    JSON.stringify({ app: 'AnY', version, api_revision: 3, runtime_abi: runtimeAbi }, null, 2) + '\n',
+    'utf8'
+  );
+  const files = ['BUNDLE.json', 'bridge/version.py', 'index.html'];
+  const checksums = {};
+  for (const rel of files) {
+    const data = fs.readFileSync(path.join(genDir, ...rel.split('/')));
+    checksums[rel] = crypto.createHash('sha256').update(data).digest('hex');
+  }
+  fs.writeFileSync(path.join(genDir, 'CHECKSUMS.json'), JSON.stringify(checksums, null, 2) + '\n', 'utf8');
+  fs.writeFileSync(path.join(genDir, '.complete'), bundleSha + '\n', 'utf8');
+  return genDir;
+}
+
+async function test() {
   const coreMod = loadCore();
   assert.equal(typeof coreMod.resolveBundleState, 'function', 'resolveBundleState must be exported');
   assert.equal(typeof coreMod.rollbackPendingBundle, 'function', 'rollbackPendingBundle must be exported');
@@ -49,10 +70,8 @@ function test() {
     assert.equal(resolved.assetsDir, baseAssets);
 
     // 2. Unpackaged dev mode -> never activates hot bundle
-    const genDir = path.join(appDir, 'release-2.9.1-aaaaaaaaaaaa');
-    writeVersionPy(path.join(genDir, 'bridge', 'version.py'), '2.9.1', 3, 1);
-    fs.writeFileSync(path.join(genDir, 'index.html'), 'hot', 'utf8');
-    fs.writeFileSync(path.join(genDir, '.complete'), 'a'.repeat(64) + '\n', 'utf8');
+    const prevDir = writeValidGen(appDir, 'release-2.8.9-bbbbbbbbbbbb', '2.8.9', 1, 'b'.repeat(64), 'prev');
+    const genDir = writeValidGen(appDir, 'release-2.9.1-aaaaaaaaaaaa', '2.9.1', 1, 'a'.repeat(64), 'hot');
     fs.writeFileSync(
       path.join(appDir, 'state.json'),
       JSON.stringify({
@@ -65,7 +84,7 @@ function test() {
     resolved = coreMod.resolveBundleState(dataDir, baseVersion, baseAssets, { isPackaged: false });
     assert.equal(resolved.isBundle, false);
 
-    // 3. Packaged mode with valid .complete + matching runtime_abi -> resolves to bundle
+    // 3. Packaged mode with valid .complete + CHECKSUMS.json + matching runtime_abi -> resolves to bundle
     resolved = coreMod.resolveBundleState(dataDir, baseVersion, baseAssets, { isPackaged: true });
     assert.equal(resolved.isBundle, true);
     assert.equal(resolved.versionFile, path.join(genDir, 'bridge', 'version.py'));
@@ -76,24 +95,112 @@ function test() {
     resolved = coreMod.resolveBundleState(dataDir, baseVersion, baseAssets, { isPackaged: true });
     assert.equal(resolved.isBundle, false);
 
-    // 5. Missing .complete -> falls back to base
+    // 5. Tampered index.html fails CHECKSUMS.json and falls back to valid previous
     writeVersionPy(baseVersion, '2.9.0', 3, 1);
-    fs.unlinkSync(path.join(genDir, '.complete'));
+    fs.writeFileSync(path.join(genDir, 'index.html'), 'tampered!', 'utf8');
     resolved = coreMod.resolveBundleState(dataDir, baseVersion, baseAssets, { isPackaged: true });
-    assert.equal(resolved.isBundle, false);
+    assert.equal(resolved.isBundle, true);
+    assert.equal(resolved.assetsDir, prevDir);
+
+    // Restore valid genDir; pending.attempts >= 2 must also fall back to valid previous
+    writeValidGen(appDir, 'release-2.9.1-aaaaaaaaaaaa', '2.9.1', 1, 'a'.repeat(64), 'hot');
+    fs.writeFileSync(
+      path.join(appDir, 'state.json'),
+      JSON.stringify({
+        active: { dir: 'release-2.9.1-aaaaaaaaaaaa', version: '2.9.1', api_revision: 3, runtime_abi: 1, sha256: 'a'.repeat(64) },
+        previous: { dir: 'release-2.8.9-bbbbbbbbbbbb', version: '2.8.9', api_revision: 3, runtime_abi: 1, sha256: 'b'.repeat(64) },
+        pending: { dir: 'release-2.9.1-aaaaaaaaaaaa', attempts: 2 },
+      }),
+      'utf8'
+    );
+    resolved = coreMod.resolveBundleState(dataDir, baseVersion, baseAssets, { isPackaged: true });
+    assert.equal(resolved.isBundle, true);
+    assert.equal(resolved.assetsDir, prevDir);
 
     // 6. rollbackPendingBundle reverts active -> previous and clears pending
-    fs.writeFileSync(path.join(genDir, '.complete'), 'a'.repeat(64) + '\n', 'utf8');
-    const prevDir = path.join(appDir, 'release-2.8.9-bbbbbbbbbbbb');
-    writeVersionPy(path.join(prevDir, 'bridge', 'version.py'), '2.8.9', 3, 1);
-    fs.writeFileSync(path.join(prevDir, 'index.html'), 'prev', 'utf8');
-    fs.writeFileSync(path.join(prevDir, '.complete'), 'b'.repeat(64) + '\n', 'utf8');
+    fs.writeFileSync(
+      path.join(appDir, 'state.json'),
+      JSON.stringify({
+        active: { dir: 'release-2.9.1-aaaaaaaaaaaa', version: '2.9.1', api_revision: 3, runtime_abi: 1, sha256: 'a'.repeat(64) },
+        previous: { dir: 'release-2.8.9-bbbbbbbbbbbb', version: '2.8.9', api_revision: 3, runtime_abi: 1, sha256: 'b'.repeat(64) },
+        pending: { dir: 'release-2.9.1-aaaaaaaaaaaa', attempts: 0 },
+      }),
+      'utf8'
+    );
     assert.equal(coreMod.rollbackPendingBundle(dataDir, baseVersion), true);
     const saved = JSON.parse(fs.readFileSync(path.join(appDir, 'state.json'), 'utf8'));
     assert.equal(saved.active.dir, 'release-2.8.9-bbbbbbbbbbbb');
     assert.equal(saved.pending, null);
 
-    // 7. main.cjs wires restarting state without app.quit
+    // 7. connect() recovers even if AnYCore rolled back state.json mid-boot (pending already cleared)
+    const fakeRoot = path.join(tmp, 'packaged');
+    const resDir = path.join(fakeRoot, 'resources');
+    const coreExe = path.join(resDir, 'core', 'AnYCore.exe');
+    const fakeData = path.join(fakeRoot, 'data');
+    const fakeAppDir = path.join(fakeData, 'app');
+    writeVersionPy(path.join(resDir, 'version.py'), '2.9.0', 3, 1);
+    fs.mkdirSync(path.dirname(coreExe), { recursive: true });
+    fs.writeFileSync(coreExe, '', 'utf8');
+    const pPrev = writeValidGen(fakeAppDir, 'release-2.8.9-bbbbbbbbbbbb', '2.8.9', 1, 'b'.repeat(64), 'prev');
+    writeValidGen(fakeAppDir, 'release-2.9.1-aaaaaaaaaaaa', '2.9.1', 1, 'a'.repeat(64), 'hot');
+    fs.writeFileSync(
+      path.join(fakeAppDir, 'state.json'),
+      JSON.stringify({
+        active: { dir: 'release-2.9.1-aaaaaaaaaaaa', version: '2.9.1', api_revision: 3, runtime_abi: 1, sha256: 'a'.repeat(64) },
+        previous: { dir: 'release-2.8.9-bbbbbbbbbbbb', version: '2.8.9', api_revision: 3, runtime_abi: 1, sha256: 'b'.repeat(64) },
+        pending: { dir: 'release-2.9.1-aaaaaaaaaaaa', attempts: 0 },
+      }),
+      'utf8'
+    );
+    let callNum = 0;
+    const oldExecPath = process.execPath;
+    const oldResourcesPath = process.resourcesPath;
+    Object.defineProperty(process, 'resourcesPath', { value: resDir, configurable: true });
+    Object.defineProperty(process, 'execPath', { value: path.join(fakeRoot, 'AnY.exe'), configurable: true });
+    try {
+      const mocked = loadCore({
+        net: {
+          fetch: async url => {
+            callNum++;
+            const u = new URL(url);
+            if (u.pathname === '/api/server/info') {
+              // On first attempt, simulate core rolled back state.json to 2.8.9 before serving 2.8.9!
+              if (callNum <= 1) {
+                fs.writeFileSync(
+                  path.join(fakeAppDir, 'state.json'),
+                  JSON.stringify({
+                    active: { dir: 'release-2.8.9-bbbbbbbbbbbb', version: '2.8.9', api_revision: 3, runtime_abi: 1, sha256: 'b'.repeat(64) },
+                    previous: null,
+                    pending: null,
+                  }),
+                  'utf8'
+                );
+              }
+              return { ok: true, json: async () => ({ app: 'AI Bridge', version: '2.8.9', api_revision: 3 }) };
+            }
+            if (u.pathname === '/') {
+              return { ok: true, text: async () => '<meta name="rt-token" content="tok123">' };
+            }
+            if (u.pathname === '/api/server/runtime') {
+              return {
+                ok: true,
+                json: async () => ({ install: coreExe, data: fakeData }),
+              };
+            }
+            throw Error('unexpected ' + u.pathname);
+          },
+        },
+      });
+      const fakeApp = { isPackaged: true, getPath: () => tmp };
+      const instance = mocked.createCore(fakeApp);
+      await instance.connect();
+      assert.equal(instance.activeAssetsDir(), pPrev);
+    } finally {
+      Object.defineProperty(process, 'resourcesPath', { value: oldResourcesPath, configurable: true });
+      Object.defineProperty(process, 'execPath', { value: oldExecPath, configurable: true });
+    }
+
+    // 8. main.cjs wires restarting state without app.quit
     const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'main.cjs'), 'utf8');
     assert.match(mainSrc, /restartCoreForUpdate/);
     assert.match(mainSrc, /activeAssetsDir/);
@@ -102,5 +209,7 @@ function test() {
   }
 }
 
-test();
-console.log('bundle-hot-restart checks passed');
+test().then(
+  () => console.log('bundle-hot-restart checks passed'),
+  err => { console.error(err); process.exitCode = 1; }
+);

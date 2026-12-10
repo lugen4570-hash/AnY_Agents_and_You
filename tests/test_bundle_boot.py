@@ -4,9 +4,11 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import types
 import unittest
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import bridge_boot
 from bridge import common, server_runtime
 
@@ -221,6 +223,50 @@ class BundleBootTests(unittest.TestCase):
             )
             with patch.object(sys, "frozen", True, create=True), patch.object(sys, "executable", str(Path(tmp) / "AnYCore.exe")):
                 self.assertEqual(server_runtime.installation(), os.path.realpath(sys.executable))
+
+    def test_read_base_runtime_abi_falls_back_to_frozen_module_without_polluting_sys_modules(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            empty_meipass = Path(tmp) / "meipass"
+            empty_meipass.mkdir()
+            fake_pkg = types.ModuleType("bridge")
+            fake_ver = types.ModuleType("bridge.version")
+            fake_ver.RUNTIME_ABI = 7
+            with patch.dict(sys.modules, {"bridge": fake_pkg, "bridge.version": fake_ver}):
+                abi = bridge_boot.read_base_runtime_abi(True, meipass=str(empty_meipass))
+                self.assertEqual(abi, 7)
+                self.assertNotIn("bridge", sys.modules)
+                self.assertNotIn("bridge.version", sys.modules)
+
+    def test_activate_handles_non_numeric_attempts_and_verify_checks_realpath_containment(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp) / "data"
+            app_dir = data_dir / "app"
+            gen = _write_generation(app_dir, "release-2.9.1-aaaaaaaaaaaa")
+            (app_dir / "state.json").write_text(
+                json.dumps(
+                    {
+                        "active": {
+                            "dir": gen.name,
+                            "version": "2.9.1",
+                            "api_revision": 3,
+                            "runtime_abi": 1,
+                            "sha256": "a" * 64,
+                        },
+                        "pending": {"dir": gen.name, "attempts": "bad"},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            env = {"ROUNDTABLE_LOG_DIR": str(data_dir)}
+            activated = bridge_boot.activate_bundle(True, str(Path(tmp) / "AnYCore.exe"), 1, environ=env, sys_path=[])
+            self.assertEqual(activated, gen.resolve())
+            self.assertEqual(json.loads((app_dir / "state.json").read_text(encoding="utf-8"))["pending"]["attempts"], 1)
+
+            outside = Path(tmp) / "outside.txt"
+            outside.write_bytes(b"escape")
+            with patch.object(Path, "resolve", return_value=outside.resolve()):
+                with self.assertRaises(ValueError):
+                    bridge_boot.verify_generation(gen, "a" * 64, 1)
 
 
 if __name__ == "__main__":

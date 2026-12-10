@@ -89,7 +89,32 @@
     };
     if(data.state==='downloading'||data.state==='installing'||data.state==='restarting')poll();
   }
-  function poll(){clearTimeout(timer);timer=setTimeout(async()=>{try{render(await get('/api/update/status'))}catch(e){const box=document.getElementById('updateContent');if(box)box.textContent='无法获取下载状态，请检查后台是否运行。'}},1000)}
+  function poll(){
+    clearTimeout(timer);
+    let restartTries=0;
+    async function step(){
+      const inBrowserRestart=latest&&latest.state==='restarting'&&!(typeof window!=='undefined'&&window.anyDesktop);
+      if(inBrowserRestart){
+        try{
+          const info=await get('/api/server/info');
+          if(info&&info.app==='AI Bridge'){location.reload();return}
+        }catch{}
+        restartTries++;
+        if(restartTries<30){timer=setTimeout(step,1000);return}
+        const box=document.getElementById('updateContent');
+        if(box)box.textContent='后台重启超时，请手动刷新页面或重新打开 AnY。';
+        return;
+      }
+      try{
+        render(await get('/api/update/status'));
+      }catch(e){
+        if(latest&&latest.state==='restarting'){timer=setTimeout(step,1000);return}
+        const box=document.getElementById('updateContent');
+        if(box)box.textContent='无法获取下载状态，请检查后台是否运行。';
+      }
+    }
+    timer=setTimeout(step,1000);
+  }
   async function check(){try{render(await get('/api/update/check'))}catch(e){render({state:'error',current:latest&&latest.current,error:e.message})}}
   function scheduleBackgroundCheck(delay){clearTimeout(bgTimer);bgTimer=setTimeout(async()=>{let failed=false;try{const data=await get('/api/update/check');latest=data;syncEntry(data);}catch(e){failed=true}finally{scheduleBackgroundCheck(failed?900000:3600000);}},delay)}
   function openUpdateModal(){

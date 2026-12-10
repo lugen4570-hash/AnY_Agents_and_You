@@ -687,6 +687,127 @@ class Updates(unittest.TestCase):
             self.assertEqual(parsed['bundle']['version'], '99.0.1')
             self.assertEqual(parsed['bundle']['notes'], 'hotfix')
 
+    def test_check_after_bundle_update_preserves_bundle_latest_as_current(self):
+        bundle_bytes = self._make_bundle_zip(version='99.0.1', runtime_abi=updater.RUNTIME_ABI)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data_dir = root / 'data'
+            core = root / 'resources' / 'core' / 'AnYCore.exe'
+            core.parent.mkdir(parents=True)
+            core.write_bytes(b'core')
+            (root / 'AnY.exe').write_bytes(b'shell')
+            manifest = {
+                'app': 'AnY',
+                'version': '99.0.0',
+                'url': updater.DOWNLOAD_ROOT + 'AnY-Setup-99.0.0.exe',
+                'sha256': 'a' * 64,
+                'size': 1024,
+                'runtime_abi': updater.RUNTIME_ABI,
+                'bundle': {
+                    'version': '99.0.1',
+                    'api_revision': updater.API_REVISION,
+                    'runtime_abi': updater.RUNTIME_ABI,
+                    'url': updater.DOWNLOAD_ROOT + 'AnY-App-99.0.1.zip',
+                    'sha256': hashlib.sha256(bundle_bytes).hexdigest(),
+                    'size': len(bundle_bytes),
+                    'notes': 'bundle current',
+                },
+            }
+            with patch.object(updater, 'VERSION', '99.0.1'), \
+                 patch.object(updater.sys, 'platform', 'win32'), \
+                 patch.object(updater.sys, 'frozen', True, create=True), \
+                 patch.object(updater.sys, 'executable', str(core)), \
+                 patch.object(updater, 'STATE', {'state': 'idle'}), \
+                 patch.object(updater, 'RELEASE', None), \
+                 patch('bridge.common.LOG_DIR', str(data_dir)), \
+                 patch.object(updater, '_open', return_value=io.BytesIO(json.dumps(manifest).encode())):
+                res = updater.check()
+                self.assertEqual(res['state'], 'current')
+                self.assertEqual(res['current'], '99.0.1')
+                self.assertEqual(res['latest'], '99.0.1')
+
+    def test_make_update_manifest_rejects_version_mismatch_between_pyproject_and_bridge(self):
+        script = Path(__file__).resolve().parents[1] / 'packaging' / 'make_update_manifest.py'
+        spec = importlib.util.spec_from_file_location('any_manifest_generator', script)
+        self.assertIsNotNone(spec)
+        generator = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(generator)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'dist').mkdir()
+            (root / 'website').mkdir()
+            (root / 'bridge').mkdir()
+            (root / 'pyproject.toml').write_text('[project]\nversion = "99.0.1"\n', encoding='utf-8')
+            (root / 'bridge' / 'version.py').write_text('VERSION = "99.0.0"\nAPI_REVISION = 3\nRUNTIME_ABI = 1\n', encoding='utf-8')
+            (root / 'dist' / 'AnY-Setup-99.0.1.exe').write_bytes(b'x')
+            with patch.object(generator, 'ROOT', root), patch.object(sys, 'argv', ['make_update_manifest.py']):
+                with self.assertRaises(RuntimeError):
+                    generator.main()
+
+    def test_stop_idle_for_update_abort_reverts_bundle_state(self):
+        from bridge import web
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data_dir = root / 'data'
+            app_dir = data_dir / 'app'
+            core = root / 'resources' / 'core' / 'AnYCore.exe'
+            core.parent.mkdir(parents=True)
+            core.write_bytes(b'core')
+            (root / 'AnY.exe').write_bytes(b'shell')
+
+            good_zip = self._make_bundle_zip(version='99.0.1', runtime_abi=updater.RUNTIME_ABI)
+            good_sha = hashlib.sha256(good_zip).hexdigest()
+            release = {
+                'version': '99.0.1',
+                'api_revision': updater.API_REVISION,
+                'url': updater.DOWNLOAD_ROOT + 'AnY-App-99.0.1.zip',
+                'sha256': good_sha,
+                'size': len(good_zip),
+                'update_mode': 'bundle',
+                'bundle_runtime_abi': updater.RUNTIME_ABI,
+                'hot_restart': True,
+                'bundle_mode': 'windows_electron',
+                'app_dir': str(app_dir),
+            }
+            old_state = dict(updater.STATE)
+            old_release = updater.RELEASE
+            self.addCleanup(lambda: (updater.STATE.clear(), updater.STATE.update(old_state), setattr(updater, 'RELEASE', old_release)))
+            updater.STATE.update(state='downloading', update_mode='bundle', hot_restart=True)
+            updater.RELEASE = release
+
+            aborted_callbacks = []
+
+            def fake_stop_idle(on_abort=None):
+                aborted_callbacks.append(on_abort)
+                return True
+
+            with patch.object(updater.sys, 'platform', 'win32'), \
+                 patch.object(updater.sys, 'frozen', True, create=True), \
+                 patch.object(updater.sys, 'executable', str(core)), \
+                 patch.dict('os.environ', {'ROUNDTABLE_OWNER_LIFECYCLE': '1'}), \
+                 patch('bridge.common.LOG_DIR', str(data_dir)), \
+                 patch.object(updater, '_open', return_value=io.BytesIO(good_zip)):
+                updater._download(release, str(app_dir))
+                res = updater.start_install(lambda on_abort=None: fake_stop_idle(on_abort))
+                self.assertEqual(res['state'], 'restarting')
+                self.assertEqual(len(aborted_callbacks), 1)
+                self.assertIsNotNone(aborted_callbacks[0])
+                aborted_callbacks[0]()
+                self.assertEqual(updater.status()['state'], 'downloaded')
+                self.assertFalse((app_dir / 'state.json').exists() and json.loads((app_dir / 'state.json').read_text(encoding='utf-8')).get('active'))
+
+            # Also test web.stop_idle_for_update invokes on_abort if a room becomes busy before shutdown acquires locks.
+            busy_room = Mock()
+            busy_room.lock = threading.RLock()
+            busy_room.state = {'running': True}
+            busy_room.pending = []
+            aborted_event = threading.Event()
+            with patch.object(web.R.rooms, 'listing', return_value=[{'running': [], 'queued': 0}]), \
+                 patch.object(web.R.rooms, 'all', return_value=[busy_room]):
+                self.assertTrue(web.stop_idle_for_update(Mock(), on_abort=aborted_event.set))
+                self.assertTrue(aborted_event.wait(2))
+
 
 if __name__ == '__main__':
     unittest.main()

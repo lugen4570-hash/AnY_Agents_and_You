@@ -24,6 +24,7 @@ $commonArgs = @(
     "--add-data", "static;static",
     "--add-data", "bridge\presets;bridge\presets",
     "--add-data", "bridge\catalog;bridge\catalog",
+    "--add-data", "bridge\version.py;bridge",
     "--hidden-import", "bridge_boot",
     "--hidden-import", "bridge.web",
     "--hidden-import", "bridge.acp",

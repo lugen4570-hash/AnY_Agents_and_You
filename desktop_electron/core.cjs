@@ -1,3 +1,4 @@
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
@@ -150,6 +151,13 @@ function writeBundleStateAtomic(dataDir, state) {
   }
 }
 
+function isSafeRelPath(rel) {
+  if (typeof rel !== 'string' || !rel || rel.startsWith('/') || rel.includes('\\') || rel.includes(':')) return null;
+  const parts = rel.split('/');
+  if (!parts.length || parts.some(p => !p || p === '.' || p === '..')) return null;
+  return parts;
+}
+
 function isValidGenerationDir(appDir, entry, expectedAbi) {
   if (!entry || typeof entry !== 'object') return null;
   const dirName = String(entry.dir || '');
@@ -159,18 +167,43 @@ function isValidGenerationDir(appDir, entry, expectedAbi) {
   const completeFile = path.join(genDir, '.complete');
   const versionFile = path.join(genDir, 'bridge', 'version.py');
   const indexFile = path.join(genDir, 'index.html');
-  if (!fs.existsSync(completeFile) || !fs.existsSync(versionFile) || !fs.existsSync(indexFile)) return null;
-  const recorded = fs.readFileSync(completeFile, 'utf8').trim().toLowerCase();
-  const expectedSha = String(entry.sha256 || '').trim().toLowerCase();
-  if (!/^[0-9a-f]{64}$/.test(expectedSha) || recorded !== expectedSha) return null;
   const bundleJson = path.join(genDir, 'BUNDLE.json');
-  if (fs.existsSync(bundleJson)) {
+  const checksumsFile = path.join(genDir, 'CHECKSUMS.json');
+  for (const file of [completeFile, versionFile, indexFile, bundleJson, checksumsFile]) {
     try {
-      const meta = JSON.parse(fs.readFileSync(bundleJson, 'utf8'));
-      if (meta?.app !== 'AnY' || meta?.runtime_abi !== expectedAbi) return null;
+      const stat = fs.lstatSync(file);
+      if (!stat.isFile() || stat.isSymbolicLink()) return null;
     } catch {
       return null;
     }
+  }
+  const recorded = fs.readFileSync(completeFile, 'utf8').trim().toLowerCase();
+  const expectedSha = String(entry.sha256 || '').trim().toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(expectedSha) || recorded !== expectedSha) return null;
+  try {
+    const meta = JSON.parse(fs.readFileSync(bundleJson, 'utf8'));
+    if (meta?.app !== 'AnY' || meta?.runtime_abi !== expectedAbi) return null;
+    const checksums = JSON.parse(fs.readFileSync(checksumsFile, 'utf8'));
+    if (!checksums || typeof checksums !== 'object' || Array.isArray(checksums)) return null;
+    for (const required of ['BUNDLE.json', 'index.html', 'bridge/version.py']) {
+      if (!(required in checksums)) return null;
+    }
+    const genReal = fs.realpathSync(genDir);
+    for (const [rel, expectedFileSha] of Object.entries(checksums)) {
+      if (rel === '.complete' || rel === 'CHECKSUMS.json') return null;
+      const parts = isSafeRelPath(rel);
+      const shaHex = String(expectedFileSha || '').trim().toLowerCase();
+      if (!parts || !/^[0-9a-f]{64}$/.test(shaHex)) return null;
+      const target = path.join(genDir, ...parts);
+      const stat = fs.lstatSync(target);
+      if (!stat.isFile() || stat.isSymbolicLink()) return null;
+      const real = fs.realpathSync(target);
+      if (real !== genReal && !real.startsWith(genReal + path.sep)) return null;
+      const actual = crypto.createHash('sha256').update(fs.readFileSync(real)).digest('hex');
+      if (actual !== shaHex) return null;
+    }
+  } catch {
+    return null;
   }
   return { genDir, versionFile };
 }
@@ -185,15 +218,21 @@ function resolveBundleState(dataDir, baseVersionFile, baseAssetsDir, options = {
     return fallback;
   }
   const state = readBundleStateFile(dataDir);
-  if (!state || !state.active) return fallback;
-  const pending = state.pending;
-  if (pending && pending.dir === state.active.dir && Number(pending.attempts || 0) >= 2) {
-    return fallback;
-  }
+  if (!state) return fallback;
   const appDir = path.join(dataDir, 'app');
-  const valid = isValidGenerationDir(appDir, state.active, baseMeta.runtimeAbi);
-  if (!valid) return fallback;
-  return { isBundle: true, versionFile: valid.versionFile, assetsDir: valid.genDir };
+  const pending = state.pending;
+  const attemptsBlocked = Boolean(
+    state.active && pending && pending.dir === state.active.dir && Number(pending.attempts || 0) >= 2
+  );
+  if (state.active && !attemptsBlocked) {
+    const valid = isValidGenerationDir(appDir, state.active, baseMeta.runtimeAbi);
+    if (valid) return { isBundle: true, versionFile: valid.versionFile, assetsDir: valid.genDir };
+  }
+  if (state.previous) {
+    const prevValid = isValidGenerationDir(appDir, state.previous, baseMeta.runtimeAbi);
+    if (prevValid) return { isBundle: true, versionFile: prevValid.versionFile, assetsDir: prevValid.genDir };
+  }
+  return fallback;
 }
 
 function rollbackPendingBundle(dataDir, baseVersionFile) {
@@ -345,23 +384,34 @@ function createCore(app) {
     }
     if (child) {
       try { child.kill(); } catch {}
-      await delay(250);
+      const killDeadline = Date.now() + 3000;
+      while (child && Date.now() < killDeadline) {
+        await delay(100);
+      }
     }
   }
 
   async function connect() {
+    const beforeDir = currentBundle.isBundle ? path.basename(currentBundle.assetsDir) : null;
     try {
       await connectAttempt();
     } catch (error) {
-      if (app.isPackaged && !location.isMsix && rollbackPendingBundle(location.data, location.versionFile)) {
-        if (child) {
-          try { child.kill(); } catch {}
-          await waitChildExit(3000);
+      if (app.isPackaged && !location.isMsix) {
+        const rolled = rollbackPendingBundle(location.data, location.versionFile);
+        const afterBundle = resolveBundleState(location.data, location.versionFile, defaultAssetsDir, {
+          isPackaged: app.isPackaged, isMsix: location.isMsix,
+        });
+        const afterDir = afterBundle.isBundle ? path.basename(afterBundle.assetsDir) : null;
+        if (rolled || afterDir !== beforeDir) {
+          if (child) {
+            try { child.kill(); } catch {}
+            await waitChildExit(3000);
+          }
+          child = null;
+          childError = null;
+          await connectAttempt();
+          return;
         }
-        child = null;
-        childError = null;
-        await connectAttempt();
-        return;
       }
       throw error;
     }

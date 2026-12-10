@@ -296,7 +296,7 @@ def _select_release(manifest: dict[str, Any], *, macos: bool) -> dict[str, Any]:
         isinstance(bundle, dict)
         and app_dir is not None
         and bundle['runtime_abi'] == RUNTIME_ABI
-        and version(bundle['version']) > version(VERSION)
+        and (version(bundle['version']) > version(VERSION) or version(bundle['version']) >= version(manifest['version']))
     ):
         return {
             'version': bundle['version'],
@@ -535,6 +535,18 @@ def _start_bundle_install(release: dict[str, Any], stop_backend: Any) -> dict[st
     }
     bridge_boot.write_state_atomic(app_dir, next_state)
 
+    def revert_bundle_state() -> None:
+        with LOCK:
+            if STATE.get('state') != 'restarting':
+                return
+            if proc is not None:
+                try:
+                    proc.terminate()
+                except OSError as error:
+                    logger.debug("Updater relauncher terminate failed: %s", error)
+            bridge_boot.write_state_atomic(app_dir, old_state)
+            STATE.update(state='downloaded', error='有新任务开始运行，已取消自动重启，请稍后手动应用更新。')
+
     proc = None
     try:
         if bundle_mode == 'portable':
@@ -550,7 +562,16 @@ def _start_bundle_install(release: dict[str, Any], stop_backend: Any) -> dict[st
 
         STATE.update(state='restarting', error='')
         try:
-            stopped = stop_backend()
+            import inspect
+            try:
+                params = inspect.signature(stop_backend).parameters.values()
+                accepts_abort = any(
+                    p.name == 'on_abort' or p.kind == inspect.Parameter.VAR_KEYWORD
+                    for p in params
+                )
+            except (TypeError, ValueError):
+                accepts_abort = False
+            stopped = stop_backend(on_abort=revert_bundle_state) if accepts_abort else stop_backend()
         except Exception:
             stopped = False
         if not stopped:
@@ -562,8 +583,8 @@ def _start_bundle_install(release: dict[str, Any], stop_backend: Any) -> dict[st
         if proc is not None:
             try:
                 proc.terminate()
-            except OSError:
-                pass
+            except OSError as error:
+                logger.debug("Updater relauncher terminate failed: %s", error)
         bridge_boot.write_state_atomic(app_dir, old_state)
         STATE.update(state='downloaded')
         raise
@@ -612,8 +633,8 @@ def start_install(stop_backend=None):
             if not stopped:
                 try:
                     proc.terminate()
-                except OSError:
-                    pass
+                except OSError as error:
+                    logger.debug("Portable updater terminate failed: %s", error)
                 STATE.update(state='downloaded', error='后台无法安全退出，请确认任务已完成后再更新。')
                 raise ValueError(STATE['error'])
             threading.Thread(target=_watch_install, args=(proc,), daemon=True).start()
