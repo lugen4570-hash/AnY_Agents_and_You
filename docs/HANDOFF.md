@@ -1,5 +1,32 @@
 # AnY 交接摘要
 
+## AnY 2.8.64 / CLI 2.8.55 · 多端设备用户登录、4 档网络模式、远程 CLI 直连与双栏 Harness 标签拆分发布（2026-12-10）
+
+- **范围与源码提交**：
+  - `2add428`：移除 Harness 接入中心弹窗顶栏多余的居中 `+ Harness 接入` 眉标；在 `bridge/catalog/agents.json`、`bridge/discovery.py`、`bridge/cli.py` 与 `static/connections.js` 拆分 `cli_label` / `desktop_label`（如 CLI 端显示 `Claude Code`，桌面端显示 `Claude Desktop`），避免组合标签串栏。
+  - `390d8a5`：统一多端用户接入与重连体验（桌面端、远程 Web、CLI 主机端与远程 CLI 客户端同步落地）：
+    - **后端双向 6 位验证码登录与重名处理**（`bridge/devices.py`、`bridge/web.py`）：新增 `POST /api/devices/request-login`、`GET /api/devices/pending`、`POST /api/devices/pending/approve`、`POST /api/devices/pending/reject`（5 分钟过期、IP 频控，列表不暴露验证码与哈希）；支持重名设备**替换并重连**（保留设备 ID 与既有派活权限、旧凭证失效）或自动编号新建（如 `iPhone (2)`）。
+    - **4 档网络模式与未登录隐私收紧**（`bridge/network_settings.py`、`bridge/web.py`）：支持 `local_only`（仅本机，立即拦截远程请求）、`direct`（默认局域网/Tailscale 直连）、`custom_domain`（自定义域名/反向代理，统一对外主入口 `preferred_public_base`）与预留的 `cloud_relay`；检测 Tailscale 默认设备名（`laptop-...` 等）给出改名轻提示；收紧 `GET /api/server/info`，未登录外部请求不再泄露 `lan_url`、`tailscale_url`、`tailscale_serve_url` 或精确版本号。
+    - **远程未登录页与游客协作重构**（`static/join.html`、`static/guest.css`、`static/enroll.html`）：未登录访问隐藏聊天区和未登录态的「申请隔离干活」，改为「设备用户登录 / 游客登录」双标签页；清历史后 10 秒 6 位码重连，紧急恢复密钥折叠在底部；游客进入具唤起权限会话后才以大白话展示「向房主申请让 `@Agent` 隔离干活」。
+    - **桌面端「我的设备」大瘦身与设置分舱**（`static/connections.js`、`static/harness-ui.js`、`static/harness-ui.css`、`index.html`）：弹窗更名「我的设备」，置顶待确认登录卡片与重名选择、输入设备名实时重名提醒，移除桌面端无效的「恢复主机访问」裸链；新增顶部实时审批提醒横幅 `#devicePendingBanner`；新增 **设置 → 网络与访问** 标签页；将「生成恢复与审批密钥」和（仅登录云账号时显示的）「云账号主机登记与恢复」收纳至 **设置 → 账号与同步 → 紧急恢复（高级）**，将「执行设备（挂载远端 Agent）」收纳至 **设置 → Agent 与连接**。
+    - **CLI / TUI 全线同步**（`bridge/cli.py`、`bridge/cli_remote.py`、`bridge/terminal.py`、`bridge/terminal_input.py`）：主机端新增 `any device pending|approve|reject|add`、`any network [status|mode|set-url]` 及 TUI `/device`、`/network` 与待审批通知；远程客户端新增 `any connect`（走同一套 6 位码流程，凭证存 `~/.any/hosts.json`）、`any hosts`、`any use`、`--host` 跨主机操作，以及 `any join` / `any guest rooms|messages|send` / `any leave` 游客命令。
+  - `e980ede`：版本递增至桌面端 `2.8.64` / CLI `2.8.55`（`API_REVISION = 3`），消除改动文件新增 `mypy` 告警，同步 `pyproject.toml`、`desktop_electron/package*.json`、`tauri.conf.json`、`packaging/any*.iss` 与 `website/cli-release.json`。
+  - `33f429a`：同步官网 Windows `2.8.64` 与 CLI `2.8.55` 下载链接及 `website/update.json`（macOS 在 Apple Silicon 节点恢复前诚实保持 `2.8.63`）。
+- **跨平台构建、验证与 GitHub Release 状态**：
+  - **Windows（完整通过并发布）**：[Windows CI `48507446038`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48507446038) 6m2s 全部通过（静态检查、`run_all.py` 全量回归、CLI 独立 Python 烟测、Electron 启动/恢复与安装保留数据验证、生产安装版与 MSIX 构建校验）；[Windows 发布 `48508500266`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48508500266) 2m2s 通过 `2.8.63 -> 2.8.64` 覆盖升级实测并发布 [v2.8.64-unsigned-windows](https://github.com/lugen4570-hash/AnY_Agents_and_You/releases/tag/v2.8.64-unsigned-windows)：
+    - `AnY-Setup-2.8.64.exe`：`155158440` 字节，SHA-256 `e546679b24bdffa595f27c93496963704f137ab0032d2c83a9d20dfb25060945`
+    - `AnY-Desktop-2.8.64-win64.zip`：`173169690` 字节，SHA-256 `83a155bb3dc78dbf0a8d8f5c1b8cb4e5968a9d34a99f9d8d5e0e845091985bc0`
+    - `AnY-Portable-2.8.64.exe`：`13873895` 字节，SHA-256 `5a55bc0daabeb0a93ae02f70c82e07307623246c07f20f3c7b61cf549fd86b17`
+    - `AnY-2.8.64-win64.zip`：`13626072` 字节，SHA-256 `5d3a86025486637216576422645c24ab4ee72ed50be8841061b18fe921ec7498`
+    - `AnY-Member-2.8.64.zip`：`395931` 字节，SHA-256 `5c03f753394c923370ee5e39f5686c333811039d4a16477aae7e1f5532b767ff`
+  - **CLI（`cli-v2.8.55` 三端已通过，Apple Silicon 运行器排队受阻）**：[CLI CI `48507444293`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48507444293) 中 `ubuntu-latest`（含 Docker 隔离干活）、`windows-latest`、`macos-15-intel` 三端全部通过；`verify (macos-15)` 连续两次因 GitHub Actions Apple Silicon 节点排队 15 分钟无可用机器被平台自动取消（0 步执行，非代码失败）。因 CLI 为纯 Python 归档，官网已发布 `2.8.55` 并完成完整 SHA-256 核验，待 Apple Silicon 节点恢复后可补跑 `gh run rerun 48507444293 --failed` 补齐 arm64 验签。
+  - **macOS 桌面端（阻塞：Apple Silicon 节点排队受阻，暂未发布 `v2.8.64-macos-electron`）**：[macOS 构建 `48507453106`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48507453106) 中 `build (macos-15-intel, x86_64)` 已在 6m46s 完整通过 DMG 构建、校验与 Electron 窗口冒烟，但 `build (macos-26, arm64)` 连续两次因 GitHub Actions Apple Silicon 节点排队 15 分钟超限被平台自动取消（0 步执行）。因此本轮**未发布** `v2.8.64-macos-electron`，官网 `update.json`、`download.html`、`index.html`、`support.html` 保持 macOS 下载指向已验证的 `v2.8.63-macos-electron`。待 GitHub Actions Apple Silicon 队列恢复后，依次执行：`gh run rerun 48507453106 --failed` → `gh workflow run publish-macos-electron.yml --ref main -f build_run=48507453106 -f source_tag=v2.8.64-macos-electron` → 将 `website/update.json` 的 `macos_version`/`macos_release` 与官网 macOS 文案更新至 `2.8.64` 即可补齐。
+- **官网同步与线上复核**：[Pages 部署与全量校验 `48512857422`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48512857422) 通过 `Assemble site`、`deploy-pages`、`Verify the live macOS manifests and downloads` 与 `Verify the live Windows packages and CLI archive`；本机直连官网复核全部一致：
+  - `https://lugen4570-hash.github.io/AnY_Agents_and_You/update.json`：`200`，`version = 2.8.64`，`size = 155158440`，SHA-256 `e546679b24bdffa595f27c93496963704f137ab0032d2c83a9d20dfb25060945`，`windows_release = v2.8.64-unsigned-windows`，`macos_version = 2.8.63`，`macos_release = v2.8.63-macos-electron`；
+  - `https://lugen4570-hash.github.io/AnY_Agents_and_You/cli/current.json`：`200`，`version = 2.8.55`，`commit = e980ede5f185db8c75c70b31ac5f566022cac38d`，完整下载归档核对 `673082` 字节、SHA-256 `cd2a1d7e2accb2dbbb5eb3a919b3e305d9f5e9bc6b0600252410bb380a54c9f5` 一致；
+  - 线上 `HEAD` 确认 `/downloads/AnY-Setup-2.8.64.exe`（`155158440`）、`/downloads/AnY-Portable-2.8.64.exe`（`13873895`）、`/downloads/AnY-macOS-arm64.dmg`（`134350164`，2.8.63）、`/downloads/AnY-macOS-x86_64.dmg`（`142451034`，2.8.63）、`/downloads/AnY-macOS-Python.zip`（`2258365`，2.8.63）均为 `200`；`/index.html`、`/download.html`、`/support.html` 均已生效。
+- **说明（Store 渠道）**：Windows MSIX 已在 `48507446038` 构建并校验通过，Microsoft Store 提审仍需在配置好 Partner Center secrets 后由 `publish-store.yml` 单独提交。
+
 ## AnY 2.8.63 / CLI 2.8.54（含 2.8.61/2.8.62）· 统一双栏 Harness 接入、轻量配置、上下文窗口与 CLI 分享全平台发布（2026-12-09）
 
 - **范围与源码提交**：
