@@ -320,7 +320,7 @@ def forget_agent_binding(pid):
 
 
 def create_code(label="新设备", ttl=CODE_TTL, default_dispatch=False, *, personal=False, ttl_seconds=_UNSET):
-    device_ttl_mode = "default"
+    device_ttl_mode: str | int = "default"
     if ttl_seconds is not _UNSET:
         if ttl_seconds is None:
             device_ttl_mode = "never"

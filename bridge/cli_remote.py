@@ -231,9 +231,14 @@ def _make_alias(hostname: str, existing: dict) -> str:
     return f"{cleaned}-{secrets.token_hex(2)}"
 
 
+def _hosts_map(store: dict) -> dict[str, dict]:
+    raw = store.get("hosts")
+    return raw if isinstance(raw, dict) else {}
+
+
 def list_hosts() -> dict:
     store = _read_store(_hosts_path(), {"default": "", "hosts": {}})
-    hosts = store.get("hosts") if isinstance(store.get("hosts"), dict) else {}
+    hosts = _hosts_map(store)
     default_alias = str(store.get("default") or "")
     if default_alias not in hosts:
         default_alias = ""
@@ -254,7 +259,7 @@ def list_hosts() -> dict:
 def use_host(alias: str) -> dict:
     name = str(alias or "").strip()
     store = _read_store(_hosts_path(), {"default": "", "hosts": {}})
-    hosts = store.get("hosts") if isinstance(store.get("hosts"), dict) else {}
+    hosts = _hosts_map(store)
     if name in ("", "local", "本机"):
         store["default"] = ""
         _write_store(_hosts_path(), store)
@@ -269,7 +274,7 @@ def use_host(alias: str) -> dict:
 def remove_host(alias: str) -> dict:
     name = str(alias or "").strip()
     store = _read_store(_hosts_path(), {"default": "", "hosts": {}})
-    hosts = store.get("hosts") if isinstance(store.get("hosts"), dict) else {}
+    hosts = _hosts_map(store)
     if name not in hosts:
         raise CliError(f"找不到远程主机「{name}」。")
     hosts.pop(name, None)
@@ -286,7 +291,7 @@ def resolve_remote_client(host_arg: str = "") -> RemoteClient | None:
     if wanted in ("local", "本机"):
         return None
     store = _read_store(_hosts_path(), {"default": "", "hosts": {}})
-    hosts = store.get("hosts") if isinstance(store.get("hosts"), dict) else {}
+    hosts = _hosts_map(store)
     alias = wanted or str(store.get("default") or "")
     if not alias:
         return None
@@ -303,7 +308,7 @@ def connect_host(target: str, *, alias: str = "", label: str = "", poll_interval
     base = parsed["base"]
     clean_label = (label or "").strip() or default_cli_device_label()
     token = ""
-    device_info = {}
+    device_info: dict = {}
 
     if parsed["device_token"]:
         token = parsed["device_token"]
@@ -344,7 +349,7 @@ def connect_host(target: str, *, alias: str = "", label: str = "", poll_interval
         device_info = _wait_for_approval(base, token, deadline, poll_interval)
 
     store = _read_store(_hosts_path(), {"default": "", "hosts": {}})
-    hosts = store.get("hosts") if isinstance(store.get("hosts"), dict) else {}
+    hosts = _hosts_map(store)
     chosen_alias = (alias or "").strip() or _make_alias(parsed["hostname"], hosts)
     if chosen_alias in ("local", "本机"):
         raise CliError("主机别名不能使用保留名 local。")

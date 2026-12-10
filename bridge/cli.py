@@ -891,15 +891,14 @@ def main(argv=None):
 
         host_arg = getattr(args, "sub_host", "") or getattr(args, "host", "")
         remote_client = cli_remote.resolve_remote_client(host_arg)
-        client = remote_client if remote_client is not None else LocalClient(args.port)
-        is_local = remote_client is None
-
         if args.command in ("login", "logout", "account"):
-            if not is_local:
+            if remote_client is not None:
                 raise CliError("云账号登录与退出请在运行 AnY 的本机进行（可加 --host local）。")
             from .cli_account import run_account
 
-            return run_account(client, args)
+            return run_account(LocalClient(args.port), args)
+        client: LocalClient | cli_remote.RemoteClient = remote_client if remote_client is not None else LocalClient(args.port)
+        is_local = remote_client is None
         if is_local and args.command in ("device", "network", "rooms", "messages", "send", "agents", "contact", "room"):
             from .cli_autostart import discover_port, server_ready
             if not server_ready(client.port):

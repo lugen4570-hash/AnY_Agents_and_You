@@ -1,5 +1,5 @@
 {
   "app": "AnY-CLI",
-  "version": "2.8.54",
-  "notes": "CLI 新增外部联系人、房间创建和分享命令；交互终端支持 /contact-add 和 /share。包含 Harness 配置面板与上下文用量改进。"
+  "version": "2.8.55",
+  "notes": "统一多端设备用户登录与游客登录：新增 any connect / any use / --host 远程主机直连、any join / any guest / any leave 游客会话、any device pending/approve/reject/add 与 any network 模式管理；TUI 新增 /device 与 /network；优化双栏 Harness 展示。"
 }
