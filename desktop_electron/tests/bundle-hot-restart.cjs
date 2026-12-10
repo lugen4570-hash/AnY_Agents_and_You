@@ -135,8 +135,10 @@ async function test() {
     // 7. connect() recovers even if AnYCore rolled back state.json mid-boot (pending already cleared)
     const fakeRoot = path.join(tmp, 'packaged');
     const resDir = path.join(fakeRoot, 'resources');
-    const coreExe = path.join(resDir, 'core', 'AnYCore.exe');
-    const fakeData = path.join(fakeRoot, 'data');
+    const coreExe = path.join(resDir, 'core', process.platform === 'win32' ? 'AnYCore.exe' : 'AnYCore');
+    const fakeData = process.platform === 'darwin'
+      ? path.join(tmp, 'Library', 'Application Support', 'AnY')
+      : path.join(fakeRoot, 'data');
     const fakeAppDir = path.join(fakeData, 'app');
     writeVersionPy(path.join(resDir, 'version.py'), '2.9.0', 3, 1);
     fs.mkdirSync(path.dirname(coreExe), { recursive: true });

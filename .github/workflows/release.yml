@@ -5,6 +5,7 @@ on:
     tags:
       - "v*.*.*"
       - "!v*-macos-electron"
+      - "!v*-bundle"
 
 permissions:
   actions: read
