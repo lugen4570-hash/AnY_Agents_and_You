@@ -1,12 +1,28 @@
 {
   "app": "AnY",
-  "version": "2.8.64",
-  "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-Setup-2.8.64.exe",
-  "sha256": "e546679b24bdffa595f27c93496963704f137ab0032d2c83a9d20dfb25060945",
-  "size": 155158440,
-  "notes": "统一多端设备用户登录与游客登录：远程未登录页支持 6 位验证码 10 秒重连与重名替换；桌面端「我的设备」大瘦身并新增顶部审批提醒、4 档网络模式设置与未登录隐私收紧；CLI 新增 any connect / any use / any join 远程直连与主机审批；优化双栏 Harness 展示。Windows 安装包未签名。",
-  "windows_release": "v2.8.64-unsigned-windows",
+  "version": "2.8.65",
+  "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-Setup-2.8.65.exe",
+  "sha256": "729bac9355b0fe3d7fc13fc25040148774bfec8f891fb5ffc0edf798ac4b637e",
+  "size": 156832096,
+  "notes": "新增轻量增量热更新通道（AnY-App 业务包随运行时 ABI 自动校验、异常自动回滚，后续常规升级免重下完整安装包）；修复弹窗内单选框与复选框宽度拉伸问题，并同步桌面端、CLI 与远程接入能力。Windows 安装包未签名。",
+  "windows_release": "v2.8.65-unsigned-windows",
   "companion_version": "2.8.50",
   "macos_version": "2.8.63",
-  "macos_release": "v2.8.63-macos-electron"
+  "macos_release": "v2.8.63-macos-electron",
+  "runtime_abi": 1,
+  "portable": {
+    "version": "2.8.65",
+    "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-Portable-2.8.65.exe",
+    "sha256": "d4bab1b057ad0e659bd61381c3fbb5dedc1e85721695121ad19d011de1b30cc4",
+    "size": 15672567
+  },
+  "bundle": {
+    "version": "2.8.65",
+    "api_revision": 3,
+    "runtime_abi": 1,
+    "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-App-2.8.65.zip",
+    "sha256": "4564a7c7a1ca89da002be354b979691b688b4fd75ee5a32cbd103930f448255e",
+    "size": 1109334,
+    "notes": "新增轻量增量热更新通道（AnY-App 业务包随运行时 ABI 自动校验、异常自动回滚）；修复弹窗单选框与复选框宽度拉伸问题。"
+  }
 }
