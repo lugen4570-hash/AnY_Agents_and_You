@@ -2069,6 +2069,13 @@ def _serve_core(srv, url, *, headless):
         print("Tailscale Serve HTTPS 可打开：" + tailscale_serve_url)
     if os.environ.get("ROUNDTABLE_NO_BROWSER") != "1":
         threading.Timer(0.5, lambda: webbrowser.open(url)).start()
+    if getattr(sys, "frozen", False):
+        try:
+            import bridge_boot
+            from pathlib import Path
+            bridge_boot.mark_bundle_healthy(Path(common.LOG_DIR))
+        except Exception as error:
+            logger.debug("Bundle health mark failed: %s", error)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

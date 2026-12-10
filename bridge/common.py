@@ -10,12 +10,34 @@ from . import pal
 
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("ROUNDTABLE_PORT", "8765"))
-# 项目根（index.html、static 在这里）。用 PyInstaller 打成 exe 之后，这些文件被解到 _MEIPASS 里
+
+
+def resolve_here(
+    *,
+    frozen: bool | None = None,
+    meipass: str | None = None,
+    executable: str | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> str:
+    """Resolve the active UI/preset root directory, honoring an activated frozen bundle."""
+    is_frozen = getattr(sys, "frozen", False) if frozen is None else bool(frozen)
+    env = os.environ if environ is None else environ
+    if is_frozen:
+        active_bundle = (env.get("ANY_ACTIVE_BUNDLE_DIR") or "").strip()
+        if active_bundle and os.path.isdir(active_bundle):
+            return os.path.realpath(active_bundle)
+        if meipass is not None:
+            return meipass
+        exe = sys.executable if executable is None else executable
+        return getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(exe)))
+    return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+# 项目根（index.html、static 在这里）。用 PyInstaller 打成 exe 之后，这些文件默认解到 _MEIPASS 里，热更时指向激活目录
+HERE = resolve_here()
 if getattr(sys, "frozen", False):
-    HERE = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(sys.executable)))
     _APPDIR = os.path.dirname(os.path.abspath(sys.executable))      # 数据放 exe 旁边，别放进临时目录
 else:
-    HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     _APPDIR = HERE
 LOG_DIR = os.environ.get("ROUNDTABLE_LOG_DIR", os.path.join(_APPDIR, "data"))   # 会议记录、附件、私有 index；不进 git
 LOG_FILENAME = "bridge.log"

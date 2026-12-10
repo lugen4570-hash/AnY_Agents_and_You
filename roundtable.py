@@ -9,6 +9,7 @@
 
 代码在 bridge 包里，见 README 的"代码结构"。"""
 import os, sys
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -77,13 +78,37 @@ def main():
         for s in registry.all_specs():
             print("%-12s %-8s %s" % (s["id"], s["driver"], "启用" if s["enabled"] else "没启用"))
         raise SystemExit(0)
+    if getattr(sys, "frozen", False):
+        import bridge_boot
+
+        base_abi = bridge_boot.read_base_runtime_abi(
+            True,
+            meipass=getattr(sys, "_MEIPASS", None),
+            root_dir=Path(__file__).resolve().parent,
+        )
+        bridge_boot.activate_bundle(True, sys.executable, base_abi)
     trace_boot = os.environ.get("ROUNDTABLE_CORE_BOOT_LOG") == "1"
     if trace_boot:
         print("正在加载 AnY 核心。", flush=True)
-    from bridge.web import main as run
-    if trace_boot:
-        print("AnY 核心已加载，正在启动本机服务。", flush=True)
-    run()
+    try:
+        from bridge.web import main as run
+        if trace_boot:
+            print("AnY 核心已加载，正在启动本机服务。", flush=True)
+        run()
+    except SystemExit as exc:
+        if getattr(sys, "frozen", False) and exc.code not in (None, 0):
+            import bridge_boot
+            if not bridge_boot.is_boot_healthy():
+                bridge_boot.rollback_active_bundle()
+        raise
+    except KeyboardInterrupt:
+        raise
+    except BaseException:
+        if getattr(sys, "frozen", False):
+            import bridge_boot
+            if not bridge_boot.is_boot_healthy():
+                bridge_boot.rollback_active_bundle()
+        raise
 
 
 if __name__ == "__main__":
