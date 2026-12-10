@@ -588,6 +588,13 @@ assert.equal(cols.cli.map(r => r.item.id).join(','), 'claude,qoder');
 assert.equal(cols.cli[0].label, 'Claude Code');
 assert.equal(cols.cli[1].label, 'Qoder CLI');
 assert.equal(cols.cli[0].badgeText, '已验证');
+
+// 11. Modal radio/checkbox inputs (e.g. Network mode cards) must not inherit full-width text-input box styles
+const appCss = require('fs').readFileSync('static/app.css', 'utf8');
+assert.match(appCss, /#mbox input:not\(\[type="checkbox"\]\):not\(\[type="radio"\]\)/);
+assert.match(appCss, /#mbox input\[type="checkbox"\],#mbox input\[type="radio"\]\{[^}]*width:auto[^}]*padding:0[^}]*border:0/);
+assert.match(harnessCss, /\.network-mode-card input\{[^}]*width:16px[^}]*flex:none/);
+assert.match(harnessCss, /\.network-mode-card > span\{[^}]*flex:1/);
 ''')
 
 

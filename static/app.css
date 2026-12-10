@@ -111,8 +111,10 @@ body.work header{box-shadow:inset 0 -2px 0 var(--work)}
 #mbox{background:var(--bar);color:var(--fg);border:1px solid var(--line);border-radius:14px;padding:20px;width:100%;max-width:480px;max-height:82vh;overflow-y:auto;box-shadow:var(--shadow-lg);animation:pop .18s ease-out}
 @keyframes pop{from{transform:translateY(6px) scale(.98);opacity:0}to{transform:none;opacity:1}}
 #mbox h3{margin:0 0 10px;font-size:16px;font-weight:650;letter-spacing:-.01em}
-#mbox input,#mbox textarea,#mbox select,#mbox .mi{width:100%;font-size:15px;font-family:inherit;padding:9px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg);margin-bottom:10px;transition:border-color .12s ease,box-shadow .12s ease}
-#mbox input:focus,#mbox textarea:focus,#mbox select:focus{outline:0;border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 16%,transparent)}
+#mbox input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]),#mbox textarea,#mbox select,#mbox .mi{width:100%;font-size:15px;font-family:inherit;padding:9px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg);margin-bottom:10px;transition:border-color .12s ease,box-shadow .12s ease}
+#mbox input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]):focus,#mbox textarea:focus,#mbox select:focus{outline:0;border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 16%,transparent)}
+#mbox input[type="checkbox"],#mbox input[type="radio"]{width:auto;height:auto;flex:none;padding:0;border:0;border-radius:0;background:transparent;box-shadow:none;accent-color:var(--btn)}
+#mbox input[type="checkbox"]:focus,#mbox input[type="radio"]:focus{box-shadow:none}
 #mbox textarea{min-height:90px;max-height:40vh}
 #mbox .btns{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
 #mbox button{font-size:14px;padding:7px 16px;border:1px solid var(--line);background:var(--bar);color:var(--fg);border-radius:8px}

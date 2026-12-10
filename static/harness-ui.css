@@ -3705,7 +3705,7 @@ html[data-theme="dark"] .harness-badge.is-warn {
   border-radius:8px;background:var(--soft,#f2f0eb);border:1px solid var(--line);font-size:12px;
 }
 .pending-dup-choices label{display:flex;align-items:flex-start;gap:8px;margin:0;cursor:pointer}
-.pending-dup-choices input{width:auto;margin:2px 0 0}
+.pending-dup-choices input{width:auto;flex:none;margin:2px 0 0;padding:0;border:0;background:transparent}
 .pending-login-form{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .pending-login-form input{flex:1;min-width:130px;margin:0}
 .pending-login-err{margin:6px 0 0;font-size:12px}
@@ -3736,17 +3736,25 @@ html[data-theme="dark"] .harness-badge.is-warn {
 .network-mode-card{
   display:flex;align-items:flex-start;gap:10px;padding:12px 14px;border-radius:11px;
   border:1px solid var(--line);background:var(--paper,#fff);cursor:pointer;margin:0;
+  transition:border-color .14s ease,background .14s ease;
+}
+.network-mode-card:not(.is-disabled):not(.is-active):hover{
+  border-color:color-mix(in srgb,var(--accent,#24577a) 40%,var(--line));
+  background:var(--soft,#f2f0eb);
 }
 .network-mode-card.is-active{
   border-color:var(--accent,#24577a);
   background:color-mix(in srgb,var(--accent,#24577a) 6%,var(--paper,#fff));
 }
 .network-mode-card.is-disabled{opacity:.58;cursor:not-allowed}
-.network-mode-card input{width:auto;margin:3px 0 0}
+.network-mode-card input{width:16px;height:16px;flex:none;margin:2px 0 0;padding:0;border:0;background:transparent;box-shadow:none;accent-color:var(--btn);cursor:inherit}
+.network-mode-card > span{flex:1;min-width:0}
 .network-mode-card b{display:block;font-size:13px}
 .network-mode-card small{display:block;color:var(--mut);font-size:12px;margin-top:2px;line-height:1.5}
-.network-custom-row{margin-top:10px}
+.network-custom-row{margin-top:12px}
 .network-custom-row[hidden]{display:none}
+.network-custom-row label{display:block;font-size:13px;font-weight:550;color:var(--fg)}
+.network-custom-row input{margin-top:6px;margin-bottom:6px;box-sizing:border-box}
 .network-detected p{margin:4px 0}
 .network-privacy-tip{
   padding:10px 12px;border-radius:9px;
