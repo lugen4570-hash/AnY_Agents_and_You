@@ -151,5 +151,64 @@ vm.runInContext(fs.readFileSync('static/update.js','utf8'),ctx);
         r=subprocess.run(['node','-e',code],cwd=root,capture_output=True,text=True,timeout=15)
         self.assertEqual(r.returncode,0,r.stdout+r.stderr)
 
+    @unittest.skipUnless(shutil.which('node'), 'Node is needed for the update UI test')
+    def test_bundle_update_shows_lightweight_copy_and_hot_restart_state(self):
+        root = Path(__file__).resolve().parents[1]
+        code = r'''
+const fs=require('fs'),vm=require('vm'),assert=require('assert/strict');
+const elements={};
+function node(id){return elements[id]||=({innerHTML:'',disabled:false,hidden:true,classList:{toggle(){}},insertAdjacentHTML(){}})}
+const reported=[];
+const fakeWindow={anyDesktop:{reportUpdateState:s=>reported.push(s)}};
+let statusReply={state:'available',current:'2.9.0',latest:'2.9.1',size:2450120,can_install:true,update_mode:'bundle',hot_restart:true};
+const ctx=vm.createContext({
+  document:{getElementById:node},esc:String,window:fakeWindow,showModal(){},hideModal(){},confirm:()=>true,
+  setTimeout:()=>1,clearTimeout(){},
+  fetch:async()=>({ok:true,json:async()=>statusReply}),
+  post:async(url,body)=>{
+    assert.equal(url,'/api/update/download');
+    assert.equal(body.auto_install,true);
+    return [true,{state:'restarting',current:'2.9.0',latest:'2.9.1',update_mode:'bundle',hot_restart:true}];
+  }
+});
+vm.runInContext(fs.readFileSync('static/update.js','utf8'),ctx);
+(async()=>{
+  node('updateApp').onclick();
+  await new Promise(r=>global.setTimeout(r,10));
+  assert.match(node('updateContent').innerHTML,/轻量更新/);
+  assert.match(node('updateContent').innerHTML,/2\.3 MB/);
+  assert.match(node('updateContent').innerHTML,/无需重新安装/);
+  await node('updateDownload').onclick();
+  assert.ok(reported.includes('restarting'));
+  assert.match(node('updateContent').innerHTML,/正在应用轻量更新并重启核心/);
+})().catch(e=>{console.error(e);process.exitCode=1});
+'''
+        r = subprocess.run(['node', '-e', code], cwd=root, capture_output=True, text=True, timeout=15)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    @unittest.skipUnless(shutil.which('node'), 'Node is needed for the update UI test')
+    def test_portable_full_fallback_renders_portable_download_copy(self):
+        root = Path(__file__).resolve().parents[1]
+        code = r'''
+const fs=require('fs'),vm=require('vm'),assert=require('assert/strict');
+const elements={};
+function node(id){return elements[id]||=({innerHTML:'',disabled:false,hidden:true,classList:{toggle(){}},insertAdjacentHTML(){}})}
+const ctx=vm.createContext({
+  document:{getElementById:node},esc:String,showModal(){},hideModal(){},confirm:()=>true,
+  setTimeout:()=>1,clearTimeout(){},
+  fetch:async()=>({ok:true,json:async()=>({state:'available',current:'2.9.0',latest:'3.0.0',size:14500000,can_install:true,update_mode:'full',portable_exe:true})}),
+  post:async()=>[true,{}]
+});
+vm.runInContext(fs.readFileSync('static/update.js','utf8'),ctx);
+(async()=>{
+  node('updateApp').onclick();
+  await new Promise(r=>global.setTimeout(r,10));
+  assert.match(node('updateContent').innerHTML,/便携版/);
+  assert.match(node('updateContent').innerHTML,/下载并更新/);
+})().catch(e=>{console.error(e);process.exitCode=1});
+'''
+        r = subprocess.run(['node', '-e', code], cwd=root, capture_output=True, text=True, timeout=15)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
 
 if __name__ == '__main__': unittest.main()
