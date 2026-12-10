@@ -1,5 +1,34 @@
 # AnY 交接摘要
 
+## AnY 2.8.65 底座 + 2.8.66 增量业务包 / CLI 2.8.57 · 轻量热更架构、弹窗控件修复与交互式引导中心发布（2026-12-10）
+
+- **范围与源码提交**：
+  - `c48b662` / `9c14c19` / `0fd51cb` / `6f1d406` / `e9c2c07` / `2f68b36` / `3234deb`：落地「方案 1 进阶」轻量增量更新体系，将 Electron + Python 运行时底座（`RUNTIME_ABI = 1`）与轻量应用包 `AnY-App-<ver>.zip`（约 1.1 MB）解耦：
+    - **运行时 ABI 与引导加载器**（`bridge/version.py`、`bridge_boot.py`、`roundtable.py`、`bridge/common.py`、`bridge/web.py`）：纯标准库引导器校验 `BUNDLE.json`、`CHECKSUMS.json`、真实路径包容性与启动健康标记，失败自动递增尝试次数并回滚至上一可用代或内置底座；
+    - **确定性打包与更新引擎**（`packaging/build_app_bundle.py`、`packaging/check_runtime_abi.py`、`bridge/pal/*`、`bridge/updater.py`）：Windows/macOS 冻结版优先按 `RUNTIME_ABI` 走轻量 `AnY-App` 热更新并支持 `portable` 便携版底座升级回退；
+    - **Electron 壳热切换与前端反馈**（`desktop_electron/core.cjs`、`desktop_electron/main.cjs`、`static/update.js`）：解析当前激活代静态资源、完整校验文件 SHA-256、触发 `restarting` 态应用内核心重启与页面重连，`pages.yml` 与 `release-bundle.yml` 支持纯业务包发版。
+  - `af2da8f`：修复弹窗内通用表单输入框样式规则将单选框/复选框宽度误拉满的问题（`static/app.css`、`static/harness-ui.css`、`tests/test_harness_ui.py`）。
+  - `4b0a7e3`：版本递增至 `2.8.65` / `CLI 2.8.56`（统一 `bridge/version.py`、`pyproject.toml`、`desktop_electron/package*.json`、`tauri.conf.json`、`packaging/any*.iss`、`website/cli-release.json`），并在 `.github/workflows/publish-windows-preview.yml` 纳入 `AnY-App` 产物校验与上传。
+  - `4f9780b` / `78129fc` / `1f862ce` / `0c01a91`：在 `4b0a7e3` 之后合入设置内交互式引导中心与导览引擎（`static/guide-center.js`、`static/guide-center.css`、`static/harness-ui.js`、`index.html`）以及官网独立 CLI 全景文档（`website/cli.html`）与 `docs/CLI.md`/TUI 帮助互链；同步更新 `tests/test_frontend_runtime.py` 静态资产清单与版本一致性（`d619372`、`0c4c1c1`、`8386a0f`、`29c6cc4`、`8b760cb`、`3b03315`）。
+  - `59a745d`：同步官网下载页、`cli.html`、`support.html`、`capabilities.html`、`index.html`、`macos.html`、`mcp.html` 及 `website/update.json`（基础底座指向 Windows `2.8.65`，热更业务包指向 `v2.8.66-bundle`，CLI 指向 `2.8.57`；macOS 在 Apple Silicon 节点恢复前诚实保持已验证的 `v2.8.63-macos-electron`）。
+- **跨平台构建、验证与 GitHub Release 状态**：
+  - **Windows 基础底座 `2.8.65`（完整通过并发布）**：[Windows CI `48562348937`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48562348937) 通过静态检查、`run_all.py` 全量回归、CLI 独立托管 Python 烟测、Electron 窗口/恢复/安装保留数据及 MSIX 构建校验；[Windows 发布 `48564258471`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48564258471) 通过 `2.8.64 -> 2.8.65` 真实覆盖升级验证并发布 [v2.8.65-unsigned-windows](https://github.com/lugen4570-hash/AnY_Agents_and_You/releases/tag/v2.8.65-unsigned-windows)：
+    - `AnY-Setup-2.8.65.exe`：`156832096` 字节，SHA-256 `729bac9355b0fe3d7fc13fc25040148774bfec8f891fb5ffc0edf798ac4b637e`
+    - `AnY-Desktop-2.8.65-win64.zip`：`174977584` 字节，SHA-256 `04c61c53c30e5b68328de222701a404c30724d34b4ad62092941c9511cc76ba5`
+    - `AnY-Portable-2.8.65.exe`：`15672567` 字节，SHA-256 `d4bab1b057ad0e659bd61381c3fbb5dedc1e85721695121ad19d011de1b30cc4`
+    - `AnY-2.8.65-win64.zip`：`15422886` 字节，SHA-256 `79b58ca77b28a9086fa5da2db8f8c415064eea6c0134848f83d645e6d32c8aa0`
+    - `AnY-App-2.8.65.zip`：`1109334` 字节，SHA-256 `4564a7c7a1ca89da002be354b979691b688b4fd75ee5a32cbd103930f448255e`
+    - `AnY-Member-2.8.65.zip`：`400330` 字节，SHA-256 `ed58eefeac1af1d93af618d1ccf4ce3144f6fe550f3094a97602b8084da75c72`
+  - **轻量热更业务包 `v2.8.66-bundle`（全量 769 项测试通过并发布）**：为把 `4b0a7e3` 之后合并的引导中心与 CLI 文档联动完整推送给已安装 `2.8.65` 的用户并验证增量发布链路，[Bundle 发布 `48583477933`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48583477933) 在 `windows-latest` 跑通全部静态检查、Electron 热切换测试、定向 `mypy`/`ruff` 与 `tests/run_all.py`（769 tests; 0 failing modules），并发布 [v2.8.66-bundle](https://github.com/lugen4570-hash/AnY_Agents_and_You/releases/tag/v2.8.66-bundle)：
+    - `AnY-App-2.8.66.zip`：`1144037` 字节，SHA-256 `979680765e5483f26d9204db90081b4b734a8877e9001f813f98e3d24ed0c77b`
+  - **CLI（`cli-v2.8.57` 三端通过，Apple Silicon 运行器排队受阻）**：[CLI CI `48577523598`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48577523598) 中 `ubuntu-latest`（含 Docker 隔离干活）、`windows-latest`、`macos-15-intel` 三端全部通过；`verify (macos-15)` 因 GitHub Actions Apple Silicon 节点排队 15 分钟超限被平台自动取消。`cli-v2.8.57`（`3b03315`）已部署至官网，待 Apple Silicon 节点恢复后可通过 `gh run rerun 48577523598 --failed` 补验 arm64。
+  - **macOS 桌面端（阻塞：Apple Silicon 节点排队受阻，暂未发布 `v2.8.65-macos-electron`）**：[macOS 构建 `48562359441`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48562359441) 中 `build (macos-15-intel, x86_64)` 已完成 DMG 构建、校验与 Electron 窗口冒烟，但 `build (macos-26, arm64)` 连续两次因 GitHub Actions Apple Silicon 节点排队 15 分钟超限被平台取消（0 步执行）。因此官网 `update.json` 与下载页诚实保留已验证的双架构 [v2.8.63-macos-electron](https://github.com/lugen4570-hash/AnY_Agents_and_You/releases/tag/v2.8.63-macos-electron)。待 Apple Silicon 队列恢复后，若需发布新底座 DMG 可重新触发 `build-macos.yml`（或补验同版发布流程）。
+- **官网同步与线上复核**：[Pages 部署与全量校验 `48584999240`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48584999240) 通过 `build`、`deploy` 及线上安装包/CLI/业务包核验；本机直连官网复核全部一致：
+  - `https://lugen4570-hash.github.io/AnY_Agents_and_You/update.json`：`200`，`version = 2.8.65`（`156832096` 字节，SHA-256 `729bac9355b0fe3d7fc13fc25040148774bfec8f891fb5ffc0edf798ac4b637e`），`portable = 2.8.65`（`15672567` 字节，SHA-256 `d4bab1b057ad0e659bd61381c3fbb5dedc1e85721695121ad19d011de1b30cc4`），`bundle = 2.8.66`（`api_revision = 3`、`runtime_abi = 1`、`1144037` 字节，SHA-256 `979680765e5483f26d9204db90081b4b734a8877e9001f813f98e3d24ed0c77b`），`macos_version = 2.8.63`，`macos_release = v2.8.63-macos-electron`；完整下载 `AnY-App-2.8.66.zip` 核对大小与 SHA-256 一致；
+  - `https://lugen4570-hash.github.io/AnY_Agents_and_You/cli/current.json`：`200`，`version = 2.8.57`，`commit = 3b03315648c939ef3d8c8dd6a5dc59cd3d1f59a1`，完整下载归档核对 `710796` 字节、SHA-256 `35f0364ddd564f2a3396e580a1798a3f50731a49d39465eea06d726d47b2e1cd` 一致；
+  - 线上 `HEAD` 确认 `/downloads/AnY-Setup-2.8.65.exe`（`156832096`）、`/downloads/AnY-Portable-2.8.65.exe`（`15672567`）、`/downloads/AnY-macOS-arm64.dmg`（`134350164`）、`/downloads/AnY-macOS-x86_64.dmg`（`142451034`）、`/downloads/AnY-macOS-Python.zip`（`2258365`）及 `/index.html`、`/download.html`、`/support.html`、`/cli.html` 均为 `200`。
+- **说明（Store 与本地遗留目录）**：Windows MSIX 已在 `48562348937` 构建并校验通过，Microsoft Store 提审仍需配置 Partner Center secrets 后由 `publish-store.yml` 单独提交；工作区本地既有的未跟踪资料（`.agents/`、`design/`、`docs/brand/`、`reports/`、`any-ux-friction.txt` 等）按约定保持未上传。
+
 ## AnY 2.8.64 / CLI 2.8.55 · 多端设备用户登录、4 档网络模式、远程 CLI 直连与双栏 Harness 标签拆分发布（2026-12-10）
 
 - **范围与源码提交**：
