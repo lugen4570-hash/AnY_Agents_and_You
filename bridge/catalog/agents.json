@@ -3,6 +3,8 @@
     {
       "id": "devin",
       "label": "Devin",
+      "cli_label": "Devin CLI",
+      "desktop_label": "Devin",
       "color": "#7b61ff",
       "cli": {
         "driver": "cli",
@@ -96,6 +98,8 @@
     {
       "id": "claude",
       "label": "Claude Code / Desktop",
+      "cli_label": "Claude Code",
+      "desktop_label": "Claude Desktop",
       "color": "#d97757",
       "cli": {
         "driver": "claude",
@@ -148,6 +152,8 @@
     {
       "id": "codex",
       "label": "OpenAI Codex",
+      "cli_label": "OpenAI Codex",
+      "desktop_label": "Codex Desktop",
       "color": "#10a37f",
       "cli": {
         "driver": "codex",
@@ -187,6 +193,8 @@
     {
       "id": "antigravity",
       "label": "Google Antigravity",
+      "cli_label": "Google Antigravity CLI",
+      "desktop_label": "Google Antigravity",
       "color": "#34a853",
       "cli": {
         "driver": "cli",
@@ -227,6 +235,8 @@
     {
       "id": "cursor",
       "label": "Cursor",
+      "cli_label": "Cursor CLI",
+      "desktop_label": "Cursor",
       "color": "#7c3aed",
       "cli": {
         "driver": "cli",
@@ -313,6 +323,8 @@
     {
       "id": "opencode",
       "label": "OpenCode",
+      "cli_label": "OpenCode CLI",
+      "desktop_label": "OpenCode",
       "color": "#f97316",
       "acp": {
         "bin": [
@@ -374,6 +386,8 @@
     {
       "id": "copilot",
       "label": "GitHub Copilot / VS Code",
+      "cli_label": "GitHub Copilot CLI",
+      "desktop_label": "VS Code (GitHub Copilot)",
       "color": "#24292f",
       "cli": {
         "driver": "cli",
@@ -480,6 +494,8 @@
     {
       "id": "kiro",
       "label": "Kiro",
+      "cli_label": "Kiro CLI",
+      "desktop_label": "Kiro",
       "color": "#8b5cf6",
       "cli": {
         "driver": "cli",
@@ -527,6 +543,8 @@
     {
       "id": "goose",
       "label": "Goose",
+      "cli_label": "Goose CLI",
+      "desktop_label": "Goose",
       "color": "#f59e0b",
       "acp": {
         "bin": [
@@ -631,6 +649,8 @@
     {
       "id": "qoder",
       "label": "Qoder",
+      "cli_label": "Qoder CLI",
+      "desktop_label": "Qoder",
       "color": "#14b8a6",
       "cli": {
         "driver": "cli",

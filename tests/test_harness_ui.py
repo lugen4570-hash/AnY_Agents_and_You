@@ -575,15 +575,18 @@ const connCtx = vm.createContext({
 });
 vm.runInContext(connSrc, connCtx);
 const cols = connCtx.splitDiscoveryColumns([
-  { id: 'claude', label: 'Claude', kind: 'both', has_desktop: true, has_cli: true, level: 'direct', via: 'claude', cli_via: 'claude', cli_connected: true, mcp_installed: true, exe: 'D:/npm/claude.cmd' },
-  { id: 'qoder', label: 'Qoder', kind: 'both', has_desktop: true, has_cli: true, level: 'direct', via: 'cli', cli_via: 'cli', exe: 'C:/qoder/qodercli.exe' },
+  { id: 'claude', label: 'Claude Code / Desktop', cli_label: 'Claude Code', desktop_label: 'Claude Desktop', kind: 'both', has_desktop: true, has_cli: true, level: 'direct', via: 'claude', cli_via: 'claude', cli_connected: true, mcp_installed: true, exe: 'D:/npm/claude.cmd' },
+  { id: 'qoder', label: 'Qoder', cli_label: 'Qoder CLI', desktop_label: 'Qoder', kind: 'both', has_desktop: true, has_cli: true, level: 'direct', via: 'cli', cli_via: 'cli', exe: 'C:/qoder/qodercli.exe' },
   { id: 'qodercli', label: 'Qoder CLI', kind: 'cli', has_cli: true, level: 'direct', via: 'cli', cli_via: 'cli', exe: 'C:/qoder/qodercli.exe' },
 ], { claude: { standby: true } });
 assert.equal(cols.desktop.length, 2);
 assert.equal(cols.desktop[0].item.id, 'claude');
+assert.equal(cols.desktop[0].label, 'Claude Desktop');
 assert.equal(cols.desktop[0].badgeText, 'MCP 待命中');
 assert.equal(cols.cli.length, 2);
 assert.equal(cols.cli.map(r => r.item.id).join(','), 'claude,qoder');
+assert.equal(cols.cli[0].label, 'Claude Code');
+assert.equal(cols.cli[1].label, 'Qoder CLI');
 assert.equal(cols.cli[0].badgeText, '已验证');
 ''')
 

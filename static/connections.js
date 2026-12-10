@@ -1454,6 +1454,7 @@ function splitDiscoveryColumns(detected, membersMap) {
       }
       pushUnique(desktop, seenDesktop, item.id, {
         item,
+        label: item.desktop_label || (item.label === 'Claude Code / Desktop' ? 'Claude Desktop' : item.label === 'GitHub Copilot / VS Code' ? 'VS Code (GitHub Copilot)' : item.label) || item.id,
         kind: isBridge ? 'bridge' : 'desktop',
         via: isBridge ? 'bridge' : 'mcp',
         badgeText,
@@ -1476,6 +1477,7 @@ function splitDiscoveryColumns(detected, membersMap) {
       else if (configured) { badgeText = '已配置'; badgeTone = 'warn'; rank = 1; }
       pushUnique(cli, seenCli, item.id, {
         item,
+        label: item.cli_label || (item.label === 'Claude Code / Desktop' ? 'Claude Code' : item.label === 'GitHub Copilot / VS Code' ? 'GitHub Copilot CLI' : item.label) || item.id,
         kind: 'cli',
         via: cliVia,
         badgeText,
@@ -1486,8 +1488,8 @@ function splitDiscoveryColumns(detected, membersMap) {
     }
   }
 
-  desktop.sort((a, b) => a.rank - b.rank || String(a.item.label || '').localeCompare(String(b.item.label || ''), 'zh-CN'));
-  cli.sort((a, b) => a.rank - b.rank || String(a.item.label || '').localeCompare(String(b.item.label || ''), 'zh-CN'));
+  desktop.sort((a, b) => a.rank - b.rank || String(a.label || '').localeCompare(String(b.label || ''), 'zh-CN'));
+  cli.sort((a, b) => a.rank - b.rank || String(a.label || '').localeCompare(String(b.label || ''), 'zh-CN'));
   return { desktop, cli };
 }
 
@@ -1495,12 +1497,12 @@ async function openDiscoveryModal(forceRescan = false) {
   stopConnectionWizard();
   document.body.classList.remove('nav-open');
   const canBack = typeof hasModalBack === 'function' && hasModalBack();
-  showModal('<div id="discoveryModal"><div class="connection-heading">' + (canBack ? '<button type="button" class="modal-back" id="discLoadingBack">← 返回</button>' : '') + '<span class="eyebrow">Harness 接入</span><button onclick="hideModal()" aria-label="关闭">×</button></div><h3>正在扫描本机 Harness…</h3><p class="hint" role="status">正在检索本机桌面软件、MCP 配置、命令行与 ACP 程序。</p><div class="btns"><button onclick="hideModal()">关闭</button></div></div>');
+  showModal('<div id="discoveryModal"><div class="connection-heading">' + (canBack ? '<button type="button" class="modal-back" id="discLoadingBack">← 返回</button>' : '') + '<h3>正在扫描本机 Harness…</h3><button onclick="hideModal()" aria-label="关闭">×</button></div><p class="hint" role="status">正在检索本机桌面软件、MCP 配置、命令行与 ACP 程序。</p><div class="btns"><button onclick="hideModal()">关闭</button></div></div>');
   const loadingBack = canBack && document.getElementById('discLoadingBack');
   if (loadingBack) loadingBack.onclick = () => popModalBack();
   const [ok, disc] = forceRescan ? await post('/api/discovery/scan', {}) : await connectionGet('/api/discovery');
   if (!ok || !disc) {
-    showModal('<div id="discoveryModal"><div class="connection-heading">' + (canBack ? '<button type="button" class="modal-back" id="discErrBack">← 返回</button>' : '') + '<span class="eyebrow">Harness 接入</span><button onclick="hideModal()" aria-label="关闭">×</button></div><h3>扫描失败</h3><p role="alert">' + esc((disc && disc.error) || '无法读取本机扫描结果') + '</p><div class="btns"><button id="discErrRetry" class="pri">重试扫描</button><button onclick="hideModal()">关闭</button></div></div>');
+    showModal('<div id="discoveryModal"><div class="connection-heading">' + (canBack ? '<button type="button" class="modal-back" id="discErrBack">← 返回</button>' : '') + '<h3>扫描失败</h3><button onclick="hideModal()" aria-label="关闭">×</button></div><p role="alert">' + esc((disc && disc.error) || '无法读取本机扫描结果') + '</p><div class="btns"><button id="discErrRetry" class="pri">重试扫描</button><button onclick="hideModal()">关闭</button></div></div>');
     const errBack = canBack && document.getElementById('discErrBack');
     if (errBack) errBack.onclick = () => popModalBack();
     const errRetry = document.getElementById('discErrRetry');
@@ -1528,7 +1530,7 @@ function renderDiscoveryModal(disc) {
     return '<button type="button" class="harness-item" ' + attr + '>'
       + '<span class="harness-dot" style="background:' + esc(color) + '" aria-hidden="true"></span>'
       + '<span class="harness-item-main">'
-      + '<span class="harness-item-title"><b>' + esc(item.label) + '</b><small>@' + esc(item.id) + '</small>' + sub + '</span>'
+      + '<span class="harness-item-title"><b>' + esc(row.label || item.label) + '</b><small>@' + esc(item.id) + '</small>' + sub + '</span>'
       + '<span class="harness-item-sub" title="' + esc(row.detail) + '">' + esc(row.detail) + '</span>'
       + '</span>'
       + '<span class="harness-badge is-' + row.badgeTone + '">' + esc(row.badgeText) + '</span>'
@@ -1555,11 +1557,10 @@ function renderDiscoveryModal(disc) {
   showModal('<div id="discoveryModal" class="harness-hub">'
     + '<div class="connection-heading">'
     + (canBack ? '<button type="button" class="modal-back" id="discBack">← 返回</button>' : '')
-    + '<span class="eyebrow">Harness 接入</span>'
+    + '<h3>Harness</h3>'
     + '<button id="discClose" aria-label="关闭">×</button>'
     + '</div>'
     + '<div class="harness-hub-head">'
-    + '<h3>Harness</h3>'
     + '<p class="hint">在这台电脑上发现 ' + detected.length + ' 个 Agent（桌面端 ' + desktop.length + ' · CLI 端 ' + cli.length + '）。点击任意一项直接配置；桌面端写入 MCP 后开启 /any_standby 待命接入。</p>'
     + '</div>'
     + '<button type="button" id="discRescan" class="harness-scan-bar">'

@@ -697,17 +697,21 @@ class CojamCliTest(unittest.TestCase):
         from bridge import cli as cli_mod
 
         grouped = cli_mod._group_discovery_items([
-            {"id": "claude", "label": "Claude", "kind": "both", "has_desktop": True, "has_cli": True,
+            {"id": "claude", "label": "Claude Code / Desktop", "cli_label": "Claude Code", "desktop_label": "Claude Desktop",
+             "kind": "both", "has_desktop": True, "has_cli": True,
              "level": "direct", "via": "claude", "cli_via": "claude", "cli_connected": True,
              "desktop_standby": True, "exe": "/bin/claude", "desktop_path": "/Applications/Claude.app"},
-            {"id": "qoder", "label": "Qoder", "kind": "cli", "has_cli": True, "level": "direct",
+            {"id": "qoder", "label": "Qoder", "cli_label": "Qoder CLI", "desktop_label": "Qoder", "kind": "cli", "has_cli": True, "level": "direct",
              "via": "cli", "exe": "C:/qoder/qodercli.exe"},
             {"id": "qodercli", "label": "Qoder CLI", "kind": "cli", "has_cli": True, "level": "direct",
              "via": "cli", "exe": "C:/qoder/qodercli.exe"},
         ])
         self.assertEqual([r["id"] for r in grouped["desktop"]], ["claude"])
+        self.assertEqual(grouped["desktop"][0]["label"], "Claude Desktop")
         self.assertEqual(grouped["desktop"][0]["status"], "MCP 待命中")
         self.assertEqual([r["id"] for r in grouped["cli"]], ["claude", "qoder"])
+        self.assertEqual(grouped["cli"][0]["label"], "Claude Code")
+        self.assertEqual(grouped["cli"][1]["label"], "Qoder CLI")
         self.assertEqual(grouped["cli"][0]["status"], "已验证")
 
 

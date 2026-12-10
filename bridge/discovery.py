@@ -267,9 +267,21 @@ def _inspect_entry(entry, installed_names, specs, conn_cat, host_map, dismissed)
     elif level == "unsupported":
         reason = "已检测到桌面软件，AnY 尚未适配其自动接入方式"
 
+    base_label = entry.get("label") or pid
+    cli_label = entry.get("cli_label") or base_label
+    mcp_desk_label = (entry.get("mcp_desktop") or {}).get("label") if isinstance(entry.get("mcp_desktop"), dict) else None
+    mcp_label = (entry.get("mcp") or {}).get("label") if isinstance(entry.get("mcp"), dict) else None
+    desktop_label = ((entry.get("desktop_label") if has_desktop else None)
+                     or (mcp_desk_label if has_desktop else None)
+                     or mcp_label
+                     or entry.get("desktop_label")
+                     or base_label)
+
     return {
         "id": pid,
-        "label": entry.get("label") or pid,
+        "label": base_label,
+        "cli_label": cli_label,
+        "desktop_label": desktop_label,
         "color": entry.get("color") or "#4285f4",
         "product": pid,
         "installation": {
@@ -393,6 +405,8 @@ def _scan_bridge_items(specs, conn_cat, dismissed):
         items.append({
             "id": pid,
             "label": str(manifest.get("label") or manifest["name"]),
+            "cli_label": "",
+            "desktop_label": str(manifest.get("label") or manifest["name"]),
             "color": str(manifest.get("color") or "#7c5cff"),
             "present": True,
             "kind": "bridge",
@@ -467,6 +481,8 @@ def scan():
             items.append({
                 "id": pid,
                 "label": s.get("label") or pid,
+                "cli_label": s.get("label") or pid,
+                "desktop_label": s.get("label") or pid,
                 "color": s.get("color") or "#4285f4",
                 "product": pid,
                 "installation": {"path": (registry.exe_of(s) or [""])[0], "version": conn.get("version") or None, "desktop_path": ""},

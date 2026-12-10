@@ -461,7 +461,7 @@ def _group_discovery_items(detected):
             status = ("已验证" if item.get("connected") else "待信任/配对") if is_bridge else (
                 "MCP 待命中" if item.get("desktop_standby") else (
                     "已配置" if (item.get("desktop_configured") or item.get("mcp_configured") or item.get("mcp_installed")) else "未配置"))
-            desktop.append({"id": pid, "label": item.get("label") or pid, "status": status,
+            desktop.append({"id": pid, "label": item.get("desktop_label") or item.get("label") or pid, "status": status,
                             "via": "bridge" if is_bridge else "mcp",
                             "path": item.get("desktop_path") or (item.get("bridge") or {}).get("endpoint") or ""})
         if is_cli and pid not in seen_cli:
@@ -474,7 +474,7 @@ def _group_discovery_items(detected):
             seen_cli.add(pid)
             ready = bool(item.get("cli_connected") or (item.get("level") == "direct" and item.get("connected")))
             status = "已验证" if ready else ("已配置" if item.get("cli_configured") else "未配置")
-            cli.append({"id": pid, "label": item.get("label") or pid, "status": status,
+            cli.append({"id": pid, "label": item.get("cli_label") or item.get("label") or pid, "status": status,
                         "via": item.get("cli_via") or item.get("via") or "cli", "path": exe})
     return {"desktop": desktop, "cli": cli}
 

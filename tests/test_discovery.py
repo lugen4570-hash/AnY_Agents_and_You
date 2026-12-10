@@ -221,6 +221,26 @@ class TestDiscovery(unittest.TestCase):
         self.assertEqual(spec["driver"], "cli")
         self.assertEqual(spec["id"], "qoder")
 
+    def test_claude_and_copilot_expose_side_specific_labels(self):
+        catalog = {row["id"]: row for row in discovery.load_catalog()}
+        fake_claude = Path(self.tmp.name) / "claude.cmd"
+        fake_claude.write_text("@exit /b 0\n", encoding="utf-8")
+        fake_desk = Path(self.tmp.name) / "Claude.exe"
+        fake_desk.write_bytes(b"")
+        claude_entry = dict(catalog["claude"])
+        claude_entry["desktop"] = {"detect": [str(fake_desk)]}
+        with patch.object(discovery, "load_catalog", return_value=[claude_entry, catalog["copilot"]]), \
+             patch.object(discovery, "_uninstall_names", return_value=set()), \
+             patch.object(discovery, "_find_cli", side_effect=lambda cfg, pid="": str(fake_claude) if pid == "claude" else None), \
+             patch.object(discovery, "_find_desktop", side_effect=lambda dcfg, names: str(fake_desk) if dcfg and str(fake_desk) in (dcfg.get("detect") or []) else None):
+            st = discovery.scan()
+        by_id = {x["id"]: x for x in st["items"]}
+        self.assertEqual(by_id["claude"]["label"], "Claude Code / Desktop")
+        self.assertEqual(by_id["claude"]["cli_label"], "Claude Code")
+        self.assertEqual(by_id["claude"]["desktop_label"], "Claude Desktop")
+        self.assertEqual(by_id["copilot"]["cli_label"], "GitHub Copilot CLI")
+        self.assertEqual(by_id["copilot"]["desktop_label"], "VS Code (GitHub Copilot)")
+
 
 if __name__ == "__main__":
     unittest.main()

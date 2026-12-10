@@ -338,6 +338,8 @@ vm.runInContext(harnessJs,ctx);
   await new Promise(r=>setTimeout(r,20));
   assert.ok(hasId('discoveryModal'), 'Harness choice must go directly to dual-column hub without local/remote gate');
   assert.doesNotMatch(modalHtml, /Harness 在哪里运行/);
+  assert.doesNotMatch(modalHtml, /<span class="eyebrow">Harness 接入<\/span>/);
+  assert.match(modalHtml, /<div class="connection-heading">[^]*<h3>Harness<\/h3>/);
   assert.ok(hasId('discRescan'));
   assert.ok(hasId('discManual'));
   assert.ok(hasId('discCustomCli'));
