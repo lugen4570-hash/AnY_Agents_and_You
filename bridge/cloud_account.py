@@ -93,6 +93,14 @@ def _save(state: dict[str, Any]) -> None:
         temp.unlink(missing_ok=True)
 
 
+def is_signed_in() -> bool:
+    try:
+        state = json.loads(_state_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(state, dict) and bool(state.get("token"))
+
+
 def _state() -> dict[str, Any]:
     try:
         state = json.loads(_state_path().read_text(encoding="utf-8"))

@@ -32,6 +32,8 @@ function connectionDefaultBase(type, info, origin) {
   // When already using a remote address, it is the only address known to
   // work from this device; replacing it with the server's LAN breaks tunnels.
   if (!isLoopbackHost(host)) return origin;
+  const preferred = info && info.preferred_public_base;
+  if (preferred) return preferred;
   const serve = info && info.tailscale_serve_url;
   const ts = info && info.tailscale_url;
   const lan = info && info.lan_url;
@@ -51,7 +53,7 @@ function connectionBaseWarning(base) {
   return '';
 }
 const CONNECTION_TYPES = {
-  mydevice: ['连接我的主机', '让手机、平板或另一台电脑通过可达的网络连接这台主机。', uiIcon('device')],
+  mydevice: ['我的设备', '管理已连接的手机、平板和远程电脑，或通过二维码与 6 位验证码接入新设备。', uiIcon('device')],
   local: ['本机 Harness', '接入运行在这台设备上的 CLI 或桌面软件。', uiIcon('terminal')],
   external: ['其他设备上的 Harness', '先填写对方能打开的 AnY 地址，再选择那台设备上的 CLI 或桌面端。', uiIcon('device')],
   http: ['HTTP 服务', '填写你自己的 Harness 服务地址，由本应用主动调用并测试回复。', uiIcon('link')],
@@ -63,7 +65,13 @@ const DEVICE_LINK_DURATIONS = [
   ['5184000', '60 天'], ['7776000', '90 天'], ['never', '永不过期'],
 ];
 function stopConnectionWizard() {
-  if (connectionWizard) { clearInterval(connectionWizard.timer); if (connectionWizard.controller) connectionWizard.controller.abort(); connectionWizard.token = ''; connectionWizard.form.serviceKey = ''; }
+  if (connectionWizard) {
+    clearInterval(connectionWizard.timer);
+    clearInterval(connectionWizard.pendingTimer);
+    if (connectionWizard.controller) connectionWizard.controller.abort();
+    connectionWizard.token = '';
+    connectionWizard.form.serviceKey = '';
+  }
   connectionWizard = null;
 }
 function connectionModalChanged() {
@@ -114,11 +122,117 @@ async function connectionGet(url) {
   try { data = await response.json(); } catch (e) {}
   return [response.ok, data];
 }
+function findDuplicateActiveDevice(devices, name) {
+  const needle = String(name || '').trim().toLowerCase();
+  if (!needle) return null;
+  return (Array.isArray(devices) ? devices : []).find(
+    d => d && !d.expired && String(d.label || '').trim().toLowerCase() === needle
+  ) || null;
+}
+function nextUniqueDeviceLabel(devices, name) {
+  const base = String(name || '').trim() || '我的设备';
+  const used = new Set((Array.isArray(devices) ? devices : []).filter(d => d && !d.expired).map(d => String(d.label || '').trim().toLowerCase()));
+  if (!used.has(base.toLowerCase())) return base;
+  for (let i = 2; i < 100; i++) {
+    const candidate = base.slice(0, Math.max(1, 40 - (' (' + i + ')').length)).trimEnd() + ' (' + i + ')';
+    if (!used.has(candidate.toLowerCase())) return candidate;
+  }
+  return base;
+}
+function updateDeviceDuplicateHint(w) {
+  const hintEl = document.getElementById('connDeviceDupHint');
+  const input = document.getElementById('connDeviceName');
+  if (!hintEl || !input) return;
+  const name = input.value.trim();
+  const dup = findDuplicateActiveDevice(w.devices || [], name);
+  if (!dup) {
+    hintEl.hidden = true;
+    hintEl.textContent = '';
+    return;
+  }
+  const suggested = nextUniqueDeviceLabel(w.devices || [], name);
+  hintEl.hidden = false;
+  hintEl.textContent = '已存在名为「' + dup.label + '」的设备。连接时可选择替换并重连旧设备（保留权限），或自动命名为「' + suggested + '」。';
+}
+function renderPendingLoginRequests(box, requests, options) {
+  if (!box) return;
+  const opts = options || {};
+  const list = Array.isArray(requests) ? requests : [];
+  const local = deviceCanManageLocally();
+  if (!list.length) {
+    box.hidden = true;
+    box.innerHTML = '';
+    return;
+  }
+  box.hidden = false;
+  box.innerHTML = '<div class="pending-login-section"><h4>待确认的设备登录请求（' + list.length + '）</h4>'
+    + '<p class="hint">请核对新设备屏幕上显示的 6 位验证码。陌生设备的请求直接点「拒绝」即可。</p>'
+    + list.map(req => {
+      const dup = req.duplicate_device;
+      const source = req.source ? ' · 来源 ' + req.source : '';
+      const dupHtml = dup
+        ? '<div class="pending-dup-choices" data-pending-dup="' + esc(req.id) + '">'
+          + '<label><input type="radio" name="dup_' + esc(req.id) + '" value="replace" checked><span>替换并重连已有的「' + esc(dup.label) + '」（推荐：保留原权限，旧凭证失效）</span></label>'
+          + '<label><input type="radio" name="dup_' + esc(req.id) + '" value="new"><span>作为新设备添加（自动命名为「' + esc(req.suggested_label || (req.label + ' (2)')) + '」）</span></label>'
+          + '</div>'
+        : '';
+      return '<div class="pending-login-card" data-pending-card="' + esc(req.id) + '">'
+        + '<div class="pending-login-head"><b>「' + esc(req.label) + '」正在请求设备用户登录</b><small>' + esc(source.replace(/^ · /, '')) + '</small></div>'
+        + dupHtml
+        + '<div class="pending-login-form">'
+        + '<input type="text" inputmode="numeric" maxlength="7" placeholder="输入 6 位验证码" data-pending-code="' + esc(req.id) + '">'
+        + (local ? '' : '<input type="password" placeholder="远程审批密钥" autocomplete="off" data-pending-key="' + esc(req.id) + '">')
+        + '<button type="button" class="pri" data-pending-approve="' + esc(req.id) + '"' + (dup ? ' data-dup-id="' + esc(dup.id) + '"' : '') + '>允许登录</button>'
+        + '<button type="button" data-pending-reject="' + esc(req.id) + '">拒绝</button>'
+        + '</div>'
+        + '<p class="ext-error pending-login-err" data-pending-err="' + esc(req.id) + '" role="alert"></p>'
+        + '</div>';
+    }).join('')
+    + '</div>';
+  if (typeof box.querySelectorAll !== 'function') return;
+  box.querySelectorAll('[data-pending-approve]').forEach(btn => {
+    btn.onclick = async () => {
+      const reqId = btn.dataset.pendingApprove;
+      const codeInput = box.querySelector('[data-pending-code="' + reqId + '"]');
+      const keyInput = box.querySelector('[data-pending-key="' + reqId + '"]');
+      const errEl = box.querySelector('[data-pending-err="' + reqId + '"]');
+      const code = (codeInput ? codeInput.value : '').trim();
+      if (!code) { if (errEl) errEl.textContent = '请输入新设备上显示的 6 位验证码'; if (codeInput) codeInput.focus(); return; }
+      const dupChoice = box.querySelector('input[name="dup_' + reqId + '"]:checked')?.value || 'new';
+      const replaceId = (dupChoice === 'replace' && btn.dataset.dupId) ? btn.dataset.dupId : '';
+      btn.disabled = true;
+      if (errEl) errEl.textContent = '';
+      const [ok, result] = await post('/api/devices/pending/approve', {
+        id: reqId,
+        check: code,
+        ...(replaceId ? {replace_device_id: replaceId} : {}),
+        ...(keyInput && keyInput.value.trim() ? {approval_key: keyInput.value.trim()} : {}),
+      });
+      if (!ok) {
+        if (errEl) errEl.textContent = (result && result.error) || '确认失败，请核对 6 位验证码';
+        btn.disabled = false;
+        return;
+      }
+      if (typeof opts.onChanged === 'function') await opts.onChanged();
+    };
+  });
+  box.querySelectorAll('[data-pending-reject]').forEach(btn => {
+    btn.onclick = async () => {
+      const reqId = btn.dataset.pendingReject;
+      btn.disabled = true;
+      await post('/api/devices/pending/reject', {id: reqId});
+      if (typeof opts.onChanged === 'function') await opts.onChanged();
+    };
+  });
+}
 async function renderDeviceSetup(w) {
   const select = document.getElementById('connDeviceBase');
   const custom = document.getElementById('connDeviceCustomBase');
   const hint = document.getElementById('connDeviceBaseHint');
   const options = [];
+  if (w.info && w.info.custom_base_url && w.info.network_mode === 'custom_domain') {
+    options.push([w.info.custom_base_url, '自定义域名（当前首选主入口）']);
+  }
   if (w.info && w.info.tailscale_serve_url) options.push([w.info.tailscale_serve_url, 'Tailscale HTTPS（推荐，免端口加密直连）']);
   if (w.info && w.info.lan_url) {
     const label = w.info.lan_url.startsWith('https://')
@@ -134,24 +248,29 @@ async function renderDeviceSetup(w) {
   }
   options.sort((a, b) => (b[0].startsWith('https://') ? 1 : 0) - (a[0].startsWith('https://') ? 1 : 0));
   options.push([connectionBrowserOrigin(), '当前地址（仅这台电脑）']);
-  select.innerHTML = options.map(([value, label]) => '<option value="' + esc(value) + '">' + esc(label) + '</option>').join('')
+  const deduped = [];
+  const seenBase = new Set();
+  for (const item of options) {
+    if (!seenBase.has(item[0])) { seenBase.add(item[0]); deduped.push(item); }
+  }
+  select.innerHTML = deduped.map(([value, label]) => '<option value="' + esc(value) + '">' + esc(label) + '</option>').join('')
     + '<option value="__custom__">自定义 HTTPS 地址</option>';
-  const known = options.some(([value]) => value === w.base);
+  const known = deduped.some(([value]) => value === w.base);
   select.value = known ? w.base : '__custom__';
   custom.value = known ? '' : w.base;
   custom.hidden = known;
-  // 页面开在本机回环地址时，8765 只有这台电脑能打开；设备链接优先使用 HTTPS
-  // 或 Tailscale/局域网地址，不说清楚会以为出了错。
   const localOpen = isLoopbackHost(hostFromUrl(connectionBrowserOrigin()));
-  const hasHttps = options.some(([value]) => value.startsWith('https://'));
+  const hasHttps = deduped.some(([value]) => value.startsWith('https://'));
   const showHint = () => {
     const issue = connectionBaseWarning(w.base);
     const httpNonLoopback = w.base && w.base.startsWith('http://') && !isLoopbackHost(hostFromUrl(w.base));
-    hint.textContent = issue || (httpNonLoopback && hasHttps
+    const hostHint = (w.info && w.info.hostname_hint && w.base && w.base.includes(w.info.hostname_hint.hostname))
+      ? ' ' + w.info.hostname_hint.message : '';
+    hint.textContent = (issue || (httpNonLoopback && hasHttps
       ? '当前选的是明文 HTTP 地址；建议改用上方的 HTTPS 地址，可避免浏览器提示「不安全」并保护凭证。'
       : (localOpen
-        ? '本机界面用的 ' + new URL(connectionBrowserOrigin()).host + ' 只有这台电脑能打开；手机 / 其他设备优先选 HTTPS（Tailscale），或同一 WiFi 下的局域网地址。'
-        : '用要接入的设备扫描二维码或打开链接。只发给可信设备。'));
+        ? '本机界面用的 ' + new URL(connectionBrowserOrigin()).host + ' 只有这台电脑能打开；手机 / 其他设备请尽量固定用同一个 HTTPS 或局域网地址打开，混用端口或 HTTP/HTTPS 会导致手机要求重新登录。'
+        : '用要接入的设备扫描二维码或打开链接；以后尽量固定用同一个地址访问。'))) + hostHint;
     hint.classList.toggle('warn', !!issue);
   };
   select.onchange = () => {
@@ -161,51 +280,87 @@ async function renderDeviceSetup(w) {
   };
   custom.oninput = () => { w.base = custom.value.trim().replace(/\/+$/, ''); showHint(); };
   showHint();
+  const nameInput = document.getElementById('connDeviceName');
+  if (nameInput) nameInput.oninput = () => { w.form.deviceName = nameInput.value; updateDeviceDuplicateHint(w); };
   document.getElementById('connDeviceCreate').onclick = () => generateDeviceCode(w);
-  const createKeys = document.getElementById('connDeviceManagementKeys');
-  if (createKeys) createKeys.onclick = async () => {
-    if (!await connConfirm('生成新密钥会使旧恢复密钥和审批密钥失效。请单独保存新密钥。', {title:'生成管理密钥'})) return;
-    const [ok, keys] = await post('/api/devices/management-keys', {});
-    if (!ok) return wizardError(keys.error || '生成失败');
-    const box = document.getElementById('connDeviceKeys');
-    if (!box) return;
-    box.innerHTML = '<label>恢复密钥<input readonly></label><label>远程审批密钥<input readonly></label>';
-    const inputs = box.querySelectorAll('input');
-    inputs[0].value = keys.recovery;
-    inputs[1].value = keys.approval;
-  };
-  try {
+  const openNetBtn = document.getElementById('connOpenNetworkSettings');
+  if (openNetBtn && typeof openAppSettings === 'function') {
+    openNetBtn.onclick = () => {
+      if (typeof pushModalBack === 'function') pushModalBack(() => startConnectionWizard('', 'mydevice'));
+      openAppSettings('network');
+    };
+  }
+  const openRecoveryBtn = document.getElementById('connOpenRecoverySettings');
+  if (openRecoveryBtn && typeof openAppSettings === 'function') {
+    openRecoveryBtn.onclick = () => {
+      if (typeof pushModalBack === 'function') pushModalBack(() => startConnectionWizard('', 'mydevice'));
+      openAppSettings('cloud');
+    };
+  }
+
+  const refreshDevicesState = async () => {
     const [ok, data] = await connectionGet('/api/devices');
     if (!ok) throw Error(data.error || '读取设备失败');
     if (!wizardCurrent(w) || w.type !== 'mydevice' || w.step !== 2) return;
     w.account = data.account;
     w.devices = data.devices || [];
     w.rooms = data.rooms || [];
-    const host = document.getElementById('connHostIdentity');
-    if (host && data.host?.device_id) host.textContent = data.host.device_id;
-    bindCloudHostControls(w, data.cloud_host);
-    renderWorkerDevices(w, data.workers || []);
+    w.pendingRequests = data.pending_requests || [];
+    renderPendingLoginRequests(document.getElementById('connPendingRequests'), w.pendingRequests, {
+      onChanged: async () => {
+        await refreshDevicesState();
+        if (typeof refreshContacts === 'function') await refreshContacts();
+      },
+    });
+    updateDeviceDuplicateHint(w);
     const pause = document.getElementById('connDevicePause');
-    if (pause && data.can_manage && !data.dispatch_frozen) {
-      pause.hidden = false;
+    if (pause) {
+      pause.hidden = !(data.can_manage && !data.dispatch_frozen);
       pause.onclick = async () => {
         if (!await connConfirm('暂停所有已连接设备的派活，并停止它们发起的任务？', {title:'暂停远程派活'})) return;
-        const [ok, result] = await post('/api/devices/pause', {});
-        if (!ok) return wizardError(result.error || '暂停失败');
-        renderConnectionWizard();
+        const [pOk, result] = await post('/api/devices/pause', {});
+        if (!pOk) return wizardError(result.error || '暂停失败');
+        await refreshDevicesState();
       };
     }
     const resume = document.getElementById('connDeviceResume');
-    if (resume && data.dispatch_frozen) {
-      resume.hidden = false;
+    if (resume) {
+      resume.hidden = !data.dispatch_frozen;
       resume.onclick = async () => {
         if (!await connConfirm('重新允许已确认的设备在这台电脑上派活？', {title:'恢复远程派活'})) return;
-        const [ok, result] = await post('/api/devices/resume', {});
-        if (!ok) return wizardError(result.error || '恢复失败');
-        resume.hidden = true;
+        const [rOk, result] = await post('/api/devices/resume', {});
+        if (!rOk) return wizardError(result.error || '恢复失败');
+        await refreshDevicesState();
       };
     }
     renderDeviceList(w);
+  };
+
+  try {
+    await refreshDevicesState();
+    clearInterval(w.pendingTimer);
+    w.pendingTimer = setInterval(async () => {
+      if (!wizardCurrent(w) || w.type !== 'mydevice' || w.step !== 2) { clearInterval(w.pendingTimer); return; }
+      const box = document.getElementById('connPendingRequests');
+      if (box && box.contains(document.activeElement)) return;
+      try {
+        const [ok, res] = await connectionGet('/api/devices/pending');
+        if (!ok || !wizardCurrent(w)) return;
+        const nextReqs = res.requests || [];
+        const sig = JSON.stringify(nextReqs.map(r => [r.id, r.label, r.duplicate_device?.id || '']));
+        if (sig !== w.pendingSig) {
+          w.pendingSig = sig;
+          w.pendingRequests = nextReqs;
+          renderPendingLoginRequests(box, nextReqs, {
+            onChanged: async () => {
+              w.pendingSig = '';
+              await refreshDevicesState();
+              if (typeof refreshContacts === 'function') await refreshContacts();
+            },
+          });
+        }
+      } catch (e) {}
+    }, 3000);
   } catch (error) {
     const list = document.getElementById('connDeviceList');
     if (wizardCurrent(w) && list) list.textContent = error.message;
@@ -498,13 +653,15 @@ async function generateDeviceCode(w) {
     if (!ok) throw Error(data.error || '生成失败');
     const issue = connectionBaseWarning(w.base);
     const box = document.getElementById('connDeviceResult');
-    box.innerHTML = personal ? '<p id="connDeviceLinkStatus">用新设备扫码，然后在本页输入新设备显示的验证码。</p>'
-      + '<div id="connDeviceApproval" hidden><label>新设备上的六位验证码<input id="connDeviceCheck" inputmode="numeric" maxlength="6"></label>'
+    box.innerHTML = personal ? '<p id="connDeviceLinkStatus">用新设备扫码或打开链接，然后在本页输入新设备显示的 6 位验证码。</p>'
+      + '<div id="connDeviceApproval" hidden>'
+      + '<div id="connDeviceApprovalDup"></div>'
+      + '<label>新设备上的 6 位验证码<input id="connDeviceCheck" inputmode="numeric" maxlength="7"></label>'
       + (deviceCanManageLocally() ? '' : '<label>远程审批密钥<input id="connDeviceApprovalKey" type="password" autocomplete="off"></label>')
-      + '<button id="connDeviceApprove" class="pri">确认添加个人设备</button></div>'
+      + '<button id="connDeviceApprove" class="pri">允许登录并添加设备</button></div>'
       + '<div class="connection-link-row"><input id="connDeviceUrl" readonly aria-label="设备接入链接"><button id="connDeviceCopy">复制接入链接</button></div>'
       + (issue ? '<p class="hint connection-base-warning">' + esc(issue) + '</p>' : '<div id="connQr" class="connection-qr" aria-label="设备接入二维码"></div>')
-      : '<div class="connection-evidence success"><b>✓ 设备链接已生成</b>'
+      : '<div class="connection-evidence success"><b>✓ 受限直连链接已生成</b>'
       + (data.expires_at === null ? '<p>此链接永不过期，可重复使用，也可随时撤销。</p>'
         : '<p>有效期至 ' + esc(new Date(data.expires_at * 1000).toLocaleString()) + '。到期前可重复使用，也可随时撤销。</p>')
       + '<p id="connDeviceLinkStatus">请复制并妥善保存。持有链接的人可使用你的身份。</p></div>'
@@ -525,8 +682,11 @@ async function generateDeviceCode(w) {
     if (personal) document.getElementById('connDeviceApprove').onclick = async event => {
       const button = event.currentTarget;
       button.disabled = true;
+      const dupChoice = document.querySelector('input[name="pair_dup_' + data.id + '"]:checked')?.value || 'new';
+      const replaceId = (dupChoice === 'replace' && w.pendingPairDupId) ? w.pendingPairDupId : '';
       const [approved, result] = await post('/api/devices/approve', {
         id: data.id, check: document.getElementById('connDeviceCheck').value.trim(),
+        ...(replaceId ? {replace_device_id: replaceId} : {}),
         approval_key: document.getElementById('connDeviceApprovalKey')?.value.trim(),
       });
       if (!wizardCurrent(w)) return;
@@ -556,7 +716,21 @@ async function pollPersonalEnrollment(w, id) {
       if (loaded && wizardCurrent(w)) { w.devices = listing.devices; w.rooms = listing.rooms; renderDeviceList(w); }
     }
   } else if (status.pending) {
-    message.textContent = status.pending.label + ' 正在等待确认。';
+    message.textContent = '「' + status.pending.label + '」正在等待确认。';
+    const dupBox = document.getElementById('connDeviceApprovalDup');
+    const dup = status.pending.duplicate_device;
+    if (dupBox) {
+      if (dup && w.pendingPairDupId !== dup.id) {
+        w.pendingPairDupId = dup.id;
+        dupBox.innerHTML = '<div class="pending-dup-choices">'
+          + '<label><input type="radio" name="pair_dup_' + esc(id) + '" value="replace" checked><span>替换并重连已有的「' + esc(dup.label) + '」（推荐：保留原权限，旧凭证失效）</span></label>'
+          + '<label><input type="radio" name="pair_dup_' + esc(id) + '" value="new"><span>作为新设备添加（自动命名为「' + esc(status.pending.suggested_label || (status.pending.label + ' (2)')) + '」）</span></label>'
+          + '</div>';
+      } else if (!dup) {
+        w.pendingPairDupId = '';
+        dupBox.innerHTML = '';
+      }
+    }
   }
 }
 async function pollDeviceEnrollment(w, id) {
@@ -702,7 +876,7 @@ function wizardFrame(w, content) {
   const pageKey = [w.seq, w.step, w.page, w.type].join('/');
   const scroll = w.renderedPage === pageKey ? document.getElementById('connBody')?.scrollTop || 0 : 0;
   w.renderedPage = pageKey;
-  showModal('<div id="connectionWizard" data-flow="' + w.seq + '"><div class="connection-heading">' + (canBack ? '<button type="button" class="modal-back" id="connWizardBack">← 返回</button>' : '') + '<span class="eyebrow">' + (personal ? '个人设置' : '添加联系人 / 接入') + '</span><button id="connClose" aria-label="关闭接入引导">×</button></div>'
+  showModal('<div id="connectionWizard" data-flow="' + w.seq + '"><div class="connection-heading">' + (canBack ? '<button type="button" class="modal-back" id="connWizardBack">← 返回</button>' : '') + (personal ? '' : '<span class="eyebrow">添加联系人 / 接入</span>') + '<button id="connClose" aria-label="关闭接入引导">×</button></div>'
     + (personal || w.type === 'user' || w.page === 'join' ? '' : '<ol class="connection-steps">' + steps.map((s, i) => '<li class="' + (i + 1 === w.step ? 'active' : i + 1 < w.step ? 'done' : '') + '"><span>' + (i + 1) + '</span>' + s + '</li>').join('') + '</ol>')
     + '<div id="connBody" tabindex="0" aria-label="接入设置">' + content + '<p id="connError" role="alert"></p></div></div>');
   document.getElementById('connBody').scrollTop = scroll;
@@ -863,22 +1037,32 @@ function renderConnectionSetup(w) {
     : w.legacyDirect ? '旧版 API 直连（已停用）' : CONNECTION_TYPES[w.type][0];
   let content = '<h3>' + title + '</h3>';
   if (w.type === 'mydevice') {
-    content += '<p class="hint">确认添加后，个人设备可以派活和管理房间。首次开放目录和工具仍由执行电脑确认。</p>'
+    content += '<p class="hint">手机、平板或远程电脑打开主机地址后，点击「设备用户登录」即可发起 6 位验证码登录，也可以在下方生成二维码直接扫码接入。</p>'
+      + '<div id="connPendingRequests" hidden></div>'
+      + '<div class="device-add-card">'
+      + '<h4>扫码 / 链接添加设备</h4>'
       + '<label>设备名称<input id="connDeviceName" maxlength="40" placeholder="例如：我的 iPhone" value="' + esc(w.form.deviceName || '') + '"></label>'
+      + '<p id="connDeviceDupHint" class="hint device-dup-hint" hidden></p>'
       + '<label>接入地址<select id="connDeviceBase"></select></label><input id="connDeviceCustomBase" type="url" placeholder="https://example.ts.net" aria-label="自定义接入地址" hidden>'
       + '<p class="hint" id="connDeviceBaseHint"></p>'
-      + '<label>接入方式<select id="connDeviceType"><option value="personal">确认添加个人设备</option>'
-      + (deviceCanManageLocally() ? '<option value="link">生成受限设备链接</option>' : '') + '</select></label>'
-      + '<label>设备链接有效期<select id="connDeviceDuration">' + DEVICE_LINK_DURATIONS.map(([value, label]) =>
+      + '<label>连接有效期<select id="connDeviceDuration">' + DEVICE_LINK_DURATIONS.map(([value, label]) =>
         '<option value="' + value + '"' + (value === '2592000' ? ' selected' : '') + '>' + label + '</option>').join('') + '</select></label>'
-      + '<button id="connDeviceCreate" class="pri">生成接入码或链接</button>'
+      + '<details class="connection-advanced"><summary>高级：切换接入方式</summary>'
+      + '<label>接入方式<select id="connDeviceType"><option value="personal">确认添加个人设备（推荐，核对 6 位验证码）</option>'
+      + (deviceCanManageLocally() ? '<option value="link">生成受限直连链接（可复用，不走 6 位码）</option>' : '') + '</select></label>'
+      + '</details>'
+      + '<button id="connDeviceCreate" class="pri">生成配对二维码 / 链接</button>'
       + '<div id="connDeviceResult"></div>'
-      + '<button type="button" id="connDevicePause" hidden>暂停远程派活</button>'
-      + (deviceCanManageLocally() ? '<button type="button" id="connDeviceManagementKeys">生成恢复与审批密钥</button><div id="connDeviceKeys"></div><button type="button" id="connDeviceResume" hidden>恢复远程派活</button>' : '')
-      + '<p><a href="/enroll?recover=1">恢复主机访问</a></p>'
-      + (deviceCanManageLocally() ? '<details><summary>云账号主机登记与恢复</summary><p id="connCloudHostStatus" role="status"></p><label>已有主机的审批密钥<input type="password" id="connCloudHostApproval" autocomplete="off"></label><button type="button" id="connCloudHostBind">登记此主机</button><label>旧云端恢复密钥<input type="password" id="connCloudHostRecovery" autocomplete="off"></label><label>原账号邮箱（设备名额已用完时填写）<input type="email" id="connCloudHostEmail"></label><label>邮箱验证码<input id="connCloudHostEmailCode" inputmode="numeric"></label><button type="button" id="connCloudHostSendCode">发送恢复验证码</button><label>新恢复密钥<input id="connCloudHostNewRecovery" readonly></label><label>新审批密钥<input id="connCloudHostNewApproval" readonly></label><div class="btns"><button type="button" id="connCloudHostGenerate">生成新密钥</button><button type="button" id="connCloudHostRecover">执行云账号恢复</button></div></details>' : '')
-      + (deviceCanManageLocally() ? '<h4>执行设备与 Agent</h4><p class="hint">本机执行 ID <code id="connHostIdentity"></code></p><div id="connWorkerDevices"></div>' : '')
-      + '<h4>已连接本机的设备</h4><div id="connDeviceList">正在读取…</div>';
+      + '</div>'
+      + '<div class="device-rooms-head" style="margin-top:18px"><h4>已连接本机的设备</h4>'
+      + '<div class="btns" style="margin:0">'
+      + '<button type="button" id="connDevicePause" hidden>暂停全部远程派活</button>'
+      + (deviceCanManageLocally() ? '<button type="button" id="connDeviceResume" hidden>恢复远程派活</button>' : '')
+      + '</div></div>'
+      + '<div id="connDeviceList">正在读取…</div>'
+      + (deviceCanManageLocally()
+        ? '<div class="device-settings-links"><button type="button" class="link-btn" id="connOpenNetworkSettings">网络模式与自定义域名设置 →</button><button type="button" class="link-btn" id="connOpenRecoverySettings">紧急恢复密钥（高级） →</button></div>'
+        : '');
   } else if (w.type === 'user') {
     w.target = w.target || ((ROOMS.find(r => !r.archived) || {}).id || '__new__');
     if (!w.guestPermissionsReady) {

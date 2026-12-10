@@ -1,33 +1,297 @@
 <!doctype html>
-<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>加入会话 · AnY</title>
-<link rel="icon" href="/static/logo-collaboration.svg"><link rel="apple-touch-icon" href="/static/icon-192.png?v=any-1">
-<meta name="theme-color" content="#f0f4f8" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#070a0f" media="(prefers-color-scheme: dark)">
-<style>
-:root{font-family:system-ui,"Microsoft YaHei",sans-serif;color-scheme:light dark;--bg:light-dark(#f0f4f8,#0d131b);--ink:light-dark(#202b37,#e6eef6);--side:light-dark(#e2e9f0,#101720);--paper:light-dark(#f9fbfd,#151d27);--line:light-dark(#bac8d6,#354352);--muted:light-dark(#4d5d6f,#a6b6c7);--danger:light-dark(#a42e39,#ff7a85);background:var(--bg);color:var(--ink)}*{box-sizing:border-box}body{margin:0;height:100dvh;display:grid;grid-template-columns:260px 1fr}aside{padding:24px 16px;background:var(--side);border-right:1px solid var(--line);overflow:auto}h2{font-size:18px}small{color:var(--muted)}button,input,textarea{font:inherit;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--paper);color:inherit}input{width:100%;margin:12px 0}button{cursor:pointer}#list button{display:block;width:100%;text-align:left;margin:8px 0}#list button.on{border-color:var(--ink);background:var(--ink);color:var(--bg)}main{display:flex;flex-direction:column;min-width:0;padding:24px;overflow:hidden}#feed{flex:1;overflow:auto;overflow-wrap:anywhere}.msg{padding:16px 0;border-bottom:1px solid var(--line)}.msg .message-text{white-space:pre-wrap;line-height:1.6}.msg .message-text p{margin:0 0 8px}.msg .message-text p:last-child{margin-bottom:0}.msg .message-text pre{background:var(--side);padding:10px 12px;border-radius:8px;overflow:auto;white-space:pre;font-family:ui-monospace,Consolas,monospace;font-size:13px}.msg .message-text code{background:var(--side);padding:1px 5px;border-radius:5px;font-family:ui-monospace,Consolas,monospace;font-size:90%}.msg .message-text pre code{background:none;padding:0}.msg .message-text ul,.msg .message-text ol{margin:4px 0 8px;padding-left:20px}.msg .message-text h3,.msg .message-text h4,.msg .message-text h5{margin:8px 0 4px}.who{font-size:12px;color:var(--muted);margin-bottom:6px}form{display:flex;gap:8px;padding-top:16px}textarea{flex:1;resize:vertical}#error{color:var(--danger);white-space:pre-wrap}#status{color:var(--muted)}#namePrompt{border:1px solid var(--line);border-radius:12px;padding:16px;margin-top:16px;background:var(--paper)}#namePrompt[hidden]{display:none}#guestDialog{position:fixed;inset:0;z-index:90;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:16px}#guestDialog[hidden]{display:none}.gd-box{background:var(--paper);color:var(--ink);border:1px solid var(--line);border-radius:14px;padding:20px;width:100%;max-width:400px;box-shadow:0 16px 40px rgba(0,0,0,.22)}.gd-box h3{margin:0 0 8px;font-size:16px}.gd-box p{margin:0 0 18px;font-size:14px;line-height:1.55;color:var(--muted);white-space:pre-wrap}.gd-btns{display:flex;justify-content:flex-end;gap:8px}.gd-btns .danger{background:var(--danger);border-color:var(--danger);color:#fff}@media(max-width:650px){body{grid-template-columns:1fr;grid-template-rows:auto 1fr}aside{padding:12px;max-height:42vh}main{padding:16px}h2{margin:0}#list button{display:inline-block;width:auto}}
-</style>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>登录 · AnY</title>
+<link rel="icon" href="/static/logo-collaboration.svg">
+<link rel="apple-touch-icon" href="/static/icon-192.png?v=any-1">
+<meta name="theme-color" content="#f6f5f2" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141312" media="(prefers-color-scheme: dark)">
 <link rel="stylesheet" href="/static/guest.css">
-<aside><h2 class="guest-brand"><img src="/static/logo-collaboration.svg" width="36" height="36" alt=""><span>AnY<small>Agents and You</small></span></h2><small>打开邀请，加入会话。</small><label class="key-label" for="key">邀请链接或联系人接入密钥</label><input id="key" type="password" placeholder="粘贴邀请链接或密钥" autocomplete="off"><button id="connect">加入会议室</button> <button id="logout">退出此设备</button><p id="identity"></p><div id="namePrompt" hidden><b>怎么称呼你？</b><p class="hint">只影响显示名称，不改变身份。</p><input id="guestName" maxlength="40" placeholder="访客" autocomplete="nickname"><button id="nameConfirm">继续加入</button></div><div id="list" aria-label="已受邀的会话"></div><p id="error" role="alert"></p></aside>
-<main><h2 id="title">选择一个会话</h2><p id="status">请向应用管理员索取联系人密钥。</p><p><a href="/enroll?recover=1">恢复我的主机访问</a></p><div id="feed" aria-live="polite"></div><label><input id="requestWork" type="checkbox" style="width:auto">申请隔离干活（需要指定一个 @Agent）</label><form id="send"><textarea id="text" placeholder="输入消息…（Enter 发送，Shift+Enter 换行）" disabled></textarea><button id="submit" disabled>发送</button></form></main>
+<body>
+<section id="authGate" aria-label="远程登录">
+  <div class="gate-card">
+    <div class="gate-brand">
+      <img src="/static/logo-collaboration.svg" width="38" height="38" alt="AnY">
+      <div>
+        <h1>AnY</h1>
+        <small>Agents and You</small>
+      </div>
+    </div>
+
+    <div class="gate-tabs" role="tablist" aria-label="选择登录方式">
+      <button type="button" role="tab" id="tabDevice" aria-selected="true" aria-controls="panelDevice">设备用户登录</button>
+      <button type="button" role="tab" id="tabGuest" aria-selected="false" aria-controls="panelGuest">游客登录</button>
+    </div>
+
+    <div id="panelDevice" class="gate-panel" role="tabpanel" aria-labelledby="tabDevice">
+      <p class="gate-desc">把这台手机、平板或电脑连回你的 AnY 主机。发起请求后，在电脑主机端输入 6 位验证码即可进入完整工作台。</p>
+      <div id="deviceLoginForm">
+        <label class="gate-field">
+          <span>设备名称</span>
+          <input id="deviceLoginName" maxlength="40" autocomplete="off" placeholder="例如：iPhone">
+        </label>
+        <button type="button" id="deviceLoginStart" class="pri gate-submit">请求连接此主机</button>
+      </div>
+      <div id="deviceLoginPending" class="gate-code-box" hidden>
+        <p class="gate-code-label">请在主机电脑的 AnY 中输入此 6 位验证码</p>
+        <div id="deviceLoginCode" class="gate-code-digits" aria-live="polite"></div>
+        <p class="gate-code-hint">打开电脑端 AnY 的「我的设备」弹窗（或终端输入 <code>/device approve</code>）即可一键批准。</p>
+        <p id="deviceLoginTimer" class="gate-code-timer"></p>
+        <button type="button" id="deviceLoginCancel" class="gate-secondary">取消并重新发起</button>
+      </div>
+      <p id="deviceLoginError" class="gate-error" role="alert"></p>
+
+      <details class="gate-recovery">
+        <summary>所有设备都已丢失且不在主机旁？</summary>
+        <p>日常清历史或换浏览器只需直接点上方「请求连接此主机」重连。仅当所有旧设备丢失、需要远程撤销旧凭证并冻结派活时，才使用紧急恢复密钥。</p>
+        <a href="/enroll?recover=1">使用紧急恢复密钥恢复主机访问 →</a>
+      </details>
+    </div>
+
+    <div id="panelGuest" class="gate-panel" role="tabpanel" aria-labelledby="tabGuest" hidden>
+      <p class="gate-desc">受邀协作的朋友或同事，请粘贴房主发来的邀请链接或邀请码，仅进入被授权的会话。</p>
+      <label class="gate-field" for="key">
+        <span>邀请链接或联系人接入密钥</span>
+        <input id="key" type="password" placeholder="粘贴邀请链接（inv_…）或接入密钥" autocomplete="off">
+      </label>
+      <button type="button" id="connect" class="pri gate-submit">加入会话</button>
+
+      <div id="namePrompt" class="gate-name-prompt" hidden>
+        <b>怎么称呼你？</b>
+        <p>只用于会话中的发言署名，不改变权限。</p>
+        <input id="guestName" maxlength="40" placeholder="访客" autocomplete="nickname">
+        <button type="button" id="nameConfirm" class="pri">继续加入</button>
+      </div>
+      <p id="error" class="gate-error" role="alert"></p>
+    </div>
+  </div>
+</section>
+
+<div id="guestShell">
+  <aside>
+    <h2 class="guest-brand">
+      <img src="/static/logo-collaboration.svg" width="34" height="34" alt="">
+      <span>AnY<small>游客协作模式</small></span>
+    </h2>
+    <p id="identity"></p>
+    <div id="list" aria-label="已受邀的会话"></div>
+    <div class="guest-side-actions">
+      <button type="button" id="toggleMoreInvite">＋ 加入其他邀请</button>
+      <div id="moreInviteBox" class="guest-more-invite" hidden>
+        <input id="moreInviteInput" type="password" placeholder="粘贴新邀请链接或密钥" autocomplete="off">
+        <button type="button" id="moreInviteSubmit" class="pri">加入</button>
+      </div>
+      <button type="button" id="logout">退出此设备</button>
+    </div>
+  </aside>
+  <main>
+    <h2 id="title">选择一个会话</h2>
+    <p id="status">请从左侧选择一场受邀会话。</p>
+    <div id="feed" aria-live="polite"></div>
+    <div id="workRequestWrap" class="work-request-bar" hidden>
+      <label class="work-request-label">
+        <input id="requestWork" type="checkbox">
+        <span>向房主申请让 @Agent 隔离干活</span>
+      </label>
+      <button type="button" id="workHelpBtn" class="work-help-btn" aria-expanded="false" aria-label="什么是隔离干活">?</button>
+      <p id="workHelpNote" class="work-help-note" hidden>勾选后请在消息中 @ 一位 Agent 并写明任务。提交后会通知房主审批，批准后 Agent 在独立副本中执行，不会直接改动主目录。</p>
+    </div>
+    <form id="send">
+      <textarea id="text" placeholder="输入消息…（Enter 发送，Shift+Enter 换行）" disabled></textarea>
+      <button id="submit" class="pri" disabled>发送</button>
+    </form>
+    <p id="roomError" role="alert"></p>
+  </main>
+</div>
+
 <script>
-let token='',rid='',since=0,generation=0,historyFrom=null,permission=false,busy=false,autoOpen=false,presetRoom='',pendingInvite='';
+let token='',rid='',since=0,generation=0,historyFrom=null,permission=false,canTrigger=false,busy=false,autoOpen=false,presetRoom='',pendingInvite='';
+let devicePollTimer=0,deviceCountdownTimer=0,activeLoginToken='',activeLoginExpires=0;
 const el=id=>document.getElementById(id);
 const KEYS={token:'any_guest_token',deviceKey:'any_guest_device_key',name:'any_guest_name',room:'any_guest_last_room'};
 const LEGACY_KEYS={token:'cojam_guest_token',deviceKey:'cojam_guest_device_key',name:'cojam_guest_name',room:'cojam_guest_last_room'};
 function saved(key){try{const v=localStorage.getItem(key);if(v)return v;for(const [k,nk] of Object.entries(KEYS)){if(nk===key)return localStorage.getItem(LEGACY_KEYS[k])||''}return ''}catch(e){return ''}}
 function save(key,value){try{if(value)localStorage.setItem(key,value);else{localStorage.removeItem(key);for(const [k,nk] of Object.entries(KEYS)){if(nk===key)localStorage.removeItem(LEGACY_KEYS[k])}}}catch(e){}}
-function guestDeviceName(){const ua=navigator.userAgent,device=/iPhone/i.test(ua)?'iPhone':/iPad/i.test(ua)?'iPad':/Android/i.test(ua)?'Android':/Macintosh|Mac OS X/i.test(ua)?'Mac':/Windows/i.test(ua)?'Windows':'新设备',browser=/Edg\//i.test(ua)?'Edge':/Chrome\//i.test(ua)?'Chrome':/Safari\//i.test(ua)?'Safari':'浏览器';return device+' · '+browser}
+function defaultDeviceLabel(){const ua=(typeof navigator!=='undefined'&&navigator.userAgent)||'';return /iPhone/i.test(ua)?'iPhone':/iPad/i.test(ua)?'iPad':/Android/i.test(ua)?'Android':/Macintosh|Mac OS X/i.test(ua)?'Mac':/Windows/i.test(ua)?'Windows':'新设备'}
+function guestDeviceName(){const ua=(typeof navigator!=='undefined'&&navigator.userAgent)||'',device=defaultDeviceLabel(),browser=/Edg\//i.test(ua)?'Edge':/Chrome\//i.test(ua)?'Chrome':/Safari\//i.test(ua)?'Safari':'浏览器';return device+' · '+browser}
 function guestDeviceKey(){let value=saved(KEYS.deviceKey);if(!value){const bytes=crypto.getRandomValues(new Uint8Array(32));value=Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');save(KEYS.deviceKey,value)}return value}
 function invitationValue(value) {
   const text=(value||'').trim();
   try{const invite=new URLSearchParams(new URL(text).hash.slice(1)).get('invite');if(invite)return invite}catch(e){}
   return text.startsWith('inv_')?text:'';
 }
-async function request(url,body,auth){const r=await fetch(url,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+(auth===undefined?token:auth),'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});const j=await r.json();if(!r.ok){const error=Error(j.error||'请求失败');error.status=r.status;throw error}return j}
-function clear(){generation++;rid='';since=0;historyFrom=null;permission=false;el('feed').replaceChildren();el('text').value='';el('text').disabled=el('submit').disabled=true;el('title').textContent='选择一个会话'}
+function invitationKey(value) {
+  const text=(value||'').trim();
+  try{const key=new URLSearchParams(new URL(text).hash.slice(1)).get('key');if(key)return key}catch(e){}
+  return text;
+}
+function formatCode(code){const s=String(code||'').replace(/\s+/g,'');return s.length===6?s.slice(0,3)+' '+s.slice(3):s}
+
+function setAuthState(isGuest){
+  if(typeof document==='undefined'||!document.body||!document.body.dataset)return;
+  if(isGuest)document.body.dataset.auth='guest';
+  else delete document.body.dataset.auth;
+}
+function showError(msg){
+  const isGuest=typeof document!=='undefined'&&document.body&&document.body.dataset&&document.body.dataset.auth==='guest';
+  el('error').textContent=msg||'';
+  if(isGuest)el('roomError').textContent=msg||'';
+}
+function switchGateTab(mode){
+  const isGuest=mode==='guest';
+  if(el('tabDevice').setAttribute)el('tabDevice').setAttribute('aria-selected',String(!isGuest));
+  if(el('tabGuest').setAttribute)el('tabGuest').setAttribute('aria-selected',String(isGuest));
+  el('panelDevice').hidden=isGuest;
+  el('panelGuest').hidden=!isGuest;
+}
+el('tabDevice').onclick=()=>switchGateTab('device');
+el('tabGuest').onclick=()=>switchGateTab('guest');
+el('deviceLoginName').value=defaultDeviceLabel();
+
+function stopDeviceLoginPoll(){
+  clearInterval(devicePollTimer);devicePollTimer=0;
+  clearInterval(deviceCountdownTimer);deviceCountdownTimer=0;
+  activeLoginToken='';activeLoginExpires=0;
+}
+function resetDeviceLoginUi(){
+  stopDeviceLoginPoll();
+  el('deviceLoginPending').hidden=true;
+  el('deviceLoginForm').hidden=false;
+  el('deviceLoginStart').disabled=false;
+}
+function updateDeviceTimer(){
+  if(!activeLoginExpires)return;
+  const left=Math.max(0,Math.ceil(activeLoginExpires-Date.now()/1000));
+  if(left<=0){
+    resetDeviceLoginUi();
+    el('deviceLoginError').textContent='验证码已过期，请重新点击「请求连接此主机」。';
+    return;
+  }
+  const m=Math.floor(left/60),s=String(left%60).padStart(2,'0');
+  el('deviceLoginTimer').textContent='等待主机批准中… 剩余 '+m+':'+s;
+}
+async function pollDeviceLogin(){
+  if(!activeLoginToken)return;
+  const currentToken=activeLoginToken;
+  try{
+    const response=await fetch('/api/devices/restore',{
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({token:currentToken})
+    });
+    if(currentToken!==activeLoginToken)return;
+    if(response.ok){
+      stopDeviceLoginPoll();
+      try{localStorage.setItem('any_owner_device_token',currentToken)}catch(e){}
+      location.replace('/');
+      return;
+    }
+    if(response.status===401){
+      let detail='登录请求已失效，请重新发起。';
+      try{const d=await response.json();if(d&&d.error)detail=d.error}catch(e){}
+      resetDeviceLoginUi();
+      el('deviceLoginError').textContent=detail;
+    }
+  }catch(e){}
+}
+el('deviceLoginStart').onclick=async()=>{
+  el('deviceLoginError').textContent='';
+  el('deviceLoginStart').disabled=true;
+  try{
+    const label=(el('deviceLoginName').value||'').trim()||defaultDeviceLabel();
+    const res=await fetch('/api/devices/request-login',{
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({label})
+    });
+    const data=await res.json().catch(()=>({}));
+    if(!res.ok)throw Error(data.error||'发起登录请求失败，请稍后重试。');
+    activeLoginToken=data.token;
+    activeLoginExpires=Number(data.expires)||Math.floor(Date.now()/1000)+300;
+    el('deviceLoginCode').textContent=formatCode(data.check);
+    el('deviceLoginForm').hidden=true;
+    el('deviceLoginPending').hidden=false;
+    updateDeviceTimer();
+    deviceCountdownTimer=setInterval(updateDeviceTimer,1000);
+    devicePollTimer=setInterval(pollDeviceLogin,2000);
+  }catch(e){
+    el('deviceLoginError').textContent=e.message;
+    el('deviceLoginStart').disabled=false;
+  }
+};
+el('deviceLoginCancel').onclick=()=>{
+  resetDeviceLoginUi();
+  el('deviceLoginError').textContent='';
+};
+
+async function request(url,body,auth){
+  const r=await fetch(url,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+(auth===undefined?token:auth),'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok){const error=Error(j.error||'请求失败');error.status=r.status;throw error}
+  return j;
+}
+function syncWorkRequestBar(){
+  const show=Boolean(rid&&permission&&canTrigger);
+  el('workRequestWrap').hidden=!show;
+  if(!show){el('requestWork').checked=false;el('workHelpNote').hidden=true;if(el('workHelpBtn').setAttribute)el('workHelpBtn').setAttribute('aria-expanded','false')}
+}
+el('workHelpBtn').onclick=()=>{
+  const open=el('workHelpNote').hidden;
+  el('workHelpNote').hidden=!open;
+  el('workHelpBtn').setAttribute('aria-expanded',String(open));
+};
+el('toggleMoreInvite').onclick=()=>{
+  const box=el('moreInviteBox');
+  box.hidden=!box.hidden;
+  if(!box.hidden)el('moreInviteInput').focus();
+};
+el('moreInviteSubmit').onclick=()=>{
+  const val=el('moreInviteInput').value;
+  el('moreInviteInput').value='';
+  el('moreInviteBox').hidden=true;
+  handleGuestJoinInput(val);
+};
+
+function clear(){
+  generation++;rid='';since=0;historyFrom=null;permission=false;canTrigger=false;
+  el('feed').replaceChildren();el('text').value='';el('text').disabled=el('submit').disabled=true;
+  el('title').textContent='选择一个会话';
+  syncWorkRequestBar();
+}
 function openRoom(room){clear();rid=room.id;save(KEYS.room,rid);el('title').textContent=room.title;poll();refresh()}
-async function refresh(){if(!token)return;const gen=generation;try{const j=await request('/api/external/rooms');if(gen!==generation)return;el('identity').textContent='当前身份：'+j.contact.label+' · 此设备已记住';el('list').replaceChildren();for(const room of j.rooms){const b=document.createElement('button');b.textContent=room.title;b.classList.toggle('on',room.id===rid);b.onclick=()=>openRoom(room);el('list').append(b)}const first=autoOpen;autoOpen=false;const wanted=presetRoom&&j.rooms.find(r=>r.id===presetRoom);presetRoom='';if(wanted){openRoom(wanted);return}if(first&&!rid&&j.rooms.length===1){openRoom(j.rooms[0]);return}if(rid&&!j.rooms.some(r=>r.id===rid)){clear();el('status').textContent='此会话的访问权限已撤销'}else if(!rid)el('status').textContent=j.rooms.length?'选择左侧会话开始交流':'还没有受邀的会话，请联系管理员。';el('error').textContent=''}catch(e){autoOpen=false;if(e.status===401){clear();el('list').replaceChildren();el('identity').textContent='';el('error').textContent='身份暂时无法验证或已被撤销，请检查连接或联系管理员。';return}clear();el('list').replaceChildren();el('error').textContent=e.message}}
+async function refresh(){
+  if(!token)return;
+  const gen=generation;
+  try{
+    const j=await request('/api/external/rooms');
+    if(gen!==generation)return;
+    setAuthState(true);
+    el('identity').textContent='当前身份：'+j.contact.label+' · 游客会话已记住';
+    el('list').replaceChildren();
+    for(const room of j.rooms){
+      const b=document.createElement('button');
+      b.type='button';b.textContent=room.title;b.classList.toggle('on',room.id===rid);
+      b.onclick=()=>openRoom(room);
+      el('list').append(b);
+    }
+    const first=autoOpen;autoOpen=false;
+    const wanted=presetRoom&&j.rooms.find(r=>r.id===presetRoom);presetRoom='';
+    if(wanted){openRoom(wanted);return}
+    if(first&&!rid&&j.rooms.length===1){openRoom(j.rooms[0]);return}
+    if(rid&&!j.rooms.some(r=>r.id===rid)){clear();el('status').textContent='此会话的访问权限已撤销'}
+    else if(!rid)el('status').textContent=j.rooms.length?'请从左侧选择一场受邀会话开始交流':'还没有受邀的会话，请联系房主。';
+    showError('');
+  }catch(e){
+    autoOpen=false;
+    if(e.status===401){
+      clear();el('list').replaceChildren();el('identity').textContent='';
+      showError('身份暂时无法验证或已被撤销，请检查连接或联系房主。');
+      return;
+    }
+    clear();el('list').replaceChildren();showError(e.message);
+  }
+}
 function showRecalls(ids){
   for(const id of ids||[]){
     const box=el('feed').querySelector('.msg[data-id="'+id+'"]');
@@ -38,7 +302,7 @@ function showRecalls(ids){
     box.querySelector('.shared-downloads')?.remove();
   }
 }
-async function downloadShared(room, message, file){
+async function downloadShared(room,message,file){
   let url;
   try{
     const q=new URLSearchParams({room,message,index:file.index});
@@ -46,8 +310,8 @@ async function downloadShared(room, message, file){
     if(!response.ok)throw Error('附件已撤回或当前无权下载。');
     url=URL.createObjectURL(await response.blob());
     const link=document.createElement('a');link.href=url;link.download=file.name;link.click();
-  }catch(e){el('error').textContent=e.message;}
-  finally{if(url)setTimeout(()=>URL.revokeObjectURL(url),1000);}
+  }catch(e){showError(e.message)}
+  finally{if(url)setTimeout(()=>URL.revokeObjectURL(url),1000)}
 }
 function guestConfirm(message,title='请确认',confirmText='确定',danger=false){
   return new Promise(resolve=>{
@@ -78,15 +342,10 @@ async function recall(id){
     if(gen!==generation)return;
     showRecalls(res?.recalled||[id]);
     const restoredText=typeof res?.restored?.text==='string'?res.restored.text:(typeof res?.draft?.text==='string'?res.draft.text:fallback);
-    if(restoredText){
-      const input=el('text');
-      input.value=input.value?restoredText+'\n'+input.value:restoredText;
-      input.focus();
-    }
-    if(res?.stop_error)el('error').textContent=res.stop_error;
+    if(restoredText){const input=el('text');input.value=input.value?restoredText+'\n'+input.value:restoredText;input.focus()}
+    if(res?.stop_error)showError(res.stop_error);
     poll();
-  }
-  catch(e){if(gen===generation)el('error').textContent=e.message}
+  }catch(e){if(gen===generation)showError(e.message)}
 }
 function escHtml(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 function renderGuestInline(s){
@@ -112,19 +371,13 @@ function renderGuestMarkdown(raw){
       const hm=line.match(/^(#{1,4})\s+(.*)$/);
       if(hm){flushPara();closeList();const lvl=Math.min(hm[1].length+2,6);out+='<h'+lvl+'>'+renderGuestInline(hm[2])+'</h'+lvl+'>';continue}
       const lm=line.match(/^\s*([-*+]|\d+[.)])\s+(.*)$/);
-      if(lm){
-        flushPara();
-        const tag=/\d/.test(lm[1])?'ol':'ul';
-        if(listTag!==tag){closeList();listTag=tag;out+='<'+tag+'>'}
-        out+='<li>'+renderGuestInline(lm[2])+'</li>';
-        continue;
-      }
+      if(lm){flushPara();const tag=/\d/.test(lm[1])?'ol':'ul';if(listTag!==tag){closeList();listTag=tag;out+='<'+tag+'>'}out+='<li>'+renderGuestInline(lm[2])+'</li>';continue}
       closeList();para.push(line);
     }
     flushPara();closeList();return out;
   }).join('');
 }
-let pollFailCount=0, waitingReplyUntil=0;
+let pollFailCount=0,waitingReplyUntil=0;
 async function poll(){
   if(!rid||busy)return;
   const gen=generation,room=rid;busy=true;
@@ -134,9 +387,7 @@ async function poll(){
     pollFailCount=0;
     const feedEl=el('feed');
     const atBottom=feedEl.scrollHeight-feedEl.scrollTop-feedEl.clientHeight<64;
-    if(historyFrom!==null&&j.history_from!==historyFrom){
-      since=0;historyFrom=j.history_from;feedEl.replaceChildren();return;
-    }
+    if(historyFrom!==null&&j.history_from!==historyFrom){since=0;historyFrom=j.history_from;feedEl.replaceChildren();return}
     historyFrom=j.history_from??null;
     let sawAiReply=false;
     for(const m of j.messages){
@@ -159,7 +410,7 @@ async function poll(){
       box.append(who,text);
       if(m.shared_attachments?.length){
         const downloads=document.createElement('div');downloads.className='shared-downloads';
-        for(const file of m.shared_attachments){const button=document.createElement('button');button.type='button';button.textContent='下载 '+file.name;button.onclick=()=>downloadShared(room,m.id,file);downloads.append(button);}
+        for(const file of m.shared_attachments){const button=document.createElement('button');button.type='button';button.textContent='下载 '+file.name;button.onclick=()=>downloadShared(room,m.id,file);downloads.append(button)}
         box.append(downloads);
       }
       feedEl.append(box);
@@ -167,39 +418,74 @@ async function poll(){
     if(sawAiReply)waitingReplyUntil=0;
     showRecalls(j.recalled);
     if(j.messages.length&&atBottom)feedEl.scrollTop=feedEl.scrollHeight;
-    since=j.next;permission=j.permissions.post;
+    since=j.next;
+    permission=Boolean(j.permissions&&j.permissions.post);
+    canTrigger=Boolean(j.permissions&&j.permissions.trigger);
+    syncWorkRequestBar();
     el('text').disabled=el('submit').disabled=!permission;
     const running=Array.isArray(j.running)?j.running:[];
-    if(running.length){
-      el('status').textContent=running.join('、')+' 正在思考并回复…';
-    }else if(Date.now()<waitingReplyUntil){
-      el('status').textContent='已发送，等待 AI 回复中…';
-    }else{
-      el('status').textContent=permission?'以自己的联系人身份发言（Enter 发送，Shift+Enter 换行）':'此会话为只读';
-    }
-    if(el('error').textContent.startsWith('网络波动'))el('error').textContent='';
+    if(running.length)el('status').textContent=running.join('、')+' 正在思考并回复…';
+    else if(Date.now()<waitingReplyUntil)el('status').textContent='已发送，等待 AI 回复中…';
+    else el('status').textContent=permission?'可以发言（Enter 发送，Shift+Enter 换行）':'此会话当前为只读模式';
+    if(el('roomError').textContent.startsWith('网络波动'))el('roomError').textContent='';
   }catch(e){
     if(gen===generation){
-      if(e.status===401||e.status===403||e.status===404){
-        clear();el('error').textContent=e.message;
-      }else{
-        pollFailCount++;
-        if(pollFailCount>=2)el('error').textContent='网络波动，暂时无法刷新消息，正在自动重试…（已保留当前记录与草稿）';
-      }
+      if(e.status===401||e.status===403||e.status===404){clear();showError(e.message)}
+      else{pollFailCount++;if(pollFailCount>=2)showError('网络波动，暂时无法刷新消息，正在自动重试…')}
     }
-  }
-  finally{busy=false}
+  }finally{busy=false}
 }
-async function redeemInvite(invite){clear();el('error').textContent='';try{const body={invite,device_key:guestDeviceKey(),name:saved(KEYS.name),device:guestDeviceName()};if(token)body.token=token;const j=await request('/api/guest/redeem',body,'');if(j.token){token=j.token;save(KEYS.token,token)}save(KEYS.name,j.contact.label);el('key').value='';history.replaceState(null,'',location.pathname+location.search);presetRoom=j.room||'';autoOpen=!presetRoom;await refresh()}catch(e){el('error').textContent=e.message}}
-function askName(invite){pendingInvite=invite;el('namePrompt').hidden=false;el('guestName').value=saved(KEYS.name)||'访客';el('guestName').focus();el('nameConfirm').onclick=()=>{const name=el('guestName').value.trim()||'访客';save(KEYS.name,name);el('namePrompt').hidden=true;const value=pendingInvite;pendingInvite='';redeemInvite(value)}}
-async function connectClient(key){clear();token=invitationKey(key);autoOpen=false;el('key').value='';el('error').textContent='';try{await request('/api/external/hello',{client:'AnY 游客'});save(KEYS.token,token);save(KEYS.deviceKey,'');el('identity').textContent='';autoOpen=true;await refresh()}catch(e){autoOpen=false;token='';el('error').textContent=e.message}}
-function invitationKey(value) {
-  const text=(value||'').trim();
-  try{const key=new URLSearchParams(new URL(text).hash.slice(1)).get('key');if(key)return key}catch(e){}
-  return text;
+async function redeemInvite(invite){
+  clear();showError('');
+  try{
+    const body={invite,device_key:guestDeviceKey(),name:saved(KEYS.name),device:guestDeviceName()};
+    if(token)body.token=token;
+    const j=await request('/api/guest/redeem',body,'');
+    if(j.token){token=j.token;save(KEYS.token,token)}
+    save(KEYS.name,j.contact.label);
+    el('key').value='';
+    history.replaceState(null,'',location.pathname+location.search);
+    presetRoom=j.room||'';autoOpen=!presetRoom;
+    setAuthState(true);
+    await refresh();
+  }catch(e){showError(e.message)}
 }
-el('connect').onclick=()=>{const value=el('key').value,invite=invitationValue(value);if(invite){if(token||saved(KEYS.name))redeemInvite(invite);else askName(invite)}else connectClient(value)};
-el('logout').onclick=()=>{token='';save(KEYS.token,'');save(KEYS.deviceKey,'');save(KEYS.name,'');save(KEYS.room,'');clear();el('list').replaceChildren();el('identity').textContent='';el('status').textContent='已退出此设备'};
+function askName(invite){
+  switchGateTab('guest');
+  pendingInvite=invite;
+  el('namePrompt').hidden=false;
+  el('guestName').value=saved(KEYS.name)||'访客';
+  el('guestName').focus();
+  el('nameConfirm').onclick=()=>{
+    const name=el('guestName').value.trim()||'访客';
+    save(KEYS.name,name);
+    el('namePrompt').hidden=true;
+    const value=pendingInvite;pendingInvite='';
+    redeemInvite(value);
+  };
+}
+async function connectClient(key){
+  clear();token=invitationKey(key);autoOpen=false;el('key').value='';showError('');
+  try{
+    await request('/api/external/hello',{client:'AnY 游客'});
+    save(KEYS.token,token);save(KEYS.deviceKey,'');
+    el('identity').textContent='';autoOpen=true;
+    setAuthState(true);
+    await refresh();
+  }catch(e){autoOpen=false;token='';setAuthState(false);showError(e.message)}
+}
+function handleGuestJoinInput(value){
+  const invite=invitationValue(value);
+  if(invite){if(token||saved(KEYS.name))redeemInvite(invite);else askName(invite)}
+  else if((value||'').trim())connectClient(value);
+  else showError('请粘贴邀请链接或接入密钥。');
+}
+el('connect').onclick=()=>handleGuestJoinInput(el('key').value);
+el('logout').onclick=()=>{
+  token='';save(KEYS.token,'');save(KEYS.deviceKey,'');save(KEYS.name,'');save(KEYS.room,'');
+  clear();el('list').replaceChildren();el('identity').textContent='';
+  setAuthState(false);switchGateTab('device');
+};
 el('text').onkeydown=e=>{
   if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){
     e.preventDefault();
@@ -215,23 +501,25 @@ el('send').onsubmit=async e=>{
       const targets=[...text.matchAll(/@([a-z][a-z0-9_-]{0,23})(?![a-z0-9_-])/g)];
       if(targets.length!==1)throw Error('请在请求里写一个 @AgentID。');
       await request('/api/external/work/request',{room,agent:targets[0][1],task:text});
-      if(gen===generation){el('text').value='';el('requestWork').checked=false;el('error').textContent='申请已提交，等待 Agent 所有人审批。';}
+      if(gen===generation){el('text').value='';el('requestWork').checked=false;showError('申请已提交，等待房主审批。')}
       return;
     }
     const result=await request('/api/post',{room,text});
-    if(gen===generation){el('text').value='';if(/@\S+/.test(text)&&!(result.dispatch_errors||[]).length)waitingReplyUntil=Date.now()+45000;
-      await poll();el('error').textContent=(result.dispatch_errors||[]).map(item=>'@'+item.agent+' · '+item.reason).join('。');}
-  }catch(e){el('error').textContent=e.message}finally{el('submit').disabled=!permission;}
+    if(gen===generation){
+      el('text').value='';
+      if(/@\S+/.test(text)&&!(result.dispatch_errors||[]).length)waitingReplyUntil=Date.now()+45000;
+      await poll();
+      showError((result.dispatch_errors||[]).map(item=>'@'+item.agent+' · '+item.reason).join('。'));
+    }
+  }catch(e){showError(e.message)}finally{el('submit').disabled=!permission}
 };
 setInterval(poll,1500);setInterval(refresh,5000);
-setInterval(()=>{if(token)request('/api/external/hello',{client:'AnY 游客'}).catch(e=>{if(e.status===401){clear();el('list').replaceChildren();el('identity').textContent='';el('error').textContent='身份暂时无法验证或已被撤销，请检查连接或联系管理员。'}})},20000);
-  // A remembered own-device credential can restore the HttpOnly cookie after
-  // a browser restart; it is scoped to this browser and this exact origin.
+setInterval(()=>{if(token)request('/api/external/hello',{client:'AnY 游客'}).catch(e=>{if(e.status===401){clear();el('list').replaceChildren();el('identity').textContent='';showError('身份暂时无法验证或已被撤销，请检查连接或联系房主。')}})},20000);
+
   async function restoreOwnDevice(){
     const key='any_owner_device_token',legacyKey='cojam_owner_device_token';
     let own=saved(key)||saved(legacyKey);
-    try {
-      // A valid HttpOnly cookie may survive even when Safari cleared localStorage.
+    try{
       if(!own){
         const page=await (await fetch('/',{cache:'no-store'})).text();
         const match=page.match(/<meta\s+name="rt-token"\s+content="(dev_[^"]+)"/);
@@ -254,12 +542,24 @@ setInterval(()=>{if(token)request('/api/external/hello',{client:'AnY 游客'}).c
       location.replace(destination);return true;
     }catch(e){return false}
   }
-  (async()=>{
-    if(await restoreOwnDevice())return;
-    token=saved(KEYS.token);
-    const hash=new URLSearchParams(location.hash.slice(1)),invite=hash.get('invite')||'',initialKey=hash.get('key')||'';
-    if(invite){history.replaceState(null,'',location.pathname+location.search);if(token||saved(KEYS.name))redeemInvite(invite);else askName(invite)}
-    else if(initialKey){history.replaceState(null,'',location.pathname+location.search);connectClient(initialKey)}
-    else if(token){presetRoom=saved(KEYS.room);autoOpen=true;refresh()}
-  })();
-</script></html>
+(async()=>{
+  if(await restoreOwnDevice())return;
+  token=saved(KEYS.token);
+  const hash=new URLSearchParams(location.hash.slice(1)),invite=hash.get('invite')||'',initialKey=hash.get('key')||'';
+  if(invite){
+    switchGateTab('guest');
+    history.replaceState(null,'',location.pathname+location.search);
+    if(token||saved(KEYS.name))redeemInvite(invite);else askName(invite);
+  }else if(initialKey){
+    switchGateTab('guest');
+    history.replaceState(null,'',location.pathname+location.search);
+    connectClient(initialKey);
+  }else if(token){
+    presetRoom=saved(KEYS.room);autoOpen=true;setAuthState(true);refresh();
+  }else{
+    switchGateTab(location.pathname==='/join'?'guest':'device');
+  }
+})();
+</script>
+</body>
+</html>

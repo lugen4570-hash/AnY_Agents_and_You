@@ -9,10 +9,16 @@ from .common import LOG_DIR, read_json, write_json
 
 LOCK = threading.RLock()
 CODE_TTL = 600
+LOGIN_REQUEST_TTL = 300
+MAX_PENDING_LOGIN_REQUESTS = 16
+LOGIN_REQUEST_RATE_WINDOW = 60
+LOGIN_REQUEST_RATE_LIMIT = 8
 DEVICE_TTL = 30 * 24 * 60 * 60
 DEVICE_LINK_TTLS = {300, 900, 3600, 86400, 604800, 1209600, DEVICE_TTL, 5184000, 7776000}
 ONLINE_WRITE_INTERVAL = 30
+_UNSET = object()
 _cloud_last_seen = 0.0
+_login_rate: dict[str, list[float]] = {}
 
 
 class DeviceError(Exception):
@@ -58,6 +64,63 @@ def _state():
 
 def _codes():
     return _rows("device_codes.json", "codes")
+
+
+def _login_requests():
+    return _rows("device_login_requests.json", "requests")
+
+
+def _normalize_check(value):
+    digits = "".join(ch for ch in str(value or "") if ch not in " -\t\r\n")
+    return digits if len(digits) == 6 and digits.isascii() and digits.isdigit() else ""
+
+
+def _resolve_expires(now, ttl_seconds, default_expires=_UNSET):
+    if ttl_seconds is _UNSET:
+        return (now + DEVICE_TTL) if default_expires is _UNSET else default_expires
+    if ttl_seconds is None:
+        return None
+    if type(ttl_seconds) is int and ttl_seconds in DEVICE_LINK_TTLS:
+        return now + ttl_seconds
+    raise DeviceError(400, "请选择有效的设备连接有效期")
+
+
+def _find_duplicate_row(rows, label, now, exclude_id=""):
+    needle = _clean(label, "").casefold()
+    if not needle:
+        return None
+    for row in rows:
+        if row.get("id") == exclude_id:
+            continue
+        if _active(row, now) and str(row.get("label") or "").strip().casefold() == needle:
+            return row
+    return None
+
+
+def find_duplicate_device(label, exclude_id=""):
+    with LOCK:
+        row = _find_duplicate_row(_devices(), label, time.time(), exclude_id=exclude_id)
+        return public(row) if row is not None else None
+
+
+def next_unique_label(label, exclude_id=""):
+    base = _clean(label, "我的设备")
+    with LOCK:
+        rows = _devices()
+        now = time.time()
+        used = {
+            str(row.get("label") or "").strip().casefold()
+            for row in rows
+            if row.get("id") != exclude_id and _active(row, now)
+        }
+        if base.casefold() not in used:
+            return base
+        for index in range(2, 100):
+            suffix = f" ({index})"
+            candidate = base[: max(1, 40 - len(suffix))].rstrip() + suffix
+            if candidate.casefold() not in used:
+                return candidate
+        return base
 
 
 def _expires_at(row):
@@ -256,7 +319,15 @@ def forget_agent_binding(pid):
                                    "discussion_images": images})
 
 
-def create_code(label="新设备", ttl=CODE_TTL, default_dispatch=False, *, personal=False):
+def create_code(label="新设备", ttl=CODE_TTL, default_dispatch=False, *, personal=False, ttl_seconds=_UNSET):
+    device_ttl_mode = "default"
+    if ttl_seconds is not _UNSET:
+        if ttl_seconds is None:
+            device_ttl_mode = "never"
+        elif type(ttl_seconds) is int and ttl_seconds in DEVICE_LINK_TTLS:
+            device_ttl_mode = ttl_seconds
+        else:
+            raise DeviceError(400, "请选择有效的设备连接有效期")
     with LOCK:
         now = time.time()
         rows = [row for row in _codes() if not row.get("used") and float(row.get("expires") or 0) > now]
@@ -264,31 +335,47 @@ def create_code(label="新设备", ttl=CODE_TTL, default_dispatch=False, *, pers
         secret = secrets.token_urlsafe(24)
         expires = int(now + max(60, int(ttl)))
         clean_label = _clean(label, "新设备")
+        duplicate = _find_duplicate_row(_devices(), clean_label, now)
         rows.append({"id": record_id, "hash": _digest(secret), "label": clean_label,
                      "default_dispatch": bool(default_dispatch),
                      "personal": personal,
+                     "device_ttl": device_ttl_mode,
                      "generation": _state().get("generation", 0),
                      "created": int(now), "expires": expires, "used": False})
         _save("device_codes.json", {"codes": rows})
-        return {"id": record_id, "token": record_id + "." + secret, "expires": expires, "label": clean_label}
+        return {"id": record_id, "token": record_id + "." + secret, "expires": expires, "label": clean_label,
+                "duplicate_device": public(duplicate) if duplicate else None,
+                "suggested_label": next_unique_label(clean_label) if duplicate else clean_label}
 
 
-def create_link(label="我的设备", default_dispatch=False, *, ttl_seconds=DEVICE_TTL):
+def create_link(label="我的设备", default_dispatch=False, *, ttl_seconds=DEVICE_TTL, replace_device_id=""):
     """Create a revocable, reusable owner credential; plaintext is returned once."""
     if ttl_seconds is not None and (type(ttl_seconds) is not int or ttl_seconds not in DEVICE_LINK_TTLS):
         raise DeviceError(400, "请选择有效的设备链接期限")
     with LOCK:
         now = int(time.time())
         token = "dev_" + secrets.token_urlsafe(32)
-        row = {"id": "dev_" + secrets.token_hex(12), "label": _clean(label, "我的设备"),
+        rows = _devices()
+        clean_label = _clean(label, "我的设备")
+        if replace_device_id:
+            target = next((item for item in rows if item.get("id") == replace_device_id and not item.get("revoked")), None)
+            if target is None:
+                raise DeviceError(404, "找不到要替换的已有设备")
+            target["secret_hash"] = _digest(token)
+            target["label"] = clean_label or target.get("label") or "我的设备"
+            target["expires_at"] = None if ttl_seconds is None else now + ttl_seconds
+            target["last_seen"] = 0
+            target["revoked"] = False
+            _save("devices.json", {"devices": rows})
+            return {"token": token, "device": public(target), "replaced": True}
+        row = {"id": "dev_" + secrets.token_hex(12), "label": clean_label,
                "secret_hash": _digest(token), "account_id": account()["id"],
                "default_dispatch": bool(default_dispatch),
                "created": now, "expires_at": None if ttl_seconds is None else now + ttl_seconds,
                "last_seen": 0, "revoked": False}
-        rows = _devices()
         rows.append(row)
         _save("devices.json", {"devices": rows})
-        return {"token": token, "device": public(row)}
+        return {"token": token, "device": public(row), "replaced": False}
 
 
 def enroll(token, label="", client_id="", previous_token=""):
@@ -349,16 +436,22 @@ def code_status(code_id):
         record = next((row for row in _codes() if row.get("id") == code_id), None)
         if record is None:
             return None
-        expired = (float(record.get("expires") or 0) <= time.time()
+        now = time.time()
+        expired = (float(record.get("expires") or 0) <= now
                    or record.get("generation", 0) != _state().get("generation", 0))
         status = {"used": bool(record.get("used")), "expired": expired}
         pending = record.get("pending")
         if pending and not expired and not status["used"]:
-            status["pending"] = {"label": pending["label"]}
+            dup = _find_duplicate_row(_devices(), pending["label"], now)
+            status["pending"] = {
+                "label": pending["label"],
+                "duplicate_device": public(dup) if dup else None,
+                "suggested_label": next_unique_label(pending["label"]) if dup else pending["label"],
+            }
         return status
 
 
-def approve_code(code_id, check):
+def approve_code(code_id, check, *, replace_device_id="", label="", ttl_seconds=_UNSET):
     with LOCK:
         codes = _codes()
         record = next((row for row in codes if row["id"] == code_id), None)
@@ -366,15 +459,35 @@ def approve_code(code_id, check):
                 or record.get("generation", 0) != _state().get("generation", 0)):
             raise DeviceError(409, "没有可确认的设备，请重新生成配对码")
         pending = record["pending"]
-        if not isinstance(check, str) or not secrets.compare_digest(check.encode(), pending["check"].encode()):
+        normalized = _normalize_check(check) if isinstance(check, str) else ""
+        if not normalized or not secrets.compare_digest(normalized.encode(), pending["check"].encode()):
             raise DeviceError(400, "设备上的验证码不匹配")
         now = int(time.time())
         rows = _devices()
         if any(row["id"] == pending["id"] for row in rows):
             raise DeviceError(409, "此设备已确认")
-        row = {"id": pending["id"], "secret_hash": pending["secret_hash"], "label": pending["label"],
+        code_ttl = record.get("device_ttl", "default")
+        default_expires = None if code_ttl == "never" else (now + code_ttl if isinstance(code_ttl, int) else now + DEVICE_TTL)
+        expires_at = _resolve_expires(now, ttl_seconds, default_expires=default_expires)
+        desired_label = _clean(label or pending["label"], "我的设备")
+        if replace_device_id:
+            target = next((item for item in rows if item.get("id") == replace_device_id and not item.get("revoked")), None)
+            if target is None:
+                raise DeviceError(404, "找不到要替换的已有设备")
+            target["secret_hash"] = pending["secret_hash"]
+            target["last_seen"] = 0
+            target["revoked"] = False
+            if ttl_seconds is not _UNSET or not _active(target, now):
+                target["expires_at"] = expires_at
+            _save("devices.json", {"devices": rows})
+            record["used"] = True
+            record.pop("pending")
+            _save("device_codes.json", {"codes": codes})
+            return public(target)
+        final_label = next_unique_label(desired_label)
+        row = {"id": pending["id"], "secret_hash": pending["secret_hash"], "label": final_label,
                "personal": True, "default_dispatch": True, "account_id": account()["id"],
-               "created": now, "last_seen": 0, "expires_at": now + DEVICE_TTL, "revoked": False}
+               "created": now, "last_seen": 0, "expires_at": expires_at, "revoked": False}
         _save("devices.json", {"devices": [*rows, row]})
         record["used"] = True
         record.pop("pending")
@@ -382,13 +495,196 @@ def approve_code(code_id, check):
         return public(row)
 
 
-def awaiting_approval(token):
+def _prune_login_requests(rows, now, generation):
+    kept = []
+    for row in rows:
+        expires = float(row.get("expires") or 0)
+        status = row.get("status") or "pending"
+        if row.get("generation", 0) != generation:
+            continue
+        if status == "pending" and expires > now:
+            kept.append(row)
+        elif status == "rejected" and expires > now:
+            kept.append(row)
+    return kept
+
+
+def request_login(label="我的设备", source=""):
+    """Client-initiated device user login request; returns plaintext token + 6-digit code once."""
+    with LOCK:
+        now = time.time()
+        source_key = _clean(source, "unknown", limit=64)
+        recent = [ts for ts in _login_rate.get(source_key, []) if now - ts < LOGIN_REQUEST_RATE_WINDOW]
+        if len(recent) >= LOGIN_REQUEST_RATE_LIMIT:
+            raise DeviceError(429, "发起设备登录请求过于频繁，请 1 分钟后再试")
+        recent.append(now)
+        _login_rate[source_key] = recent
+
+        generation = _state().get("generation", 0)
+        rows = _prune_login_requests(_login_requests(), now, generation)
+        active_pending = [row for row in rows if row.get("status") == "pending"]
+        if len(active_pending) >= MAX_PENDING_LOGIN_REQUESTS:
+            # Drop the oldest pending request to stay bounded.
+            oldest_id = active_pending[0]["id"]
+            rows = [row for row in rows if row.get("id") != oldest_id]
+
+        used_checks = {row.get("check") for row in rows if row.get("status") == "pending"}
+        check = ""
+        for _ in range(32):
+            candidate = f"{secrets.randbelow(1000000):06d}"
+            if candidate not in used_checks:
+                check = candidate
+                break
+        if not check:
+            check = f"{secrets.randbelow(1000000):06d}"
+
+        req_id = "req_" + secrets.token_hex(12)
+        token = "dev_" + secrets.token_urlsafe(32)
+        clean_label = _clean(label, "我的设备")
+        expires = int(now + LOGIN_REQUEST_TTL)
+        record = {
+            "id": req_id,
+            "label": clean_label,
+            "source": _clean(source, "", limit=64),
+            "secret_hash": _digest(token),
+            "check": check,
+            "generation": generation,
+            "created": int(now),
+            "expires": expires,
+            "status": "pending",
+        }
+        rows.append(record)
+        _save("device_login_requests.json", {"requests": rows})
+        return {
+            "id": req_id,
+            "token": token,
+            "check": check,
+            "label": clean_label,
+            "expires": expires,
+        }
+
+
+def pending_login_requests():
+    """Return active client-initiated login requests for host approval UI/CLI (never exposes secrets or check codes)."""
+    with LOCK:
+        now = time.time()
+        generation = _state().get("generation", 0)
+        rows = _prune_login_requests(_login_requests(), now, generation)
+        active_devices = _devices()
+        out = []
+        for row in sorted(rows, key=lambda item: item.get("created") or 0, reverse=True):
+            if row.get("status") != "pending":
+                continue
+            dup = _find_duplicate_row(active_devices, row.get("label") or "", now)
+            out.append({
+                "id": row["id"],
+                "label": row.get("label") or "我的设备",
+                "source": row.get("source") or "",
+                "created": int(row.get("created") or 0),
+                "expires": int(row.get("expires") or 0),
+                "duplicate_device": public(dup) if dup else None,
+                "suggested_label": next_unique_label(row.get("label") or "我的设备") if dup else (row.get("label") or "我的设备"),
+            })
+        return out
+
+
+def approve_login_request(check, *, request_id="", replace_device_id="", label="", ttl_seconds=_UNSET):
+    """Approve a client-initiated login request by matching the 6-digit code shown on the new device."""
+    normalized = _normalize_check(check)
+    if not normalized:
+        raise DeviceError(400, "请输入新设备上显示的 6 位数字验证码")
+    with LOCK:
+        now_f = time.time()
+        now = int(now_f)
+        generation = _state().get("generation", 0)
+        rows = _prune_login_requests(_login_requests(), now_f, generation)
+        matched = None
+        for row in rows:
+            if row.get("status") != "pending":
+                continue
+            if request_id and row.get("id") != request_id:
+                continue
+            saved_check = str(row.get("check") or "")
+            if saved_check and secrets.compare_digest(normalized.encode(), saved_check.encode()):
+                matched = row
+                break
+        if matched is None:
+            raise DeviceError(400, "验证码不正确或登录请求已过期")
+
+        expires_at = _resolve_expires(now, ttl_seconds, default_expires=now + DEVICE_TTL)
+        dev_rows = _devices()
+        desired_label = _clean(label or matched.get("label"), "我的设备")
+        replaced = False
+        if replace_device_id:
+            target = next((item for item in dev_rows if item.get("id") == replace_device_id and not item.get("revoked")), None)
+            if target is None:
+                raise DeviceError(404, "找不到要替换的已有设备")
+            target["secret_hash"] = matched["secret_hash"]
+            target["last_seen"] = 0
+            target["revoked"] = False
+            if ttl_seconds is not _UNSET or not _active(target, now_f):
+                target["expires_at"] = expires_at
+            device_row = target
+            replaced = True
+        else:
+            final_label = next_unique_label(desired_label)
+            device_row = {
+                "id": "dev_" + secrets.token_hex(12),
+                "secret_hash": matched["secret_hash"],
+                "label": final_label,
+                "personal": True,
+                "default_dispatch": True,
+                "account_id": account()["id"],
+                "created": now,
+                "last_seen": 0,
+                "expires_at": expires_at,
+                "revoked": False,
+            }
+            dev_rows.append(device_row)
+
+        _save("devices.json", {"devices": dev_rows})
+        rows = [row for row in rows if row.get("id") != matched["id"]]
+        _save("device_login_requests.json", {"requests": rows})
+        return {"device": public(device_row), "replaced": replaced}
+
+
+def reject_login_request(request_id):
+    with LOCK:
+        now = time.time()
+        generation = _state().get("generation", 0)
+        rows = _prune_login_requests(_login_requests(), now, generation)
+        target = next((row for row in rows if row.get("id") == request_id and row.get("status") == "pending"), None)
+        if target is None:
+            raise DeviceError(404, "找不到该待审批请求，可能已处理或已过期")
+        target["status"] = "rejected"
+        target["expires"] = min(int(target.get("expires") or now + 60), int(now + 120))
+        _save("device_login_requests.json", {"requests": rows})
+        return {"ok": True, "id": request_id}
+
+
+def login_request_status(token):
     digest = _digest(token)
     with LOCK:
+        now = time.time()
         generation = _state().get("generation", 0)
-        return any(row.get("pending") and row["expires"] > time.time()
-                   and row.get("generation", 0) == generation
-                   and secrets.compare_digest(row["pending"]["secret_hash"], digest) for row in _codes())
+        for row in _codes():
+            if (row.get("pending") and row["expires"] > now
+                    and row.get("generation", 0) == generation
+                    and secrets.compare_digest(row["pending"]["secret_hash"], digest)):
+                return "pending"
+        for row in _login_requests():
+            if row.get("generation", 0) != generation or float(row.get("expires") or 0) <= now:
+                continue
+            saved_hash = str(row.get("secret_hash") or "")
+            if saved_hash and secrets.compare_digest(saved_hash, digest):
+                status = row.get("status")
+                if status in ("pending", "rejected"):
+                    return status
+        return None
+
+
+def awaiting_approval(token):
+    return login_request_status(token) == "pending"
 
 
 def create_management_keys():
@@ -584,9 +880,6 @@ def default_dispatch_ids():
         now = time.time()
         return [str(row.get("id") or "") for row in _devices()
                 if row.get("id") and _active(row, now) and row.get("default_dispatch") and not row.get("read_only")]
-
-
-_UNSET = object()
 
 
 def configure(device_id, *, label=None, default_dispatch=None, dispatch_rooms=None, restrict=False, read_only=None, ttl_seconds=_UNSET):

@@ -418,7 +418,7 @@ class DeviceHTTP(unittest.TestCase):
         request = urllib.request.Request(BASE + "/enroll", headers={"Host": "192.168.1.9"})
         with urllib.request.urlopen(request, timeout=5) as response:
             html = response.read().decode("utf-8")
-        self.assertIn("连接我的主机", html)
+        self.assertIn("设备用户登录", html)
         self.assertIn("目标主机", html)
         self.assertIn("/api/devices/enroll", html)
         self.assertIn("location.replace('/')", html)
@@ -656,6 +656,123 @@ class DeviceHTTP(unittest.TestCase):
         for bad in (True, 123, "86400", -1):
             st_bad, _, _ = call("/api/devices/config", {"id": device["id"], "ttl_seconds": bad}, token=web.RT_TOKEN)
             self.assertEqual(st_bad, 400)
+
+    def test_client_initiated_device_login_replace_and_reject(self):
+        created_ids = []
+        try:
+            # 1) Create an existing device named "iPhone"
+            old_token, old_dev, _ = self.make_device("iPhone")
+            created_ids.append(old_dev["id"])
+            self.assertEqual(call("/api/rooms", token=old_token)[0], 200)
+
+            # 2) Client initiates device login request with duplicate name "iPhone"
+            st, body, _ = call("/api/devices/request-login", {"label": "iPhone"})
+            self.assertEqual(st, 202, body)
+            req = body_json(body)
+            self.assertEqual(len(req["check"]), 6)
+            self.assertTrue(req["token"].startswith("dev_"))
+
+            # Pending restore poll returns 409 waiting
+            st, body, _ = call("/api/devices/restore", {"token": req["token"]})
+            self.assertEqual(st, 409)
+            self.assertEqual(body_json(body).get("status"), "pending")
+
+            # Host lists pending requests: never exposes check code or secret_hash, includes duplicate_device hint
+            st, body, _ = call("/api/devices/pending", token=web.RT_TOKEN)
+            self.assertEqual(st, 200)
+            pending = body_json(body)["requests"]
+            row = next(r for r in pending if r["id"] == req["id"])
+            self.assertNotIn("check", row)
+            self.assertNotIn("secret_hash", row)
+            self.assertEqual(row["duplicate_device"]["id"], old_dev["id"])
+            self.assertEqual(row["suggested_label"], "iPhone (2)")
+
+            # Wrong 6-digit code fails
+            self.assertEqual(
+                call("/api/devices/pending/approve", {"id": req["id"], "check": "000000" if req["check"] != "000000" else "999999"}, token=web.RT_TOKEN)[0],
+                400,
+            )
+
+            # Approve with replace_device_id -> keeps same device ID, rotates token, invalidates old token
+            st, body, _ = call(
+                "/api/devices/pending/approve",
+                {"id": req["id"], "check": req["check"], "replace_device_id": old_dev["id"]},
+                token=web.RT_TOKEN,
+            )
+            self.assertEqual(st, 200, body)
+            approved = body_json(body)
+            self.assertTrue(approved["replaced"])
+            self.assertEqual(approved["device"]["id"], old_dev["id"])
+
+            # Restore now succeeds with Set-Cookie and new token works, while old token is dead
+            st, body, headers = call("/api/devices/restore", {"token": req["token"]})
+            self.assertEqual(st, 200, body)
+            self.assertIn("any_device=" + req["token"], headers.get("Set-Cookie", ""))
+            self.assertEqual(call("/api/rooms", token=req["token"])[0], 200)
+            self.assertEqual(call("/api/rooms", token=old_token)[0], 403)
+
+            # 3) Second client request with same name approved as new -> auto-numbered "iPhone (2)"
+            st, body, _ = call("/api/devices/request-login", {"label": "iPhone"})
+            req2 = body_json(body)
+            st, body, _ = call("/api/devices/pending/approve", {"check": req2["check"]}, token=web.RT_TOKEN)
+            self.assertEqual(st, 200, body)
+            dev2 = body_json(body)["device"]
+            created_ids.append(dev2["id"])
+            self.assertEqual(dev2["label"], "iPhone (2)")
+
+            # 4) Reject flow immediately returns 401 rejected to polling client
+            st, body, _ = call("/api/devices/request-login", {"label": "Stranger"})
+            req3 = body_json(body)
+            self.assertEqual(call("/api/devices/pending/reject", {"id": req3["id"]}, token=web.RT_TOKEN)[0], 200)
+            st, body, _ = call("/api/devices/restore", {"token": req3["token"]})
+            self.assertEqual(st, 401)
+            self.assertEqual(body_json(body).get("status"), "rejected")
+        finally:
+            for dev_id in created_ids:
+                call("/api/devices/revoke", {"id": dev_id}, token=web.RT_TOKEN)
+
+    def test_network_modes_and_unauthenticated_server_info_privacy(self):
+        from bridge import network_settings
+
+        # 1) Unauthenticated remote /api/server/info hides LAN/Tailscale URLs and version
+        st, body, _ = call("/api/server/info", headers={"Host": "100.64.0.5:8767"})
+        self.assertEqual(st, 200)
+        remote_info = body_json(body)
+        self.assertEqual(remote_info["brand"], "AnY")
+        self.assertEqual(remote_info["login_modes"], ["device", "guest"])
+        for sensitive in ("lan_url", "tailscale_url", "tailscale_serve_url", "version"):
+            self.assertNotIn(sensitive, remote_info)
+
+        # Local owner still sees full info
+        st, body, _ = call("/api/server/info")
+        self.assertEqual(st, 200)
+        local_info = body_json(body)
+        self.assertIn("version", local_info)
+        self.assertIn("network_mode", local_info)
+
+        # 2) Custom domain mode sets preferred_public_base
+        st, body, _ = call(
+            "/api/settings/network",
+            {"mode": "custom_domain", "custom_base_url": "https://any.example.com/"},
+            token=web.RT_TOKEN,
+        )
+        self.assertEqual(st, 200, body)
+        self.assertEqual(body_json(body)["network"]["preferred_public_base"], "https://any.example.com")
+
+        # Hostname privacy hint detects default laptop/desktop Tailscale hostnames
+        self.assertIsNotNone(network_settings.hostname_privacy_hint("https://laptop-hkj2jigd.tail9cd5c3.ts.net"))
+        self.assertIsNone(network_settings.hostname_privacy_hint("https://node-a.tail9cd5c3.ts.net"))
+        self.assertIsNone(network_settings.hostname_privacy_hint("https://any.example.com"))
+
+        # 3) Local-only mode blocks remote requests while allowing local host owner
+        try:
+            st, body, _ = call("/api/settings/network", {"mode": "local_only"}, token=web.RT_TOKEN)
+            self.assertEqual(st, 200, body)
+            self.assertEqual(call("/", headers={"Host": "100.64.0.5:8767"})[0], 403)
+            self.assertEqual(call("/api/devices/request-login", {"label": "Phone"}, headers={"Host": "100.64.0.5:8767"})[0], 403)
+            self.assertEqual(call("/api/settings/network", token=web.RT_TOKEN)[0], 200)
+        finally:
+            call("/api/settings/network", {"mode": "direct"}, token=web.RT_TOKEN)
 
 
 if __name__ == "__main__":

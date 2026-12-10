@@ -819,7 +819,9 @@ class AnYTerminal(App):
         self.focus_main()
         self.refresh_backend()
         self.refresh_account()
+        self._seen_pending_devices: set[str] = set()
         self.set_interval(15, self.refresh_account)
+        self.set_interval(10, self._poll_pending_devices)
         self.set_interval(1, self._tick_approval_bar)
         if self.room is None and motion_enabled(self) and splash_enabled(self):
             self.splash_active = True
@@ -1699,6 +1701,8 @@ class AnYTerminal(App):
         if index == 0:
             if command == "mode":
                 return {"discuss": "讨论模式", "work": "干活模式"}, ""
+            if command == "device":
+                return {"pending": "查看待审批设备登录请求", "approve": "输入 6 位码批准登录", "reject": "拒绝待审批请求"}, " "
             if command == "update":
                 return {"check": "检查 CLI 新版本", "install": "下载并安装 CLI 新版本"}, ""
             if command == "invite":
@@ -1770,6 +1774,14 @@ class AnYTerminal(App):
                 self.notify("用法 /connect ID cli 或 /connect ID acp。先用 /scan 查找程序。", severity="warning")
                 return
             self.submit("/api/discovery/connect", {"id": parts[0], "via": parts[1]}, draft=event.text)
+            return
+        if command == "device":
+            self.composer.set_text("")
+            self._run_device_command(argument.strip())
+            return
+        if command == "network":
+            self.composer.set_text("")
+            self._run_network_command()
             return
         if command == "update":
             sub = argument.strip().lower()
@@ -2002,6 +2014,86 @@ class AnYTerminal(App):
             if not target_path and len(files) > 3:
                 out.append(f"… 共 {len(files)} 个文件，输入 /diff {seq} <路径> 查看其余文件。", style=f"dim {MUTED_TEXT}")
             self._append_transcript(out, scroll_end=True)
+        except CliError as error:
+            self.notify(plain(error), severity="error", markup=False)
+
+    @work(group="pending-devices", exclusive=True)
+    async def _poll_pending_devices(self):
+        try:
+            res = await self.request("/api/devices/pending")
+        except CliError:
+            return
+        reqs = res.get("requests") or []
+        active_ids = {str(r.get("id") or "") for r in reqs}
+        self._seen_pending_devices &= active_ids
+        for req in reqs:
+            rid = str(req.get("id") or "")
+            if not rid or rid in self._seen_pending_devices:
+                continue
+            self._seen_pending_devices.add(rid)
+            label = plain(req.get("label") or "新设备")
+            self.notify(f"设备「{label}」正在请求登录，输入 /device approve <6位验证码> 批准或 /device pending 查看。",
+                        title="设备用户登录请求", markup=False, timeout=15)
+
+    @work(group="device-cmd")
+    async def _run_device_command(self, argument: str):
+        parts = argument.split()
+        sub = parts[0].lower() if parts else "pending"
+        try:
+            if sub in ("pending", "list", "待审批"):
+                res = await self.request("/api/devices/pending")
+                reqs = res.get("requests") or []
+                if not reqs:
+                    self.write("当前没有待审批的设备登录请求。", MUTED_TEXT)
+                    return
+                lines = ["待审批的设备用户登录请求（输入 /device approve <6位码> [--replace] 批准）："]
+                for req in reqs:
+                    dup = req.get("duplicate_device")
+                    dup_note = f"  [同名：{dup['label']}，加 --replace 可替换]" if dup else ""
+                    src = f" · {req['source']}" if req.get("source") else ""
+                    lines.append(f"  · {req['id']}  「{req['label']}」{src}{dup_note}")
+                self.write("\n".join(lines), SILVER)
+                return
+            if sub in ("approve", "批准") and len(parts) >= 2:
+                code = parts[1]
+                replace = "--replace" in parts[2:]
+                payload = {"check": code}
+                if replace:
+                    pending = await self.request("/api/devices/pending")
+                    dups = [r.get("duplicate_device") for r in (pending.get("requests") or []) if r.get("duplicate_device")]
+                    if len(dups) == 1 and dups[0].get("id"):
+                        payload["replace_device_id"] = dups[0]["id"]
+                res = await self.request("/api/devices/pending/approve", payload)
+                dev = res.get("device") or {}
+                verb = "已替换并重连设备" if res.get("replaced") else "已允许新设备登录"
+                self.write(f"{verb}：「{dev.get('label', '我的设备')}」（{dev.get('id', '')}）", MINT)
+                return
+            if sub in ("reject", "拒绝") and len(parts) >= 2:
+                await self.request("/api/devices/pending/reject", {"id": parts[1]})
+                self.write(f"已拒绝设备登录请求：{parts[1]}", SILVER)
+                return
+            self.notify("用法 /device pending | /device approve <6位验证码> [--replace] | /device reject <请求ID>", severity="warning")
+        except CliError as error:
+            self.notify(plain(error), severity="error", markup=False)
+
+    @work(group="network-cmd")
+    async def _run_network_command(self):
+        try:
+            res = await self.request("/api/settings/network")
+            lines = [
+                f"网络模式：{res.get('mode') or 'direct'}",
+                f"首选主入口：{res.get('preferred_public_base') or '（仅本机）'}",
+            ]
+            if res.get("lan_url"):
+                lines.append(f"局域网：{res['lan_url']}")
+            if res.get("tailscale_serve_url"):
+                lines.append(f"Tailscale Serve：{res['tailscale_serve_url']}")
+            elif res.get("tailscale_url"):
+                lines.append(f"Tailscale：{res['tailscale_url']}")
+            hint = res.get("hostname_hint")
+            if isinstance(hint, dict) and hint.get("message"):
+                lines.append(f"提示：{hint['message']}")
+            self.write("\n".join(lines), SILVER)
         except CliError as error:
             self.notify(plain(error), severity="error", markup=False)
 

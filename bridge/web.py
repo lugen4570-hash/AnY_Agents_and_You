@@ -11,7 +11,7 @@ from subprocess import SubprocessError
 from typing import Any, Mapping
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from . import access, acp, agent_settings, agents, common, conn_settings, connections, debate, devices, discovery, execution, extensions, install, invites, mcp, members, model_catalog, pal, projects, registry, room as R, tls
+from . import access, acp, agent_settings, agents, common, conn_settings, connections, debate, devices, discovery, execution, extensions, install, invites, mcp, members, model_catalog, network_settings, pal, projects, registry, room as R, tls
 from .common import (HERE, HOST, MAX_ANN, MAX_BODY, MAX_UPLOAD, MEET_DIR, PORT, PROJECT,
                      in_dir, kind_of)
 from .guard import USER, guard
@@ -166,16 +166,37 @@ class Handler(BaseHTTPRequestHandler):
             self.client_address[0] in ("127.0.0.1", "::1") and self._https())
 
     def _https(self):
-        return isinstance(self.connection, ssl.SSLSocket) or (self.headers.get("X-Forwarded-Proto") or "").lower() == "https"
+        return isinstance(self.connection, ssl.SSLSocket) or (
+            self.client_address[0] in ("127.0.0.1", "::1")
+            and (self.headers.get("X-Forwarded-Proto") or "").lower() == "https"
+        )
+
+    def _client_ip(self):
+        peer = str(self.client_address[0] or "")
+        if peer in ("127.0.0.1", "::1"):
+            forwarded = (self.headers.get("X-Forwarded-For") or self.headers.get("X-Real-IP") or "").strip()
+            if forwarded:
+                first = forwarded.split(",", 1)[0].strip()
+                if first:
+                    return first[:64]
+        return peer[:64]
+
+    def _network_snapshot(self):
+        return network_settings.snapshot(
+            lan_url=getattr(self.server, "lan_url", None),
+            tailscale_url=getattr(self.server, "tailscale_url", None),
+            tailscale_serve_url=getattr(self.server, "tailscale_serve_url", None),
+        )
+
+    def _remote_blocked(self):
+        return network_settings.load()["mode"] == "local_only" and not self._is_local_owner()
 
     def _default_remote_base(self):
-        serve_url = getattr(self.server, "tailscale_serve_url", None) or ""
-        ts_url = getattr(self.server, "tailscale_url", None) or ""
-        lan_url = getattr(self.server, "lan_url", None) or ""
-        for candidate in (serve_url, ts_url, lan_url):
-            if candidate.startswith("https://"):
-                return candidate
-        return lan_url or ts_url or ""
+        return network_settings.preferred_public_base(
+            lan_url=getattr(self.server, "lan_url", None),
+            tailscale_url=getattr(self.server, "tailscale_url", None),
+            tailscale_serve_url=getattr(self.server, "tailscale_serve_url", None),
+        )
 
 
     def _device_cookie_header(self, token, expires_at):
@@ -305,12 +326,40 @@ class Handler(BaseHTTPRequestHandler):
             })
         q = parse_qs(qs)
         if path == "/api/server/info":
-            return self._json(200, {"app": "AI Bridge", "brand": "AnY", "version": VERSION, "api_revision": API_REVISION,
-                                    "lan_url": getattr(self.server, "lan_url", None),
-                                    "tailscale_url": getattr(self.server, "tailscale_url", None),
-                                    "tailscale_serve_url": getattr(self.server, "tailscale_serve_url", None),
-                                    "native_members_supported": True,
-                                    "owner_devices_supported": True})
+            if self._is_local_owner() or self._from_browser():
+                net = self._network_snapshot()
+                return self._json(200, {
+                    "app": "AI Bridge",
+                    "brand": "AnY",
+                    "version": VERSION,
+                    "api_revision": API_REVISION,
+                    "lan_url": net["lan_url"],
+                    "tailscale_url": net["tailscale_url"],
+                    "tailscale_serve_url": net["tailscale_serve_url"],
+                    "preferred_public_base": net["preferred_public_base"],
+                    "network_mode": net["mode"],
+                    "custom_base_url": net["custom_base_url"],
+                    "hostname_hint": net["hostname_hint"],
+                    "native_members_supported": True,
+                    "owner_devices_supported": True,
+                    "login_modes": ["device", "guest"],
+                })
+            return self._json(200, {
+                "app": "AI Bridge",
+                "brand": "AnY",
+                "owner_devices_supported": True,
+                "login_modes": ["device", "guest"],
+            })
+        if self._remote_blocked():
+            if path.startswith("/api/"):
+                return self._json(403, {"error": "当前主机处于「仅本机」网络模式，已关闭远程访问。"})
+            blocked_html = (
+                '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+                '<title>仅本机模式 · AnY</title><body style="font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:100dvh;margin:0;padding:24px">'
+                '<main style="max-width:420px;text-align:center"><h2>此主机当前处于「仅本机」模式</h2>'
+                '<p style="color:#666">已关闭局域网和远程访问。如需从其他设备连接，请在主机电脑打开 AnY → 设置 → 网络与访问 进行切换。</p></main></body></html>'
+            )
+            return self._send(403, blocked_html.encode("utf-8"), "text/html; charset=utf-8")
         if path == "/enroll":
             return self._static("enroll.html", "text/html; charset=utf-8")
         if path == "/join":
@@ -380,7 +429,7 @@ class Handler(BaseHTTPRequestHandler):
                     row["project"] = projects.legacy_id(row["workdir"])
             return self._json(200, {"trash": rows})
         if path == "/api/devices":
-            from . import cloud_host
+            from . import cloud_account, cloud_host
             dispatch_map = R.rooms.device_dispatch_map()
             device_rows = devices.listing(getattr(self, "_device_id", ""))
             for item in device_rows:
@@ -395,12 +444,20 @@ class Handler(BaseHTTPRequestHandler):
                     item["dispatch_rooms"] = [row["id"] for row in rooms
                                               if devices.can_dispatch(item["id"], row["id"], False)]
             return self._json(200, {"account": devices.account(), "devices": device_rows, "rooms": rooms,
-                                    "workers": devices.worker_devices(), "host": devices.host_identity(), "cloud_host": cloud_host.status(),
+                                    "pending_requests": devices.pending_login_requests(),
+                                    "network": self._network_snapshot(),
+                                    "workers": devices.worker_devices(), "host": devices.host_identity(),
+                                    "cloud_host": cloud_host.status(),
+                                    "cloud_signed_in": cloud_account.is_signed_in(),
                                     "can_manage": self._can_manage_collaboration(),
                                     "dispatch_frozen": devices.dispatch_frozen()})
+        if path == "/api/devices/pending":
+            return self._json(200, {"requests": devices.pending_login_requests()})
         if path == "/api/devices/code/status":
             status = devices.code_status((q.get("id") or [""])[0])
             return self._json(200, status) if status is not None else self._json(404, {"error": "接入码不存在"})
+        if path == "/api/settings/network":
+            return self._json(200, self._network_snapshot())
         if path == "/api/invites":
             if not self._can_manage_collaboration():
                 return self._json(403, {"error": "此设备无权管理邀请"})
@@ -490,6 +547,8 @@ class Handler(BaseHTTPRequestHandler):
     # ---------- POST ----------
     def do_POST(self):
         path, _, qs = self.path.partition("?")
+        if self._remote_blocked():
+            return self._json(403, {"error": "当前主机处于「仅本机」网络模式，已关闭远程访问。"})
         if path == "/mcp":
             return self._mcp()
         if path.startswith("/api/guard/"):
@@ -567,6 +626,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(202, result)
             return self._json(200, {"ok": True, "token": result["token"], "device": result["device"]},
                               {"Set-Cookie": self._device_cookie_header(result["token"], result["device"]["expires_at"])})
+        if path == "/api/devices/request-login":
+            data = self._read_json()
+            if data is None:
+                return
+            try:
+                result = devices.request_login(
+                    label=str(data.get("label") or ""),
+                    source=self._client_ip(),
+                )
+            except devices.DeviceError as error:
+                return self._json(error.code, {"error": str(error)})
+            logger.info("Device login request %s from %s (%s)", result["id"], self._client_ip(), result["label"])
+            return self._json(202, {"ok": True, **result})
         if path == "/api/devices/restore":
             data = self._read_json()
             if data is None:
@@ -574,10 +646,13 @@ class Handler(BaseHTTPRequestHandler):
             token = str(data.get("token") or "")
             device = devices.verify(token)
             if not device:
-                if devices.awaiting_approval(token):
-                    return self._json(409, {"error": "等待已有设备确认"})
-                return self._json(401, {"error": "设备凭证无效、已过期或已撤销，请让主机生成新链接。"})
-            return self._json(200, {"ok": True}, {"Set-Cookie": self._device_cookie_header(token, device["expires_at"])})
+                req_status = devices.login_request_status(token)
+                if req_status == "pending":
+                    return self._json(409, {"error": "等待主机确认", "status": "pending"})
+                if req_status == "rejected":
+                    return self._json(401, {"error": "主机已拒绝此次登录请求", "status": "rejected"})
+                return self._json(401, {"error": "设备凭证无效、已过期或已撤销，请重新发起设备用户登录。"})
+            return self._json(200, {"ok": True, "device": device}, {"Set-Cookie": self._device_cookie_header(token, device["expires_at"])})
         if path == "/api/devices/recover":
             if not self._secure_device_channel() and not self._is_local_owner():
                 return self._json(403, {"error": "恢复设备需要通过 HTTPS 或执行电脑本机访问"})
@@ -691,10 +766,11 @@ class Handler(BaseHTTPRequestHandler):
                     "/api/devices/workers/create", "/api/devices/workers/revoke",
                     "/api/agents/guest-runner", "/api/agents/transfer", "/api/agents/accept-transfer",
                     "/api/devices/cloud/bind", "/api/devices/cloud/recover",
-                    "/api/discovery/connect", "/api/discovery/prepare", "/api/settings/connection",
+                    "/api/discovery/connect", "/api/discovery/prepare", "/api/settings/connection", "/api/settings/network",
                     "/api/contacts/key", "/api/claims/release", "/api/claims/mine"} and not self._is_host_owner():
             return self._json(403, {"error": "请在运行 AnY 的电脑上进行此操作"})
         if path in {"/api/invites", "/api/invites/revoke", "/api/guests/remove", "/api/devices/code", "/api/devices/approve",
+                    "/api/devices/pending/approve", "/api/devices/pending/reject",
                     "/api/devices/revoke", "/api/devices/pause", "/api/projects/delete", "/api/rooms/move", "/api/rooms/archive",
                     "/api/trash/restore", "/api/trash/purge"} and not self._can_manage_collaboration():
             return self._json(403, {"error": "请使用有管理权限的个人设备"})
@@ -868,20 +944,66 @@ class Handler(BaseHTTPRequestHandler):
             if not personal and not self._is_host_owner():
                 return self._json(403, {"error": "请在主机上生成受限接入码"})
             base = self._base_url(data.get("base")) or self._default_remote_base()
-            result = devices.create_code(str(data.get("label") or ""),
-                                         default_dispatch=data.get("default_dispatch") is True,
-                                         personal=personal)
+            ttl_kwargs = {"ttl_seconds": data.get("ttl_seconds")} if "ttl_seconds" in data else {}
+            try:
+                result = devices.create_code(str(data.get("label") or ""),
+                                             default_dispatch=data.get("default_dispatch") is True,
+                                             personal=personal,
+                                             **ttl_kwargs)
+            except devices.DeviceError as error:
+                return self._json(error.code, {"error": str(error)})
             return self._json(200, {"ok": True, "id": result["id"], "code": result["token"], "expires": result["expires"],
+                                    "duplicate_device": result.get("duplicate_device"),
+                                    "suggested_label": result.get("suggested_label"),
                                     "url": (base.rstrip("/") + "/enroll#code=" + quote(result["token"])) if base else ""})
         if path == "/api/devices/approve":
             if not self._can_expand_trust(data):
                 return self._json(403, {"error": "请在主机确认，或通过 HTTPS 提供审批密钥"})
+            ttl_kwargs = {"ttl_seconds": data.get("ttl_seconds")} if "ttl_seconds" in data else {}
             try:
-                device = devices.approve_code(str(data.get("id") or ""), data.get("check"))
+                device = devices.approve_code(
+                    str(data.get("id") or ""),
+                    data.get("check"),
+                    replace_device_id=str(data.get("replace_device_id") or ""),
+                    label=str(data.get("label") or ""),
+                    **ttl_kwargs,
+                )
             except devices.DeviceError as error:
                 return self._json(error.code, {"error": str(error)})
             logger.info("Personal device %s approved by %s", device["id"], getattr(self, "_device_id", "") or "local host")
             return self._json(200, {"ok": True, "device": device})
+        if path == "/api/devices/pending/approve":
+            if not self._can_expand_trust(data):
+                return self._json(403, {"error": "请在主机确认，或通过 HTTPS 提供审批密钥"})
+            ttl_kwargs = {"ttl_seconds": data.get("ttl_seconds")} if "ttl_seconds" in data else {}
+            try:
+                approved = devices.approve_login_request(
+                    data.get("check"),
+                    request_id=str(data.get("id") or ""),
+                    replace_device_id=str(data.get("replace_device_id") or ""),
+                    label=str(data.get("label") or ""),
+                    **ttl_kwargs,
+                )
+            except devices.DeviceError as error:
+                return self._json(error.code, {"error": str(error)})
+            logger.info("Pending device %s approved by %s (replaced=%s)",
+                        approved["device"]["id"], getattr(self, "_device_id", "") or "local host", approved["replaced"])
+            return self._json(200, {"ok": True, "device": approved["device"], "replaced": approved["replaced"]})
+        if path == "/api/devices/pending/reject":
+            try:
+                result = devices.reject_login_request(str(data.get("id") or ""))
+            except devices.DeviceError as error:
+                return self._json(error.code, {"error": str(error)})
+            return self._json(200, result)
+        if path == "/api/settings/network":
+            try:
+                network_settings.save(
+                    mode=data.get("mode") if "mode" in data else None,
+                    custom_base_url=data.get("custom_base_url") if "custom_base_url" in data else None,
+                )
+            except network_settings.NetworkSettingsError as error:
+                return self._json(error.code, {"error": str(error)})
+            return self._json(200, {"ok": True, "network": self._network_snapshot()})
         if path == "/api/devices/management-keys":
             return self._json(200, devices.create_management_keys())
         if path in {"/api/devices/cloud/bind", "/api/devices/cloud/recover"}:
@@ -934,10 +1056,12 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 result = devices.create_link(str(data.get("label") or ""),
                                              default_dispatch=data.get("default_dispatch") is True,
-                                             ttl_seconds=data.get("ttl_seconds", devices.DEVICE_TTL))
+                                             ttl_seconds=data.get("ttl_seconds", devices.DEVICE_TTL),
+                                             replace_device_id=str(data.get("replace_device_id") or ""))
             except devices.DeviceError as error:
                 return self._json(error.code, {"error": str(error)})
             return self._json(200, {"ok": True, "id": result["device"]["id"],
+                                    "replaced": result.get("replaced", False),
                                     "expires_at": result["device"]["expires_at"],
                                     "url": base.rstrip("/") + "/enroll#device=" + quote(result["token"])})
         if path == "/api/devices/config":
@@ -1898,13 +2022,18 @@ def main(*, headless: bool = False) -> None:
 
 
 def _serve_core(srv, url, *, headless):
-    lan_srv, lan_url = start_lan_listener()
-    ts_srv, tailscale_url = start_tailscale_listener(local_port=PORT)
-    tailscale_serve_url = (
-        ts_srv.tailscale_serve_url
-        if ts_srv is not None
-        else tls.tailscale_https_status(local_port=PORT).get("serve_url")
-    )
+    if network_settings.load()["mode"] == "local_only":
+        lan_srv, lan_url = None, None
+        ts_srv, tailscale_url = None, None
+        tailscale_serve_url = None
+    else:
+        lan_srv, lan_url = start_lan_listener()
+        ts_srv, tailscale_url = start_tailscale_listener(local_port=PORT)
+        tailscale_serve_url = (
+            ts_srv.tailscale_serve_url
+            if ts_srv is not None
+            else tls.tailscale_https_status(local_port=PORT).get("serve_url")
+        )
     for extra in (srv, lan_srv, ts_srv):
         if extra is not None:
             extra.lan_url = lan_url

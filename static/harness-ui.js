@@ -62,7 +62,8 @@
       'composer.busy': '运行中锁定',
       'settings.title': '设置',
       'settings.general': '通用',
-      'settings.personal': '个人设置',
+      'settings.personal': '我的设备',
+      'settings.network': '网络与访问',
       'settings.cloud': '账号与同步',
       'settings.agents': 'Agent 与连接',
       'settings.extensions': '扩展',
@@ -165,7 +166,8 @@
       'composer.busy': 'Locked while busy',
       'settings.title': 'Settings',
       'settings.general': 'General',
-      'settings.personal': 'Personal',
+      'settings.personal': 'My Devices',
+      'settings.network': 'Network & Access',
       'settings.cloud': 'Account & Sync',
       'settings.agents': 'Agents & Connections',
       'settings.extensions': 'Extensions',
@@ -2276,6 +2278,7 @@
     const tabs = [
       ['general', t('settings.general')],
       ['personal', t('settings.personal')],
+      ['network', t('settings.network')],
       ['cloud', t('settings.cloud')],
       ['agents', t('settings.agents')],
       ['extensions', t('settings.extensions')],
@@ -2330,7 +2333,8 @@
     return '<div class="ext-toolbar"><p class="hint" style="margin:0">一键扫描并配置本机桌面端、CLI 端或自定义 Harness。</p>'
       + '<div class="ext-actions"><button type="button" id="settingsOpenHeartbeat">连接与心跳</button><button type="button" class="pri" id="settingsAddAgent">＋ 扫描与接入 Harness</button></div></div>'
       + '<div class="ext-list">' + (rows(active) || '<p class="hint">尚未接入 Agent。</p>') + '</div>'
-      + (presets.length ? '<details class="connection-advanced"><summary>其他预置 Agent（' + presets.length + '）</summary><div class="ext-list">' + rows(presets) + '</div></details>' : '');
+      + (presets.length ? '<details class="connection-advanced"><summary>其他预置 Agent（' + presets.length + '）</summary><div class="ext-list">' + rows(presets) + '</div></details>' : '')
+      + (typeof isLocalWorkspace === 'function' && isLocalWorkspace() ? '<details class="connection-advanced" id="settingsWorkerDetails"><summary>执行设备（挂载远端 Agent）</summary><p class="hint">本机执行 ID：<code id="connHostIdentity">读取中…</code></p><div id="connWorkerDevices"><p class="hint">展开后加载执行设备…</p></div></details>' : '');
   }
 
   function renderExtensionsContent(data, errorMsg) {
@@ -2472,13 +2476,27 @@
         },
       });
       const listEl = document.getElementById('personalDeviceList');
+      const pendingEl = document.getElementById('personalPendingRequests');
       if (listEl && typeof fetch === 'function') {
+        const paintPersonal = data => {
+          if (typeof renderPendingLoginRequests === 'function' && pendingEl && pendingEl.isConnected) {
+            renderPendingLoginRequests(pendingEl, data.pending_requests || [], {
+              onChanged: async () => {
+                personalDevicesCache = null;
+                personalDevicesCacheAt = 0;
+                if (typeof refreshContacts === 'function') await refreshContacts();
+                await loadPersonalDevices(true);
+              },
+            });
+          }
+          if (typeof renderOwnerDevicesList === 'function' && listEl.isConnected) {
+            renderOwnerDevicesList(listEl, data.devices || [], data.rooms || [], personalDeviceHandlers());
+          }
+        };
         const loadPersonalDevices = async (force) => {
           try {
-            if (!force && personalDevicesCache && Date.now() - personalDevicesCacheAt < 120000) {
-              if (typeof renderOwnerDevicesList === 'function' && listEl.isConnected) {
-                renderOwnerDevicesList(listEl, personalDevicesCache.devices || [], personalDevicesCache.rooms || [], personalDeviceHandlers());
-              }
+            if (!force && personalDevicesCache && Date.now() - personalDevicesCacheAt < 15000) {
+              paintPersonal(personalDevicesCache);
               return;
             }
             const response = await fetch('/api/devices', { cache: 'no-store' });
@@ -2487,17 +2505,145 @@
             if (!response.ok) throw Error((data && data.error) || '读取设备失败');
             personalDevicesCache = data;
             personalDevicesCacheAt = Date.now();
-            if (typeof renderOwnerDevicesList === 'function') {
-              renderOwnerDevicesList(listEl, data.devices || [], data.rooms || [], personalDeviceHandlers());
-            }
+            paintPersonal(data);
           } catch (error) {
             if (listEl.isConnected) listEl.innerHTML = '<p class="ext-error" role="alert">' + esc(error.message || '读取设备失败') + '</p>';
           }
         };
-        loadPersonalDevices();
+        loadPersonalDevices(true);
+      }
+    } else if (tab === 'network') {
+      const mount = document.getElementById('settingsNetworkMount');
+      if (mount && typeof fetch === 'function') {
+        const local = isLocalWorkspace();
+        const renderNetwork = net => {
+          const modes = Array.isArray(net.modes) ? net.modes : [];
+          const curMode = net.mode || 'direct';
+          const customUrl = net.custom_base_url || '';
+          const preferred = net.preferred_public_base || '';
+          const detected = [
+            net.tailscale_serve_url ? 'Tailscale Serve HTTPS：<code>' + esc(net.tailscale_serve_url) + '</code>' : '',
+            net.tailscale_url ? 'Tailscale 直连：<code>' + esc(net.tailscale_url) + '</code>' : '',
+            net.lan_url ? '局域网地址：<code>' + esc(net.lan_url) + '</code>' : '',
+          ].filter(Boolean);
+          mount.innerHTML = '<div class="settings-group"><h4>远程接入模式</h4>'
+            + '<p class="hint">决定其他设备如何访问这台主机，并统一所有二维码、邀请链接与 CLI 的默认主入口。</p>'
+            + (local ? '' : '<p class="hint connection-base-warning">切换网络模式请在运行 AnY 的电脑上进行。</p>')
+            + '<div class="network-modes">'
+            + modes.map(m => '<label class="network-mode-card' + (curMode === m.id ? ' is-active' : '') + (m.available ? '' : ' is-disabled') + '">'
+              + '<input type="radio" name="networkMode" value="' + esc(m.id) + '"' + (curMode === m.id ? ' checked' : '') + (local && m.available ? '' : ' disabled') + '>'
+              + '<span><b>' + esc(m.label) + '</b><small>' + esc(m.desc) + '</small></span></label>').join('')
+            + '</div>'
+            + '<div id="networkCustomUrlRow" class="network-custom-row"' + (curMode === 'custom_domain' ? '' : ' hidden') + '>'
+            + '<label>自定义对外访问根地址<input id="networkCustomUrl" type="url" placeholder="https://any.example.com" value="' + esc(customUrl) + '"' + (local ? '' : ' disabled') + '></label>'
+            + '<p class="hint">支持 Nginx / Caddy / Cloudflare Tunnel / frp 等反代。填写后，所有配对二维码和游客邀请链接都会固定使用这个域名，不会暴露设备名和内网 IP。</p>'
+            + '</div>'
+            + (local ? '<div class="btns" style="justify-content:flex-start;margin-top:12px"><button type="button" class="pri" id="networkSaveBtn">保存网络设置</button></div>' : '')
+            + '<p id="networkStatusMsg" class="hint" role="status"></p>'
+            + '<p id="networkErrorMsg" class="ext-error" role="alert"></p>'
+            + '</div>'
+            + '<div class="settings-group"><h4>当前生效主入口</h4>'
+            + '<p class="hint">' + (preferred ? '当前统一对外主入口：<code>' + esc(preferred) + '</code>' : (curMode === 'local_only' ? '已开启「仅本机」模式，外部设备无法访问此主机。' : '当前未检测到可用远程地址（仅本机 127.0.0.1 可访问）。')) + '</p>'
+            + (detected.length ? '<div class="network-detected">' + detected.map(line => '<p class="hint">' + line + '</p>').join('') + '</div>' : '')
+            + (net.hostname_hint ? '<p class="hint network-privacy-tip">隐私提示：' + esc(net.hostname_hint.message) + '</p>' : '')
+            + '<p class="hint">未登录外部访问者仅能看到登录页，无法通过接口获取上述内网 IP 或主机地址。</p>'
+            + '</div>';
+          mount.querySelectorAll('input[name="networkMode"]').forEach(radio => {
+            radio.onchange = () => {
+              mount.querySelectorAll('.network-mode-card').forEach(card => card.classList.toggle('is-active', card.querySelector('input')?.checked));
+              const customRow = document.getElementById('networkCustomUrlRow');
+              if (customRow) customRow.hidden = radio.value !== 'custom_domain';
+            };
+          });
+          const saveBtn = document.getElementById('networkSaveBtn');
+          if (saveBtn) saveBtn.onclick = async () => {
+            const picked = mount.querySelector('input[name="networkMode"]:checked')?.value || 'direct';
+            const customVal = (document.getElementById('networkCustomUrl')?.value || '').trim();
+            const errEl = document.getElementById('networkErrorMsg');
+            const stEl = document.getElementById('networkStatusMsg');
+            if (errEl) errEl.textContent = '';
+            if (stEl) stEl.textContent = '';
+            saveBtn.disabled = true;
+            const [ok, res] = await post('/api/settings/network', { mode: picked, custom_base_url: customVal });
+            saveBtn.disabled = false;
+            if (!ok) {
+              if (errEl) errEl.textContent = (res && res.error) || '保存失败';
+              return;
+            }
+            renderNetwork(res.network || net);
+            const nextSt = document.getElementById('networkStatusMsg');
+            if (nextSt) nextSt.textContent = picked === 'local_only'
+              ? '已切换为「仅本机」模式，远程访问已立即关闭。'
+              : '网络设置已保存，新生成的二维码与邀请链接将统一使用当前主入口。';
+          };
+        };
+        fetch('/api/settings/network', { cache: 'no-store' })
+          .then(r => r.json().then(d => ({ ok: r.ok, d })))
+          .then(({ ok, d }) => {
+            if (!mount.isConnected) return;
+            if (!ok) throw Error((d && d.error) || '读取网络设置失败');
+            renderNetwork(d);
+          })
+          .catch(err => {
+            if (mount.isConnected) mount.innerHTML = '<p class="ext-error" role="alert">' + esc(err.message || '读取网络设置失败') + '</p>';
+          });
       }
     } else if (tab === 'cloud') {
-      root.anyCloudAccount?.mount(body);
+      const cloudMount = document.getElementById('settingsCloudMount');
+      if (cloudMount) root.anyCloudAccount?.mount(cloudMount);
+      const recMount = document.getElementById('settingsRecoveryMount');
+      if (recMount && isLocalWorkspace() && typeof fetch === 'function') {
+        fetch('/api/devices', { cache: 'no-store' })
+          .then(r => r.json().then(d => ({ ok: r.ok, d })))
+          .then(({ ok, d }) => {
+            if (!ok || !recMount.isConnected) return;
+            const showCloudHost = Boolean(d.cloud_signed_in || (d.cloud_host && d.cloud_host.linked));
+            recMount.innerHTML = '<details class="settings-recovery-details"><summary>紧急恢复与审批密钥（高级）</summary>'
+              + '<p class="hint">日常手机清历史或换浏览器重连不需要密钥，直接通过 6 位验证码即可。仅当你丢失所有已授权设备、且不在主机旁需要远程一键撤销所有旧设备并冻结派活时，才会用到紧急恢复密钥。</p>'
+              + '<div class="btns" style="justify-content:flex-start"><button type="button" id="connDeviceManagementKeys">生成恢复与审批密钥</button></div>'
+              + '<div id="connDeviceKeys"></div>'
+              + (showCloudHost
+                ? '<details class="connection-advanced" style="margin-top:14px"><summary>云账号跨主机登记与恢复</summary>'
+                  + '<p class="hint">仅适用于同一 AnY 云账号下多台主机的集中应急冻结与恢复。</p>'
+                  + '<p id="connCloudHostStatus" role="status"></p>'
+                  + '<label>已有主机的审批密钥<input type="password" id="connCloudHostApproval" autocomplete="off"></label>'
+                  + '<button type="button" id="connCloudHostBind">登记此主机</button>'
+                  + '<label>旧云端恢复密钥<input type="password" id="connCloudHostRecovery" autocomplete="off"></label>'
+                  + '<label>原账号邮箱（设备名额已用完时填写）<input type="email" id="connCloudHostEmail"></label>'
+                  + '<label>邮箱验证码<input id="connCloudHostEmailCode" inputmode="numeric"></label>'
+                  + '<button type="button" id="connCloudHostSendCode">发送恢复验证码</button>'
+                  + '<label>新恢复密钥<input id="connCloudHostNewRecovery" readonly></label>'
+                  + '<label>新审批密钥<input id="connCloudHostNewApproval" readonly></label>'
+                  + '<div class="btns"><button type="button" id="connCloudHostGenerate">生成新密钥</button><button type="button" id="connCloudHostRecover">执行云账号恢复</button></div></details>'
+                : '')
+              + '<p id="settingsRecoveryErr" class="ext-error" role="alert"></p>'
+              + '</details>';
+            const createKeys = document.getElementById('connDeviceManagementKeys');
+            if (createKeys) createKeys.onclick = async () => {
+              if (!await notifyConfirm('生成新密钥会使旧恢复密钥和审批密钥失效。请妥善单独保存新密钥。', { title: '生成管理密钥' })) return;
+              const [kOk, keys] = await post('/api/devices/management-keys', {});
+              if (!kOk) {
+                const err = document.getElementById('settingsRecoveryErr');
+                if (err) err.textContent = (keys && keys.error) || '生成失败';
+                return;
+              }
+              const box = document.getElementById('connDeviceKeys');
+              if (!box) return;
+              box.innerHTML = '<label>恢复密钥（仅显示一次）<input readonly></label><label>远程审批密钥（仅显示一次）<input readonly></label>';
+              const inputs = box.querySelectorAll('input');
+              inputs[0].value = keys.recovery;
+              inputs[1].value = keys.approval;
+            };
+            if (showCloudHost && typeof bindCloudHostControls === 'function') {
+              const fakeW = { seq: 0 };
+              const origCurrent = typeof wizardCurrent === 'function' ? wizardCurrent : null;
+              const origErr = typeof wizardError === 'function' ? wizardError : null;
+              bindCloudHostControls(fakeW, d.cloud_host);
+              void origCurrent; void origErr;
+            }
+          })
+          .catch(() => {});
+      }
     } else if (tab === 'agents') {
       const pushSettingsAgentsBack = () => {
         if (typeof pushModalBack === 'function') pushModalBack(() => openAppSettings('agents'));
@@ -2509,6 +2655,22 @@
       body.querySelectorAll('[data-settings-agent]').forEach(btn => {
         btn.onclick = () => { if (typeof openAgentSettings === 'function') { pushSettingsAgentsBack(); openAgentSettings(btn.dataset.settingsAgent); } };
       });
+      const workerDetails = document.getElementById('settingsWorkerDetails');
+      if (workerDetails && typeof fetch === 'function') {
+        let workersLoaded = false;
+        workerDetails.addEventListener('toggle', async () => {
+          if (!workerDetails.open || workersLoaded) return;
+          workersLoaded = true;
+          try {
+            const r = await fetch('/api/devices', { cache: 'no-store' });
+            const d = await r.json();
+            if (!r.ok || !workerDetails.isConnected) return;
+            const hostEl = document.getElementById('connHostIdentity');
+            if (hostEl && d.host?.device_id) hostEl.textContent = d.host.device_id;
+            if (typeof renderWorkerDevices === 'function') renderWorkerDevices({ seq: 0 }, d.workers || []);
+          } catch (e) {}
+        });
+      }
     } else if (tab === 'extensions') {
       const loadAndPaint = async (refresh) => {
         body.innerHTML = '<p class="hint">正在扫描扩展…</p>';
@@ -2629,6 +2791,7 @@
     const headings = {
       general: t('settings.general'),
       personal: t('settings.personal'),
+      network: t('settings.network'),
       cloud: t('settings.cloud'),
       agents: t('settings.agents'),
       extensions: t('settings.extensions'),
@@ -2636,7 +2799,9 @@
       about: t('settings.about'),
     };
     const bodyHtml = settingsTab === 'general' ? renderGeneralTab()
-      : settingsTab === 'personal' ? '<div class="settings-group"><div class="ext-toolbar"><div><h4>本机直连设备（局域网 / Tailscale）</h4><p class="hint" style="margin:0">让手机、平板或另一台电脑直接访问这台主机的工作区并配置派活权限（与「账号与同步」中的云账号偏好同步设备相互独立）。</p></div><div class="ext-actions"><button type="button" class="pri" id="settingsPersonalDevices">＋ 接入新设备</button></div></div><div id="personalDeviceList"><p class="hint">正在读取已连接设备…</p></div></div>'
+      : settingsTab === 'personal' ? '<div id="personalPendingRequests" hidden></div><div class="settings-group"><div class="ext-toolbar"><div><h4>已连接这台主机的设备</h4><p class="hint" style="margin:0">手机、平板或远程电脑打开主机地址后，通过 6 位验证码或二维码即可直接访问这台主机。</p></div><div class="ext-actions"><button type="button" class="pri" id="settingsPersonalDevices">＋ 添加或审批设备</button></div></div><div id="personalDeviceList"><p class="hint">正在读取已连接设备…</p></div></div>'
+      : settingsTab === 'network' ? '<div id="settingsNetworkMount"><p class="hint">正在读取网络与访问配置…</p></div>'
+      : settingsTab === 'cloud' ? '<div id="settingsCloudMount"><p class="hint">正在加载云账号…</p></div><div id="settingsRecoveryMount" class="settings-group"></div>'
       : settingsTab === 'agents' ? renderAgentsTab()
       : settingsTab === 'about' ? renderAboutTab()
       : '<p class="hint">正在加载…</p>';
@@ -2998,6 +3163,49 @@
 
   const openSettingsBtn = document.getElementById('openSettingsBtn');
   if (openSettingsBtn) openSettingsBtn.onclick = () => openAppSettings('general');
+
+  // Lightweight host notification banner when a remote device requests login
+  let dismissedPendingIds = new Set();
+  async function pollPendingDeviceBanner() {
+    const banner = document.getElementById('devicePendingBanner');
+    if (!banner || typeof fetch !== 'function') return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    if (typeof agCat !== 'undefined' && agCat && agCat.manage_collaboration === false && agCat.local_workspace === false) return;
+    try {
+      const r = await fetch('/api/devices/pending', { cache: 'no-store' });
+      if (!r.ok) return;
+      const d = await r.json();
+      const reqs = Array.isArray(d.requests) ? d.requests : [];
+      const activeIds = new Set(reqs.map(x => x.id));
+      dismissedPendingIds.forEach(id => { if (!activeIds.has(id)) dismissedPendingIds.delete(id); });
+      const visible = reqs.filter(x => !dismissedPendingIds.has(x.id));
+      if (!visible.length) {
+        banner.hidden = true;
+        banner.innerHTML = '';
+        return;
+      }
+      const first = visible[0];
+      const extra = visible.length > 1 ? ' 等 ' + visible.length + ' 台设备' : '';
+      banner.hidden = false;
+      banner.innerHTML = '<span>设备「' + esc(first.label) + '」' + esc(extra) + '正在请求设备用户登录</span>'
+        + '<span class="device-pending-actions"><button type="button" class="pri" id="devicePendingOpen">去输入 6 位码批准</button>'
+        + '<button type="button" id="devicePendingDismiss">稍后</button></span>';
+      const openBtn = document.getElementById('devicePendingOpen');
+      if (openBtn) openBtn.onclick = () => {
+        if (typeof startConnectionWizard === 'function') startConnectionWizard('', 'mydevice');
+        else openAppSettings('personal');
+      };
+      const dismissBtn = document.getElementById('devicePendingDismiss');
+      if (dismissBtn) dismissBtn.onclick = () => {
+        visible.forEach(x => dismissedPendingIds.add(x.id));
+        banner.hidden = true;
+      };
+    } catch (e) {}
+  }
+  if (typeof document !== 'undefined' && document.getElementById('devicePendingBanner') && typeof setInterval === 'function') {
+    setTimeout(pollPendingDeviceBanner, 2500);
+    setInterval(pollPendingDeviceBanner, 6000);
+  }
 
   const sideTabs = document.getElementById('sideTabs');
   if (sideTabs) {

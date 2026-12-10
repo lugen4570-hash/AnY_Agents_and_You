@@ -3675,3 +3675,86 @@ html[data-theme="dark"] .harness-badge.is-warn {
     max-height: none;
   }
 }
+
+
+/* === Device User Login, Pending Approval & Network Mode UI === */
+.device-pending-banner{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;
+  padding:10px 18px;font-size:13px;
+  background:color-mix(in srgb,var(--accent,#24577a) 11%,var(--paper,#fff));
+  border-bottom:1px solid var(--line);color:var(--fg);
+}
+.device-pending-banner[hidden]{display:none}
+.device-pending-actions{display:flex;align-items:center;gap:8px}
+.device-pending-actions button{padding:5px 12px;font-size:12px;border-radius:8px}
+
+.pending-login-section{
+  margin:0 0 18px;padding:14px 16px;border-radius:12px;
+  background:color-mix(in srgb,var(--accent,#24577a) 8%,var(--soft,#f2f0eb));
+  border:1px solid color-mix(in srgb,var(--accent,#24577a) 28%,var(--line));
+}
+.pending-login-section h4{margin:0 0 4px;font-size:14px}
+.pending-login-card{
+  margin-top:10px;padding:12px;border-radius:10px;
+  background:var(--paper,#fff);border:1px solid var(--line);
+}
+.pending-login-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.pending-login-head small{color:var(--mut);font-size:12px}
+.pending-dup-choices{
+  display:flex;flex-direction:column;gap:6px;margin:8px 0 10px;padding:10px 12px;
+  border-radius:8px;background:var(--soft,#f2f0eb);border:1px solid var(--line);font-size:12px;
+}
+.pending-dup-choices label{display:flex;align-items:flex-start;gap:8px;margin:0;cursor:pointer}
+.pending-dup-choices input{width:auto;margin:2px 0 0}
+.pending-login-form{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.pending-login-form input{flex:1;min-width:130px;margin:0}
+.pending-login-err{margin:6px 0 0;font-size:12px}
+.pending-login-err:empty{display:none}
+
+.device-add-card{
+  padding:14px 16px;border-radius:12px;
+  background:var(--soft,#f2f0eb);border:1px solid var(--line);margin:12px 0;
+}
+.device-add-card h4{margin:0 0 8px;font-size:14px}
+.device-dup-hint{
+  margin:4px 0 10px!important;padding:8px 10px;border-radius:8px;
+  background:color-mix(in srgb,#c08d1e 12%,var(--paper,#fff));
+  border:1px solid color-mix(in srgb,#c08d1e 35%,var(--line));
+  color:var(--fg)!important;font-size:12px;
+}
+.device-dup-hint[hidden]{display:none}
+.device-settings-links{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;
+  margin-top:16px;padding-top:12px;border-top:1px solid var(--line);
+}
+.device-settings-links .link-btn{
+  border:0;background:transparent;padding:4px 0;font-size:12px;color:var(--mut);cursor:pointer;
+}
+.device-settings-links .link-btn:hover{color:var(--fg);text-decoration:underline}
+
+.network-modes{display:flex;flex-direction:column;gap:8px;margin:10px 0}
+.network-mode-card{
+  display:flex;align-items:flex-start;gap:10px;padding:12px 14px;border-radius:11px;
+  border:1px solid var(--line);background:var(--paper,#fff);cursor:pointer;margin:0;
+}
+.network-mode-card.is-active{
+  border-color:var(--accent,#24577a);
+  background:color-mix(in srgb,var(--accent,#24577a) 6%,var(--paper,#fff));
+}
+.network-mode-card.is-disabled{opacity:.58;cursor:not-allowed}
+.network-mode-card input{width:auto;margin:3px 0 0}
+.network-mode-card b{display:block;font-size:13px}
+.network-mode-card small{display:block;color:var(--mut);font-size:12px;margin-top:2px;line-height:1.5}
+.network-custom-row{margin-top:10px}
+.network-custom-row[hidden]{display:none}
+.network-detected p{margin:4px 0}
+.network-privacy-tip{
+  padding:10px 12px;border-radius:9px;
+  background:color-mix(in srgb,#c08d1e 10%,var(--soft,#f2f0eb));
+  border:1px solid color-mix(in srgb,#c08d1e 30%,var(--line));
+}
+.settings-recovery-details{
+  margin-top:8px;padding:12px 14px;border-radius:11px;
+  border:1px solid var(--line);background:var(--soft,#f2f0eb);
+}
+.settings-recovery-details summary{cursor:pointer;font-weight:600;font-size:13px}

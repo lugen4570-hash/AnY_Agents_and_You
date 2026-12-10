@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>连接我的主机 · AnY</title>
+<title>设备用户登录 · AnY</title>
 <link rel="icon" href="/static/logo-collaboration.svg"><link rel="apple-touch-icon" href="/static/icon-192.png?v=any-1">
 <meta name="theme-color" content="#f0f4f8" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#070a0f" media="(prefers-color-scheme: dark)">
@@ -20,8 +20,8 @@ button:disabled{opacity:.5;cursor:not-allowed}#error{color:var(--err);min-height
 </style>
 <main>
   <img src="/static/logo-collaboration.svg" width="42" height="42" alt="AnY">
-  <h1>连接我的主机</h1>
-  <p>把这台设备连接到你的 AnY 主机。添加个人设备时，需要在主机上确认验证码。</p>
+  <h1>设备用户登录</h1>
+  <p>把这台设备连接到你的 AnY 主机。确认个人设备时，需在主机端输入验证码。</p>
   <p id="address" class="hint"></p>
   <div id="name-field"><label for="name">设备名称</label>
   <input id="name" maxlength="40" autocomplete="off"></div>
@@ -31,7 +31,7 @@ button:disabled{opacity:.5;cursor:not-allowed}#error{color:var(--err);min-height
   <button id="enter" hidden>直接进入 AnY</button>
   <p id="pair-check" role="status" hidden></p>
   <p id="error" role="alert"></p>
-  <a id="recovery-link" href="/enroll?recover=1">丢失了已确认的设备？</a>
+  <a id="recovery-link" href="/">返回登录页（6 位验证码重连）</a>
 </main>
 <script>
 const params = new URLSearchParams(location.hash.slice(1));
@@ -64,7 +64,7 @@ if (recovering) {
   el('address').textContent = '恢复会撤销这台主机的所有旧配对设备并暂停远程派活。';
 } else if (!code && !deviceLink) {
   el('join').disabled = true;
-  el('error').textContent = '接入码无效，请让主机重新生成。';
+  el('error').textContent = '未检测到配对链接；如需直接连接主机，请返回登录页点击「请求连接此主机」。';
 }
 history.replaceState(null, '', location.pathname + location.search);
 
@@ -124,7 +124,8 @@ el('join').onclick = async () => {
     if (result.pending) {
       const notice = el('pair-check');
       notice.hidden = false;
-      notice.textContent = '请在主机上输入此验证码　' + result.check;
+      const formatted = String(result.check || '').length === 6 ? result.check.slice(0, 3) + ' ' + result.check.slice(3) : result.check;
+      notice.textContent = '请在主机上输入此验证码　' + formatted;
       while (Date.now() < result.expires * 1000) {
         await new Promise(resolve => setTimeout(resolve, 2000));
         let status;

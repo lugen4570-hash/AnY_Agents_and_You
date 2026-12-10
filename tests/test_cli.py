@@ -714,6 +714,79 @@ class CojamCliTest(unittest.TestCase):
         self.assertEqual(grouped["cli"][1]["label"], "Qoder CLI")
         self.assertEqual(grouped["cli"][0]["status"], "已验证")
 
+    def test_cli_remote_connect_host_approval_network_and_guest_join(self):
+        from contextlib import redirect_stdout
+        import io
+        import time
+        from bridge import cli as cli_mod, cli_remote, devices
+
+        cli_home = tempfile.mkdtemp(prefix="any_cli_remote_")
+        prev_home = os.environ.get("ANY_CLI_HOME")
+        os.environ["ANY_CLI_HOME"] = cli_home
+        base = f"http://127.0.0.1:{self.port}"
+        try:
+            # 1) Network CLI commands
+            out = io.StringIO()
+            with redirect_stdout(out):
+                code = cli_mod.main(["--port", str(self.port), "network", "set-url", "https://any.example.com", "--json"])
+            self.assertEqual(code, 0)
+            self.assertEqual(json.loads(out.getvalue())["preferred_public_base"], "https://any.example.com")
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(cli_mod.main(["--port", str(self.port), "network", "mode", "direct", "--json"]), 0)
+
+            # 2) Client-initiated login approved via `any device approve <6-digit>` + `any connect`
+            def approve_soon():
+                deadline = time.time() + 5
+                while time.time() < deadline:
+                    rows = devices._login_requests()
+                    pending = [r for r in rows if r.get("status") == "pending" and r.get("label") == "RemoteCLI"]
+                    if pending:
+                        with redirect_stdout(io.StringIO()):
+                            cli_mod.main(["--port", str(self.port), "device", "approve", pending[0]["check"]])
+                        return
+                    time.sleep(0.05)
+
+            approver = threading.Thread(target=approve_soon, daemon=True)
+            approver.start()
+            res = cli_remote.connect_host(base, alias="home", label="RemoteCLI", poll_interval=0.05, max_wait=5)
+            approver.join(5)
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["alias"], "home")
+
+            # 3) Remote CLI commands via --host and `any use`
+            out = io.StringIO()
+            with redirect_stdout(out):
+                code = cli_mod.main(["rooms", "--host", "home"])
+            self.assertEqual(code, 0)
+            self.assertIn("rooms", json.loads(out.getvalue()))
+
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(cli_mod.main(["use", "home"]), 0)
+            self.assertEqual(cli_remote.list_hosts()["default"], "home")
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(cli_mod.main(["use", "local"]), 0)
+            self.assertEqual(cli_remote.list_hosts()["default"], "local")
+
+            # 4) Guest join / rooms / leave via CLI
+            client = LocalClient(self.port)
+            created = client.call("/api/rooms/new", {"title": "CLI游客测试", "workdir": DATA.name})
+            inv = client.call("/api/invites", {"room": created["id"], "base": base, "permissions": {"read": True, "post": True, "trigger": False}})
+            joined = cli_remote.join_guest(inv["url"], name="小客")
+            self.assertTrue(joined["ok"])
+            self.assertEqual(joined["room"], created["id"])
+            out = io.StringIO()
+            with redirect_stdout(out):
+                code = cli_mod.main(["guest", "rooms"])
+            self.assertEqual(code, 0)
+            self.assertTrue(any(r["id"] == created["id"] for r in json.loads(out.getvalue())["rooms"]))
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(cli_mod.main(["leave"]), 0)
+        finally:
+            if prev_home is None:
+                os.environ.pop("ANY_CLI_HOME", None)
+            else:
+                os.environ["ANY_CLI_HOME"] = prev_home
+
 
 if __name__ == "__main__":
     unittest.main()
