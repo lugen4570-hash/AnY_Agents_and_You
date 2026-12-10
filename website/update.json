@@ -17,10 +17,12 @@
     "size": 15672567
   },
   "bundle": {
-    "version": "2.8.65",
+    "version": "2.8.66",
     "api_revision": 3,
     "runtime_abi": 1,
-    "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-App-2.8.65.zip",
-    "notes": "新增轻量增量热更新通道（AnY-App 业务包随运行时 ABI 自动校验、异常自动回滚）；修复弹窗单选框与复选框宽度拉伸问题。"
+    "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-App-2.8.66.zip",
+    "sha256": "979680765e5483f26d9204db90081b4b734a8877e9001f813f98e3d24ed0c77b",
+    "size": 1144037,
+    "notes": "新增桌面端交互式引导中心（设置内支持一键导览与分步指引）及 CLI 独立文档联动；延续轻量增量热更新通道与弹窗控件修复。"
   }
 }
