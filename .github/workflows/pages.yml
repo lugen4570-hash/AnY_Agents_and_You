@@ -37,6 +37,9 @@ jobs:
       windows_version: ${{ steps.assemble.outputs.windows_version }}
       windows_setup_sha: ${{ steps.assemble.outputs.windows_setup_sha }}
       windows_portable_sha: ${{ steps.assemble.outputs.windows_portable_sha }}
+      bundle_version: ${{ steps.assemble.outputs.bundle_version }}
+      bundle_sha: ${{ steps.assemble.outputs.bundle_sha }}
+      bundle_size: ${{ steps.assemble.outputs.bundle_size }}
       cli_version: ${{ steps.assemble.outputs.cli_version }}
       cli_commit: ${{ steps.assemble.outputs.cli_commit }}
       cli_sha: ${{ steps.assemble.outputs.cli_sha }}
@@ -48,7 +51,8 @@ jobs:
         run: |
           $manifest = Get-Content website/update.json -Raw | ConvertFrom-Json
           $source = (Select-String '^VERSION = "(.*)"' bridge/version.py).Matches[0].Groups[1].Value
-          "ready=$($manifest.version -eq $source)".ToLowerInvariant() >> $env:GITHUB_OUTPUT
+          $bundleVer = if ($manifest.bundle -and $manifest.bundle.version) { [string]$manifest.bundle.version } else { "" }
+          "ready=$(($manifest.version -eq $source) -or ($bundleVer -eq $source))".ToLowerInvariant() >> $env:GITHUB_OUTPUT
       - uses: actions/setup-python@v5
         if: steps.version.outputs.ready == 'true'
         with:
@@ -123,6 +127,58 @@ jobs:
           if ($checksumMap[$windowsTag]["AnY-Portable-$version.exe"] -ne $portableHash) {
             throw "Portable executable does not match SHA256SUMS-$version.txt"
           }
+          $portableSize = (Get-Item $portable).Length
+
+          $sourceVersion = (Select-String '^VERSION = "(.*)"' bridge/version.py).Matches[0].Groups[1].Value
+          $sourceAbi = [int](Select-String '^RUNTIME_ABI = (\d+)' bridge/version.py).Matches[0].Groups[1].Value
+          $sourceApiRev = [int](Select-String '^API_REVISION = (\d+)' bridge/version.py).Matches[0].Groups[1].Value
+          $bundleVer = if ($manifest.bundle -and $manifest.bundle.version) { [string]$manifest.bundle.version } else { $sourceVersion }
+          if ($bundleVer -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid bundle version: $bundleVer" }
+          $bundleRef = "HEAD"
+          if ($bundleVer -ne $sourceVersion) {
+            if (git ls-remote --tags origin "v$bundleVer-bundle") {
+              git fetch --no-tags --depth=1 origin tag "v$bundleVer-bundle"
+              $bundleRef = "refs/tags/v$bundleVer-bundle"
+            } elseif (git ls-remote --tags origin "v$bundleVer") {
+              git fetch --no-tags --depth=1 origin tag "v$bundleVer"
+              $bundleRef = "refs/tags/v$bundleVer"
+            } else {
+              throw "Cannot resolve bundle source ref for version $bundleVer"
+            }
+          }
+          python packaging/build_app_bundle.py --output-dir _site/downloads --source-ref $bundleRef
+          if ($LASTEXITCODE -ne 0) { throw "Failed to build AnY-App-$bundleVer.zip" }
+          $bundleFile = "_site/downloads/AnY-App-$bundleVer.zip"
+          $bundleHash = (Get-FileHash $bundleFile -Algorithm SHA256).Hash.ToLowerInvariant()
+          $bundleSize = (Get-Item $bundleFile).Length
+          if ($manifest.bundle) {
+            if ($manifest.bundle.sha256 -and $manifest.bundle.sha256.ToLowerInvariant() -ne $bundleHash) {
+              throw "AnY-App-$bundleVer.zip does not match website/update.json bundle.sha256"
+            }
+            if ($manifest.bundle.size -and [long]$manifest.bundle.size -ne $bundleSize) {
+              throw "AnY-App-$bundleVer.zip does not match website/update.json bundle.size"
+            }
+          }
+          $runtimeAbi = if ($manifest.runtime_abi) { [int]$manifest.runtime_abi } else { $sourceAbi }
+          $bundleObj = @{
+            version = $bundleVer
+            api_revision = $sourceApiRev
+            runtime_abi = $runtimeAbi
+            url = "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/downloads/AnY-App-$bundleVer.zip"
+            sha256 = $bundleHash
+            size = $bundleSize
+            notes = if ($manifest.bundle -and $manifest.bundle.notes) { [string]$manifest.bundle.notes } else { [string]$manifest.notes }
+          }
+          $siteManifest = Get-Content _site/update.json -Raw | ConvertFrom-Json
+          $siteManifest | Add-Member -NotePropertyName runtime_abi -NotePropertyValue $runtimeAbi -Force
+          $siteManifest | Add-Member -NotePropertyName portable -NotePropertyValue @{
+            version = $version
+            url = "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/downloads/AnY-Portable-$version.exe"
+            sha256 = $portableHash
+            size = $portableSize
+          } -Force
+          $siteManifest | Add-Member -NotePropertyName bundle -NotePropertyValue $bundleObj -Force
+          $siteManifest | ConvertTo-Json -Depth 6 | Set-Content _site/update.json -Encoding utf8NoBOM
 
           $installerName = Split-Path -Leaf $installer
           $siteUrl = 'https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}'
@@ -166,7 +222,9 @@ jobs:
               url = "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/$stableName"
               sha256 = $digest
               size = $dmgSize
-            } | ConvertTo-Json | Set-Content "_site/macos-update-$arch.json" -Encoding utf8NoBOM
+              runtime_abi = $runtimeAbi
+              bundle = $bundleObj
+            } | ConvertTo-Json -Depth 5 | Set-Content "_site/macos-update-$arch.json" -Encoding utf8NoBOM
             $macDmgManifest[$arch] = @{
               filename = $stableName
               url = "downloads/$stableName"
@@ -265,6 +323,13 @@ jobs:
                 sha256 = $portableHash
                 size = (Get-Item $portable).Length
               }
+              bundle = @{
+                filename = "AnY-App-$bundleVer.zip"
+                url = "downloads/AnY-App-$bundleVer.zip"
+                sha256 = $bundleHash
+                size = $bundleSize
+                runtime_abi = $runtimeAbi
+              }
             }
             macos = @{
               arm64 = $macDmgManifest['arm64']
@@ -280,6 +345,9 @@ jobs:
           "windows_version=$version" >> $env:GITHUB_OUTPUT
           "windows_setup_sha=$($manifest.sha256.ToLowerInvariant())" >> $env:GITHUB_OUTPUT
           "windows_portable_sha=$portableHash" >> $env:GITHUB_OUTPUT
+          "bundle_version=$bundleVer" >> $env:GITHUB_OUTPUT
+          "bundle_sha=$bundleHash" >> $env:GITHUB_OUTPUT
+          "bundle_size=$bundleSize" >> $env:GITHUB_OUTPUT
           "cli_version=$cliVersion" >> $env:GITHUB_OUTPUT
           "cli_commit=$cliCommit" >> $env:GITHUB_OUTPUT
           "cli_sha=$cliHash" >> $env:GITHUB_OUTPUT
@@ -339,6 +407,9 @@ jobs:
           WINDOWS_VERSION: ${{ needs.build.outputs.windows_version }}
           WINDOWS_SETUP_SHA: ${{ needs.build.outputs.windows_setup_sha }}
           WINDOWS_PORTABLE_SHA: ${{ needs.build.outputs.windows_portable_sha }}
+          BUNDLE_VERSION: ${{ needs.build.outputs.bundle_version }}
+          BUNDLE_SHA: ${{ needs.build.outputs.bundle_sha }}
+          BUNDLE_SIZE: ${{ needs.build.outputs.bundle_size }}
           CLI_VERSION: ${{ needs.build.outputs.cli_version }}
           CLI_COMMIT: ${{ needs.build.outputs.cli_commit }}
           CLI_SHA: ${{ needs.build.outputs.cli_sha }}
@@ -373,6 +444,7 @@ jobs:
           verify "downloads/$portable" "$WINDOWS_PORTABLE_SHA" "$portable_size" &
           portable_pid=$!
           verify "cli/$cli" "$CLI_SHA" "$cli_size"
+          verify "downloads/AnY-App-$BUNDLE_VERSION.zip" "$BUNDLE_SHA" "$BUNDLE_SIZE"
           tar -xzf "$cli"
           test "$(cd AnY-CLI && python3 -m bridge.cli --version)" = "AnY CLI $CLI_VERSION"
           wait "$setup_pid"

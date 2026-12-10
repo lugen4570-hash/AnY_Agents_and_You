@@ -113,7 +113,7 @@ jobs:
               raise SystemExit("The signed Windows installer must pass its installation and previous-version upgrade smoke tests")
           artifacts = {item['file']: item for item in data.get('artifacts', [])}
           for name in (f"AnY-Setup-{ver}.exe", f"AnY-Portable-{ver}.exe", f"AnY-Desktop-{ver}-win64.zip",
-                       f"AnY-{ver}-win64.zip", f"AnY-Member-{ver}.zip"):
+                       f"AnY-{ver}-win64.zip", f"AnY-App-{ver}.zip", f"AnY-Member-{ver}.zip"):
               path = report.with_name(name)
               with path.open('rb') as asset:
                   digest = file_digest(asset, 'sha256').hexdigest()
@@ -133,6 +133,7 @@ jobs:
             "AnY-Portable-${ver}.exe"
             "AnY-Desktop-${ver}-win64.zip"
             "AnY-${ver}-win64.zip"
+            "AnY-App-${ver}.zip"
             "AnY-Member-${ver}.zip"
             "AnY-${ver}-macOS-arm64.dmg"
             "AnY-${ver}-macOS-x86_64.dmg"
@@ -175,6 +176,7 @@ jobs:
             "AnY-Portable-${ver}.exe"
             "AnY-Desktop-${ver}-win64.zip"
             "AnY-${ver}-win64.zip"
+            "AnY-App-${ver}.zip"
             "AnY-Member-${ver}.zip"
             "AnY-${ver}-macOS-arm64.dmg"
             "AnY-${ver}-macOS-x86_64.dmg"

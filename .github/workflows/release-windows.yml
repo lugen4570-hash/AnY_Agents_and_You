@@ -53,8 +53,9 @@ jobs:
           node --check static/agent-settings.js
           node --check static/app-core.js
           node --check static/connections.js
-          python -m mypy bridge
-          python -m ruff check bridge tests/test_headless.py packaging/build_release.py
+          python -m mypy bridge bridge_boot.py
+          python -m ruff check bridge bridge_boot.py tests/test_headless.py packaging/build_release.py packaging/build_app_bundle.py packaging/check_runtime_abi.py packaging/make_update_manifest.py
+          python packaging/check_runtime_abi.py
           $fixtures = Join-Path $env:RUNNER_TEMP 'any-test-harnesses'
           New-Item -ItemType Directory -Path $fixtures -Force | Out-Null
           foreach ($tool in @('codex', 'claude')) {
@@ -217,6 +218,7 @@ jobs:
             dist/AnY-${{ steps.meta.outputs.version }}-win-x64.msix
             dist/AnY-Desktop-${{ steps.meta.outputs.version }}-win64.zip
             dist/AnY-${{ steps.meta.outputs.version }}-win64.zip
+            dist/AnY-App-${{ steps.meta.outputs.version }}.zip
             dist/AnY-Member-${{ steps.meta.outputs.version }}.zip
             dist/AnY-Portable-${{ steps.meta.outputs.version }}.exe
             dist/SHA256SUMS-${{ steps.meta.outputs.version }}.txt

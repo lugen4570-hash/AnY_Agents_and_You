@@ -1,5 +1,6 @@
 """Create explicit release artifacts; never include data or machine credentials."""
 from pathlib import Path
+import importlib.util
 import os
 import shutil
 import subprocess
@@ -11,6 +12,15 @@ ROOT = Path(__file__).resolve().parents[1]
 VERSION = tomllib.loads((ROOT/'pyproject.toml').read_text(encoding='utf-8'))['project']['version']
 DIST = ROOT/'dist'
 DIST.mkdir(exist_ok=True)
+
+
+def _load_bundle_builder():
+    script = ROOT / 'packaging' / 'build_app_bundle.py'
+    spec = importlib.util.spec_from_file_location('any_app_bundle_builder', script)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def verify_signed(path: Path) -> None:
@@ -58,6 +68,8 @@ with zipfile.ZipFile(target) as archive:
     assert archive.testzip() is None
 print(target)
 print(connector)
+app_bundle = _load_bundle_builder().build_bundle(ROOT, DIST)
+print(app_bundle['path'])
 desktop_exe = DIST/'AnYDesktop.exe'
 if '--electron' in sys.argv[1:]:
     electron = ROOT/'desktop_electron'/'dist'/'win-unpacked'

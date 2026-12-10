@@ -1,0 +1,77 @@
+name: Release AnY Bundle
+
+on:
+  push:
+    tags:
+      - "v*.*.*-bundle"
+  workflow_dispatch:
+    inputs:
+      source_tag:
+        description: Optional tag or ref for bundle release (defaults to HEAD)
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  bundle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_tag || github.ref }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install lint and typecheck tools
+        run: python -m pip install mypy ruff
+      - name: Run static checks and core Python regression suites
+        run: |
+          set -euo pipefail
+          node --check static/workspace.js
+          node --check static/agent-settings.js
+          node --check static/app-core.js
+          node --check static/connections.js
+          node --check static/update.js
+          node --check desktop_electron/core.cjs
+          node --check desktop_electron/main.cjs
+          node desktop_electron/tests/bundle-hot-restart.cjs
+          python packaging/check_runtime_abi.py
+          python -m mypy bridge bridge_boot.py
+          python -m ruff check bridge bridge_boot.py packaging/build_app_bundle.py packaging/check_runtime_abi.py packaging/make_update_manifest.py
+          python tests/run_all.py
+      - name: Build deterministic AnY-App bundle
+        id: build
+        run: |
+          set -euo pipefail
+          ver=$(python -c "from bridge.version import VERSION; print(VERSION)")
+          abi=$(python -c "from bridge.version import RUNTIME_ABI; print(RUNTIME_ABI)")
+          if [[ "${GITHUB_REF_TYPE:-}" == "tag" && "$GITHUB_REF_NAME" != "v${ver}-bundle" ]]; then
+            echo "Tag $GITHUB_REF_NAME does not match v${ver}-bundle" >&2
+            exit 1
+          fi
+          python packaging/build_app_bundle.py --output-dir dist
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+          echo "runtime_abi=$abi" >> "$GITHUB_OUTPUT"
+      - name: Publish bundle-only GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          set -euo pipefail
+          ver="${{ steps.build.outputs.version }}"
+          tag="v${ver}-bundle"
+          if gh release view "$tag" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "Release $tag already exists; refusing to overwrite." >&2
+            exit 1
+          fi
+          cd dist
+          gh release create "$tag" --repo "${{ github.repository }}" --verify-tag --latest=false \
+            --title "AnY ${ver} App Bundle" \
+            --notes "AnY ${ver} 轻量业务热更包（RUNTIME_ABI=${{ steps.build.outputs.runtime_abi }}）。" \
+            "AnY-App-${ver}.zip" "AnY-App-${ver}.zip.sha256"

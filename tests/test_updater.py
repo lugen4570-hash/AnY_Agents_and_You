@@ -613,6 +613,80 @@ class Updates(unittest.TestCase):
                 self.assertEqual(saved['pending']['dir'], saved['active']['dir'])
                 self.assertEqual(saved['pending']['attempts'], 0)
 
+    def test_make_update_manifest_writes_bundle_and_portable_fields(self):
+        script = Path(__file__).resolve().parents[1] / 'packaging' / 'make_update_manifest.py'
+        spec = importlib.util.spec_from_file_location('any_manifest_generator', script)
+        self.assertIsNotNone(spec)
+        generator = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(generator)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'dist').mkdir()
+            (root / 'website').mkdir()
+            (root / 'bridge').mkdir()
+            (root / 'pyproject.toml').write_text('[project]\nversion = "99.0.0"\n', encoding='utf-8')
+            (root / 'bridge' / 'version.py').write_text(
+                'VERSION = "99.0.0"\nCLI_VERSION = "2.8.55"\nAPI_REVISION = 3\nRUNTIME_ABI = 1\n',
+                encoding='utf-8',
+            )
+            (root / 'dist' / 'AnY-Setup-99.0.0.exe').write_bytes(b'setup-installer')
+            (root / 'dist' / 'AnY-Portable-99.0.0.exe').write_bytes(b'portable-exe')
+            (root / 'dist' / 'AnY-App-99.0.0.zip').write_bytes(b'bundle-zip')
+            with patch.object(generator, 'ROOT', root), patch.object(sys, 'argv', ['make_update_manifest.py']):
+                generator.main()
+            generated = json.loads((root / 'website' / 'update.json').read_text(encoding='utf-8'))
+            parsed = updater.parse_manifest(generated)
+            self.assertEqual(parsed['runtime_abi'], 1)
+            self.assertEqual(parsed['portable']['url'], updater.DOWNLOAD_ROOT + 'AnY-Portable-99.0.0.exe')
+            self.assertEqual(parsed['bundle']['url'], updater.DOWNLOAD_ROOT + 'AnY-App-99.0.0.zip')
+
+    def test_make_update_manifest_bundle_only_preserves_base_installer_fields(self):
+        script = Path(__file__).resolve().parents[1] / 'packaging' / 'make_update_manifest.py'
+        spec = importlib.util.spec_from_file_location('any_manifest_generator', script)
+        self.assertIsNotNone(spec)
+        generator = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(generator)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'dist').mkdir()
+            (root / 'website').mkdir()
+            (root / 'bridge').mkdir()
+            base_manifest = {
+                'app': 'AnY',
+                'version': '98.0.0',
+                'url': updater.DOWNLOAD_ROOT + 'AnY-Setup-98.0.0.exe',
+                'sha256': hashlib.sha256(b'base-setup').hexdigest(),
+                'size': 10,
+                'notes': 'base release',
+                'runtime_abi': 1,
+                'windows_release': 'v98.0.0',
+                'macos_version': '98.0.0',
+                'macos_release': 'v98.0.0',
+                'portable': {
+                    'version': '98.0.0',
+                    'url': updater.DOWNLOAD_ROOT + 'AnY-Portable-98.0.0.exe',
+                    'sha256': hashlib.sha256(b'base-portable').hexdigest(),
+                    'size': 13,
+                },
+            }
+            (root / 'website' / 'update.json').write_text(json.dumps(base_manifest), encoding='utf-8')
+            (root / 'pyproject.toml').write_text('[project]\nversion = "99.0.1"\n', encoding='utf-8')
+            (root / 'bridge' / 'version.py').write_text(
+                'VERSION = "99.0.1"\nCLI_VERSION = "2.8.55"\nAPI_REVISION = 3\nRUNTIME_ABI = 1\n',
+                encoding='utf-8',
+            )
+            (root / 'dist' / 'AnY-App-99.0.1.zip').write_bytes(b'new-bundle-zip')
+            with patch.object(generator, 'ROOT', root), \
+                 patch.object(sys, 'argv', ['make_update_manifest.py', '--bundle-only', '--notes', 'hotfix']):
+                generator.main()
+            generated = json.loads((root / 'website' / 'update.json').read_text(encoding='utf-8'))
+            self.assertEqual(generated['version'], '98.0.0')
+            self.assertEqual(generated['windows_release'], 'v98.0.0')
+            self.assertEqual(generated['portable']['version'], '98.0.0')
+            parsed = updater.parse_manifest(generated)
+            self.assertEqual(parsed['bundle']['version'], '99.0.1')
+            self.assertEqual(parsed['bundle']['notes'], 'hotfix')
+
 
 if __name__ == '__main__':
     unittest.main()
