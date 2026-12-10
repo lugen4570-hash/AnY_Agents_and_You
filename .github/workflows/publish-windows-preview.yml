@@ -50,7 +50,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'Build source differs from the current product source' }
           $zip = "AnY-Desktop-$version-win64.zip"
           $portable = "AnY-Portable-$version.exe"
-          $packages = @($zip, $portable, "AnY-$version-win64.zip", "AnY-Member-$version.zip")
+          $packages = @($zip, $portable, "AnY-$version-win64.zip", "AnY-App-$version.zip", "AnY-Member-$version.zip")
           foreach ($name in $packages) {
             $entry = $report.artifacts | Where-Object file -CEQ $name
             $file = Join-Path $candidate $name
