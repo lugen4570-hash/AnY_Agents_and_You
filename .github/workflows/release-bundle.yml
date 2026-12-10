@@ -46,6 +46,13 @@ jobs:
           python packaging/check_runtime_abi.py
           python -m mypy --follow-imports=silent bridge_boot.py bridge/updater.py bridge/web.py bridge/common.py bridge/pal/__init__.py bridge/pal/_shared.py bridge/pal/_posix.py bridge/cli.py bridge/terminal.py
           python -m ruff check bridge bridge_boot.py packaging/build_app_bundle.py packaging/check_runtime_abi.py packaging/make_update_manifest.py
+          fixtures="$RUNNER_TEMP/any-test-harnesses"
+          mkdir -p "$fixtures"
+          for tool in codex claude; do
+            printf '#!/bin/sh\nexit 88\n' > "$fixtures/$tool"
+            chmod +x "$fixtures/$tool"
+          done
+          export PATH="$fixtures:$PATH"
           python tests/run_all.py
       - name: Build deterministic AnY-App bundle
         id: build
