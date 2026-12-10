@@ -35,7 +35,7 @@ jobs:
         with:
           node-version: "22"
       - name: Install lint and typecheck tools
-        run: python -m pip install pillow mypy ruff
+        run: python -m pip install -e ".[cli,dev]" pillow
       - name: Run static checks and core Python regression suites
         run: |
           $ErrorActionPreference = 'Stop'

@@ -1366,7 +1366,7 @@ async function load(failCount) {
         self.assertNotIn('<style', html.lower(), 'index.html must not keep inline <style>')
         self.assertIn('<meta name="rt-token" content="__RT_TOKEN__">', html)
         styles = re.findall(r'<link[^>]+rel="stylesheet"[^>]+href="([^"]+)"', html)
-        expected_styles = ['/static/app.css', '/static/workspace.css', '/static/studio.css', '/static/harness-ui.css']
+        expected_styles = ['/static/app.css', '/static/workspace.css', '/static/studio.css', '/static/harness-ui.css', '/static/guide-center.css']
         self.assertEqual(styles, expected_styles)
         for href in styles:
             name = href.removeprefix('/static/')
@@ -1388,6 +1388,7 @@ async function load(failCount) {
             '/static/app-runtime.js',
             '/static/update.js',
             '/static/cloud-account.js',
+            '/static/guide-center.js',
             '/static/harness-ui.js',
         ]
         found_srcs = []
