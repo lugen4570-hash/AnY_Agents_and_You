@@ -717,6 +717,14 @@
       descEn: 'Rename current session',
     },
     {
+      name: 'guide',
+      aliases: ['tutorial', '教学', '指南'],
+      argsHint: '',
+      fillArgs: false,
+      desc: '打开设置内的使用教学与动态演示中心',
+      descEn: 'Open in-app interactive guide & demos in Settings',
+    },
+    {
       name: 'help',
       aliases: ['帮助'],
       argsHint: '',
@@ -1231,13 +1239,13 @@
         const act = actionBtn.dataset.onboardAction;
         if (act === 'connect') {
           if (typeof pushModalBack === 'function' && card.closest('#appSettingsModal')) {
-            pushModalBack(() => openAppSettings('about'));
+            pushModalBack(() => openAppSettings('tutorial'));
           }
           if (typeof startConnectionWizard === 'function') startConnectionWizard('', 'ai');
           else if (typeof openConnection === 'function') openConnection();
         } else if (act === 'manage') {
           if (typeof pushModalBack === 'function' && card.closest('#appSettingsModal')) {
-            pushModalBack(() => openAppSettings('about'));
+            pushModalBack(() => openAppSettings('tutorial'));
           }
           if (typeof openAgents === 'function') openAgents();
         } else if (act === 'fill-test') {
@@ -1922,12 +1930,17 @@
     showModal(
       '<div id="slashHelpModal">'
       + '<div class="connection-heading"><h3>全部内置命令</h3><button type="button" id="slashHelpClose" aria-label="关闭">×</button></div>'
-      + '<p class="hint">在输入框输入 <code>/</code> 可同时检索内置命令与各 Agent 技能；发送以斜杠开头的普通文字可用 <code>//</code> 开头。</p>'
+      + '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px">'
+      + '<p class="hint" style="margin:0;flex:1 1 260px">在输入框输入 <code>/</code> 可同时检索内置命令与各 Agent 技能；发送以斜杠开头的普通文字可用 <code>//</code> 开头。</p>'
+      + '<button type="button" class="pri" id="slashHelpOpenGuide">使用教学与动态演示</button>'
+      + '</div>'
       + '<div style="max-height:55vh;overflow:auto"><table class="slash-help-table"><tbody>' + rows + '</tbody></table></div>'
       + '</div>'
     );
     const closeBtn = document.getElementById('slashHelpClose');
     if (closeBtn && typeof hideModal === 'function') closeBtn.onclick = hideModal;
+    const guideBtn = document.getElementById('slashHelpOpenGuide');
+    if (guideBtn) guideBtn.onclick = () => openAppSettings('tutorial');
   }
 
   async function executeSlashCommand(command, targetIds, explicitTarget, argText = '') {
@@ -2080,6 +2093,9 @@
       case 'update':
         if (root.anyUpdate && typeof root.anyUpdate.open === 'function') root.anyUpdate.open();
         else openAppSettings('about');
+        return true;
+      case 'guide':
+        openAppSettings('tutorial');
         return true;
       case 'help':
         showSlashHelpModal();
@@ -2273,6 +2289,14 @@
     return await r.json();
   }
 
+  let activeGuideInstance = null;
+  function cleanupGuideInstance() {
+    if (activeGuideInstance) {
+      try { activeGuideInstance.destroy(); } catch (e) {}
+      activeGuideInstance = null;
+    }
+  }
+
   function renderSettingsShell(activeTab, bodyHtml, heading) {
     const canBack = typeof hasModalBack === 'function' && hasModalBack();
     const tabs = [
@@ -2282,9 +2306,10 @@
       ['cloud', t('settings.cloud')],
       ['agents', t('settings.agents')],
       ['extensions', t('settings.extensions')],
+      ['tutorial', t('settings.tutorial')],
       ['about', t('settings.about')],
     ];
-    return '<div id="appSettingsModal">'
+    return '<div id="appSettingsModal" data-active-tab="' + esc(activeTab) + '">'
       + '<nav class="settings-nav" aria-label="' + esc(t('settings.title')) + '">'
       + '<div class="settings-nav-title">' + esc(t('settings.title')) + '</div>'
       + tabs.map(([id, label]) => '<button type="button" data-settings-tab="' + id + '" aria-selected="' + String(id === activeTab) + '">' + esc(label) + '</button>').join('')
@@ -2418,9 +2443,7 @@
       + '<button type="button" class="pri" id="aboutCheckUpdate">检查更新</button></div>'
       + '<div id="aboutUpdateStatus" class="hint" style="margin-top:10px" aria-live="polite"></div></div>'
       + '<div class="settings-group"><h4>快捷键一览</h4>'
-      + '<div class="shortcuts-table">' + rows.map(([k, desc]) => '<div class="shortcut-row"><kbd>' + esc(k) + '</kbd><span>' + esc(desc) + '</span></div>').join('') + '</div></div>'
-      + '<div class="settings-group"><h4>' + esc(t('settings.tutorial')) + '</h4>'
-      + '<div id="aboutTutorialMount" class="about-tutorial"></div></div>';
+      + '<div class="shortcuts-table">' + rows.map(([k, desc]) => '<div class="shortcut-row"><kbd>' + esc(k) + '</kbd><span>' + esc(desc) + '</span></div>').join('') + '</div></div>';
   }
 
   async function bindSettingsTab(tab) {
@@ -2755,9 +2778,25 @@
       } else {
         await loadAndPaint(false);
       }
+    } else if (tab === 'tutorial') {
+      const mount = document.getElementById('guideCenterMount');
+      if (mount) {
+        cleanupGuideInstance();
+        if (root.anyGuideCenter && typeof root.anyGuideCenter.renderInSettings === 'function') {
+          activeGuideInstance = root.anyGuideCenter.renderInSettings(mount, {
+            lang: resolveLang(getLangPref()),
+            renderLiveOnboarding: renderOnboarding,
+            openTab: openAppSettings,
+            onCloseModal: () => {
+              cleanupGuideInstance();
+              if (typeof hideModal === 'function') hideModal();
+            },
+          });
+        } else {
+          renderOnboarding(mount);
+        }
+      }
     } else if (tab === 'about') {
-      const tutorialMount = document.getElementById('aboutTutorialMount');
-      if (tutorialMount) renderOnboarding(tutorialMount);
       const verEl = document.getElementById('aboutVersionText');
       const statusEl = document.getElementById('aboutUpdateStatus');
       const checkBtn = document.getElementById('aboutCheckUpdate');
@@ -2786,7 +2825,7 @@
   }
 
   function openAppSettings(tab) {
-    if (tab === 'tutorial') tab = 'about';
+    cleanupGuideInstance();
     settingsTab = tab || settingsTab || 'general';
     const headings = {
       general: t('settings.general'),
@@ -2803,15 +2842,16 @@
       : settingsTab === 'network' ? '<div id="settingsNetworkMount"><p class="hint">正在读取网络与访问配置…</p></div>'
       : settingsTab === 'cloud' ? '<div id="settingsCloudMount"><p class="hint">正在加载云账号…</p></div><div id="settingsRecoveryMount" class="settings-group"></div>'
       : settingsTab === 'agents' ? renderAgentsTab()
+      : settingsTab === 'tutorial' ? '<div id="guideCenterMount" class="guide-center-mount"></div>'
       : settingsTab === 'about' ? renderAboutTab()
       : '<p class="hint">正在加载…</p>';
     showModal(renderSettingsShell(settingsTab, bodyHtml, headings[settingsTab] || t('settings.title')));
     document.body.classList.remove('nav-open');
     const canBack = typeof hasModalBack === 'function' && hasModalBack();
     const backBtn = canBack && document.getElementById('settingsBackBtn');
-    if (backBtn && typeof popModalBack === 'function') backBtn.onclick = () => popModalBack();
+    if (backBtn && typeof popModalBack === 'function') backBtn.onclick = () => { cleanupGuideInstance(); popModalBack(); };
     const closeBtn = document.getElementById('settingsCloseBtn');
-    if (closeBtn) closeBtn.onclick = hideModal;
+    if (closeBtn) closeBtn.onclick = () => { cleanupGuideInstance(); hideModal(); };
     mbox.querySelectorAll('[data-settings-tab]').forEach(btn => {
       btn.onclick = () => openAppSettings(btn.dataset.settingsTab);
     });
@@ -2847,12 +2887,13 @@
     const sig = JSON.stringify([state.meeting, lang, model.roomAiIds, model.availableContactAis.length > 0]);
     if (greetGuideSig === sig) return;
     greetGuideSig = sig;
+    const guideBtnLabel = lang === 'en' ? 'Guide & Demos' : '使用教学与演示';
     if (!model.roomAis.length) {
       guide.innerHTML = '<div class="greet-guide-tip">这个会话还没有 AI 成员，先添加一位即可开始协作。</div>'
         + '<div class="greet-guide-actions">'
         + '<button type="button" class="pri" data-greet-action="connect">＋ 接入本机 AI</button>'
         + (model.availableContactAis.length ? '<button type="button" data-greet-action="manage">从联系人邀请</button>' : '')
-        + '<button type="button" class="subtle" data-greet-action="tutorial">新手 3 步引导</button>'
+        + '<button type="button" class="subtle" data-greet-action="tutorial">' + htmlEsc(guideBtnLabel) + '</button>'
         + '</div>';
     } else {
       guide.innerHTML = '<div class="greet-guide-starters">'
@@ -2860,7 +2901,7 @@
         + '</div>'
         + '<div class="greet-guide-actions">'
         + '<button type="button" class="subtle" data-greet-action="send-test">发一条实测消息</button>'
-        + '<button type="button" class="subtle" data-greet-action="tutorial">新手 3 步引导</button>'
+        + '<button type="button" class="subtle" data-greet-action="tutorial">' + htmlEsc(guideBtnLabel) + '</button>'
         + '</div>';
     }
     guide.onclick = async e => {

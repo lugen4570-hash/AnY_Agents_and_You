@@ -18,6 +18,8 @@ class HarnessUiTests(unittest.TestCase):
         html = (ROOT / 'index.html').read_text(encoding='utf-8')
         for marker in (
             'href="/static/harness-ui.css"',
+            'href="/static/guide-center.css"',
+            'src="/static/guide-center.js"',
             'src="/static/harness-ui.js"',
             'id="openSettingsBtn"',
             'id="sideToggleBtn"',
@@ -39,6 +41,9 @@ class HarnessUiTests(unittest.TestCase):
         self.assertNotIn('id="roomSummary"', html)
         self.assertNotIn('id="roomMemberFaces"', html)
         self.assertNotIn('id="sessionBrief"', html)
+        # Guide/Tutorial entry must stay strictly inside Settings, not added to main toolbar/sidebar
+        self.assertNotIn('id="openGuideBtn"', html)
+        self.assertNotIn('id="guideBtn"', html)
         for marker in ('id="navSessionsButton"', 'id="navContactsButton"', 'id="navSessions"', 'id="contactsSection"'):
             self.assertIn(marker, html, f'Missing sidebar marker {marker} in index.html')
         studio_css = (ROOT / 'static' / 'studio.css').read_text(encoding='utf-8')
@@ -421,7 +426,11 @@ assert.ok(!/syncEmptyRoomOnboarding\s*\(\)/.test(harnessSrc), 'empty rooms must 
 assert.match(harnessSrc, /function syncEmptyGreetGuide\(/);
 assert.match(harnessSrc, /updateApprovalCountdowns/);
 assert.doesNotMatch(harnessSrc, /window\.confirm\(/);
-assert.match(harnessSrc, /aboutTutorialMount/);  // 教学并入关于页，不再是独立 tab
+assert.match(harnessSrc, /\['tutorial',\s*t\('settings\.tutorial'\)\]/);  // 使用教学为设置内独立常驻标签页
+assert.doesNotMatch(harnessSrc, /if\s*\(tab\s*===\s*'tutorial'\)\s*tab\s*=\s*'about'/);
+assert.doesNotMatch(harnessSrc, /aboutTutorialMount/);
+assert.match(harnessSrc, /id="guideCenterMount"/);
+assert.match(harnessSrc, /name:\s*'guide'/);
 assert.doesNotMatch(harnessSrc, /'默认模型'|'跟随接入设置'|'由 Agent 决定'/);
 assert.match(harnessSrc, /activeModelId|data-pop-refresh/);  // 直接显示具体模型与强度，并提供索引刷新入口
 assert.match(harnessSrc, /function updateSlashMenu\(\)/);
@@ -479,7 +488,7 @@ assert.doesNotMatch(harnessSrc.slice(headerBlockStart, headerBlockEnd), /openAi\
 // 8. Sidebar project count right alignment, refined tutorial override, and device TTL dropdown
 const harnessCss = require('fs').readFileSync('static/harness-ui.css', 'utf8');
 assert.match(harnessCss, /\.project-head \.project-count/);
-assert.match(harnessCss, /#mbox \.about-tutorial \.onboard-step-body h3/);
+assert.match(harnessCss, /#mbox:has\(#appSettingsModal\[data-active-tab="tutorial"\]\)/);
 assert.match(harnessCss, /#mbox label\.contact-pick/);
 const connSrc = require('fs').readFileSync('static/connections.js', 'utf8');
 assert.match(connSrc, /id="devCfgTtl"/);

@@ -1775,7 +1775,13 @@
         stepCount: currentMod.demoSteps.length,
         reducedMotion,
         intervalMs: 3400,
-        onChange: st => renderStageAndCaption(currentMod, st),
+        onChange: st => {
+          if (container.isConnected === false) {
+            destroyDemo();
+            return;
+          }
+          renderStageAndCaption(currentMod, st);
+        },
       });
       renderStageAndCaption(currentMod, demoCtrl.getState());
 

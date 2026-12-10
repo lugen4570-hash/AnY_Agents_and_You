@@ -67,6 +67,7 @@ vm.runInContext(code,ctx);
 const fs=require('fs'),vm=require('vm'),assert=require('assert/strict');
 const coreJs=fs.readFileSync('static/app-core.js','utf8');
 const agentJs=fs.readFileSync('static/agent-settings.js','utf8');
+const guideJs=fs.readFileSync('static/guide-center.js','utf8');
 const connJs=fs.readFileSync('static/connections.js','utf8');
 const modelJs=fs.readFileSync('static/model-settings.js','utf8');
 const wsJs=fs.readFileSync('static/workspace.js','utf8');
@@ -106,7 +107,7 @@ function resetNodes(html){
   modalHtml=html;
 }
 function combinedHtml(){
-  return [modalHtml,nodes.agentJoinedRooms?.innerHTML,nodes.settingsBody?.innerHTML,nodes.aboutTutorialMount?.innerHTML].filter(Boolean).join('\n');
+  return [modalHtml,nodes.agentJoinedRooms?.innerHTML,nodes.settingsBody?.innerHTML,nodes.guideCenterMount?.innerHTML,nodes.guideLiveOnboardMount?.innerHTML].filter(Boolean).join('\n');
 }
 function hasId(id){return combinedHtml().includes('id="'+id+'"')}
 function extractDataNodes(attr){
@@ -223,6 +224,7 @@ vm.runInContext(execJs,ctx);
 vm.runInContext(wsJs.slice(wsJs.indexOf('async function openProject('),wsJs.indexOf('document.getElementById(\'contactsAdd\')')),ctx);
 vm.runInContext(meetJs.slice(meetJs.indexOf('function openRename('),meetJs.indexOf('document.getElementById(\'bRename\')')),ctx);
 vm.runInContext(meetJs.slice(meetJs.indexOf('function openMoveRoom('),meetJs.indexOf('document.getElementById(\'bList\')')),ctx);
+vm.runInContext(guideJs,ctx);
 vm.runInContext(harnessJs,ctx);
 
 (async()=>{
@@ -304,11 +306,12 @@ vm.runInContext(harnessJs,ctx);
   assert.ok(hasId('slashSkillsModal'), 'Back from Global Settings returns to Slash Skills modal');
   ctx.hideModal();
 
-  // 6. openAppSettings tutorial (mapped into About) -> manage members (openAgents) -> contactPolicy -> Back -> Back to About
+  // 6. openAppSettings('tutorial') opens dedicated persistent Guide tab -> manage members (openAgents) -> contactPolicy -> Back -> Back to Settings tutorial
   ctx.openAppSettings('tutorial');
+  assert.ok(hasId('guideCenterMount'), 'Settings tutorial tab must mount guideCenterMount');
   const manageBtn=extractDataNodes('data-onboard-action').find(n=>n.dataset.onboardAction==='manage');
-  assert.ok(manageBtn,'Tutorial must render manage members button');
-  await getNode('aboutTutorialMount').children[0].onclick({target:{closest:sel=>sel==='[data-onboard-action]'?manageBtn:null}});
+  assert.ok(manageBtn,'Tutorial Module 1 must render manage members button');
+  await getNode('guideLiveOnboardMount').children[0].onclick({target:{closest:sel=>sel==='[data-onboard-action]'?manageBtn:null}});
   await new Promise(r=>setTimeout(r,15));
   assert.ok(hasId('mHeaderBack'), 'openAgents opened from Settings tutorial must have Back button');
   extractDataNodes('data-contact-policy')[0].onclick();
@@ -318,6 +321,7 @@ vm.runInContext(harnessJs,ctx);
   assert.ok(hasId('memberRows'), 'Back from openContactPolicy returns to openAgents');
   getNode('mHeaderBack').onclick();
   assert.ok(hasId('appSettingsModal'), 'Back from openAgents returns to Settings tutorial');
+  assert.ok(hasId('guideCenterMount'), 'Back from openAgents restores tutorial tab');
   ctx.hideModal();
 
   // 7. Root openAgentSettings has NO Back button

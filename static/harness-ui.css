@@ -850,6 +850,19 @@ footer {
   max-width: calc(100vw - 24px);
   padding: 0;
   overflow: hidden;
+  transition: width 0.16s ease;
+}
+#mbox:has(#appSettingsModal[data-active-tab="tutorial"]) {
+  width: min(1060px, calc(100vw - 32px));
+}
+#appSettingsModal[data-active-tab="tutorial"] {
+  min-height: min(640px, 84vh);
+  max-height: 86vh;
+}
+#appSettingsModal[data-active-tab="tutorial"] .settings-body {
+  padding: 16px 18px 20px;
+  display: flex;
+  flex-direction: column;
 }
 #appSettingsModal {
   display: grid;
