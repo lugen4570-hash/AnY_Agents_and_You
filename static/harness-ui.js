@@ -2782,6 +2782,9 @@
       const mount = document.getElementById('guideCenterMount');
       if (mount) {
         cleanupGuideInstance();
+        if (typeof setModalBeforeClose === 'function') {
+          setModalBeforeClose(() => { cleanupGuideInstance(); return true; });
+        }
         if (root.anyGuideCenter && typeof root.anyGuideCenter.renderInSettings === 'function') {
           activeGuideInstance = root.anyGuideCenter.renderInSettings(mount, {
             lang: resolveLang(getLangPref()),

@@ -430,6 +430,7 @@ assert.match(harnessSrc, /\['tutorial',\s*t\('settings\.tutorial'\)\]/);  // 使
 assert.doesNotMatch(harnessSrc, /if\s*\(tab\s*===\s*'tutorial'\)\s*tab\s*=\s*'about'/);
 assert.doesNotMatch(harnessSrc, /aboutTutorialMount/);
 assert.match(harnessSrc, /id="guideCenterMount"/);
+assert.match(harnessSrc, /setModalBeforeClose\([\s\S]{0,40}cleanupGuideInstance/);
 assert.match(harnessSrc, /name:\s*'guide'/);
 assert.doesNotMatch(harnessSrc, /'默认模型'|'跟随接入设置'|'由 Agent 决定'/);
 assert.match(harnessSrc, /activeModelId|data-pop-refresh/);  // 直接显示具体模型与强度，并提供索引刷新入口

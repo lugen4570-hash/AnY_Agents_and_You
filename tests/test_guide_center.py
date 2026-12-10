@@ -200,6 +200,7 @@ assert.doesNotThrow(() => g.resetGuideProgress(brokenStore));
         for marker in (
             '.guide-center',
             '.guide-stage',
+            'flex: none;',
             '.guide-spotlight-backdrop',
             '.guide-spotlight-card',
             'prefers-reduced-motion: reduce',
@@ -223,6 +224,9 @@ try {
   };
   const inst = g.renderInSettings(host, { lang: 'zh-CN' });
   assert.ok(host.innerHTML.includes('guide-center'));
+  assert.ok(!host.innerHTML.includes('NaN'), 'Rendered guide HTML must never contain NaN');
+  assert.ok(host.innerHTML.includes('guide-kbd-chip'), 'Shortcut chips must render cleanly');
+  assert.ok(!/`[^`]+`/.test(host.innerHTML), 'Tutorial steps/tips must render <code> instead of raw backticks');
   inst.destroy();
   assert.ok(cleared >= 1, 'destroy() must clear active demo auto-play interval');
   assert.equal(host.onclick, null);
@@ -230,6 +234,135 @@ try {
   globalThis.setInterval = origSetInterval;
   globalThis.clearInterval = origClearInterval;
 }
+''')
+
+    def test_spotlight_respects_real_side_inspector_and_open_debate_guard(self):
+        self.run_node(r'''
+const assert = require('assert/strict');
+const fs = require('fs');
+const vm = require('vm');
+const src = fs.readFileSync('static/guide-center.js', 'utf8');
+
+let sideOpen = true;
+let sideDocked = true;
+const openedTabs = [];
+const setSideCalls = [];
+let alerted = null;
+let modalClosed = 0;
+let backPushed = 0;
+let debateClicked = 0;
+
+function makeClassList(initial = []) {
+  const s = new Set(initial);
+  return {
+    add: c => s.add(c),
+    remove: c => s.delete(c),
+    contains: c => s.has(c),
+    toggle: (c, v) => (v ? s.add(c) : s.delete(c)),
+  };
+}
+
+const sideEl = {
+  id: 'side',
+  hidden: false,
+  classList: makeClassList(['on']),
+  getBoundingClientRect: () => ({ left: 800, top: 0, right: 1100, bottom: 700, width: 300, height: 700 }),
+};
+const bodyEl = {
+  classList: makeClassList(['meeting-side-docked']),
+  appendChild: () => {},
+};
+const debateBtnEl = {
+  id: 'debateBtn',
+  disabled: false,
+  click: () => { debateClicked += 1; },
+};
+
+const ctx = vm.createContext({
+  window: null,
+  innerWidth: 1280,
+  innerHeight: 800,
+  addEventListener: () => {},
+  removeEventListener: () => {},
+  setTimeout: () => 1,
+  clearTimeout: () => {},
+  setInterval: () => 2,
+  clearInterval: () => {},
+  S: null,
+  uiAlert: msg => { alerted = msg; },
+  pushModalBack: () => { backPushed += 1; },
+  hideModal: () => { modalClosed += 1; },
+  openInspectorTab: tab => {
+    openedTabs.push(tab);
+    sideOpen = true;
+    sideEl.classList.add('on');
+  },
+  setMeetingSide: open => {
+    setSideCalls.push(open);
+    sideOpen = open;
+    if (open) sideEl.classList.add('on');
+    else sideEl.classList.remove('on');
+  },
+  document: {
+    body: bodyEl,
+    createElement: () => ({
+      className: '',
+      innerHTML: '',
+      style: {},
+      setAttribute: () => {},
+      addEventListener: () => {},
+      querySelector: () => ({
+        hidden: false,
+        style: {},
+        innerHTML: '',
+        offsetHeight: 180,
+        classList: makeClassList(),
+        focus: () => {},
+      }),
+      parentNode: { removeChild: () => {} },
+    }),
+    getElementById: id => ({ side: sideEl, debateBtn: debateBtnEl }[id] || null),
+    querySelector: sel => ({
+      '#composerModeBtn': { hidden: false, getBoundingClientRect: () => ({ left: 100, top: 700, right: 180, bottom: 730, width: 80, height: 30 }) },
+      '#sideToggleBtn': { hidden: false, getBoundingClientRect: () => ({ left: 1200, top: 10, right: 1230, bottom: 40, width: 30, height: 30 }) },
+      '[data-side-tab="changes"]': { hidden: false, getBoundingClientRect: () => ({ left: 950, top: 100, right: 1010, bottom: 130, width: 60, height: 30 }) },
+      '#cMine': { hidden: false, getBoundingClientRect: () => ({ left: 1000, top: 200, right: 1070, bottom: 230, width: 70, height: 30 }) },
+    }[sel] || null),
+    querySelectorAll: () => [],
+  },
+});
+ctx.window = ctx;
+vm.runInContext(src, ctx);
+
+const g = ctx.anyGuideCenter;
+const boardMod = g.GUIDE_MODULES.find(m => m.id === 'board-shortcuts');
+assert.equal(boardMod.tourSteps[3].target, '.nav-search', 'Module 7 step 4 must target full .nav-search container');
+
+// 1) Spotlight tour on already-docked #side must NOT close #side on start or exit
+g.startTour('safety', { lang: 'zh-CN', onCloseModal: () => {} });
+g.stopTour();
+assert.equal(sideOpen, true, 'Docked #side must remain open after spotlight tour');
+assert.ok(!setSideCalls.includes(false), 'Must not call setMeetingSide(false) when #side was already docked/open');
+
+// 2) Deep action open-debate without an active room must alert and NOT close Settings
+const host = { innerHTML: '', onclick: null, querySelector: () => null, querySelectorAll: () => [] };
+const inst = g.renderInSettings(host, {
+  lang: 'zh-CN',
+  initialModuleId: 'debate',
+  onCloseModal: () => { modalClosed += 1; },
+});
+host.onclick({ target: { closest: sel => sel === '[data-guide-action]' ? { dataset: { guideAction: 'deep-action' } } : null } });
+assert.ok(alerted, 'open-debate with no active room must notify user instead of silent no-op');
+assert.equal(modalClosed, 0, 'Settings must stay open when no active room exists for debate');
+assert.equal(debateClicked, 0);
+
+// 3) Deep action open-debate WITH active room must preserve back stack (no hideModal before click)
+ctx.S = { meeting: 'r1', participants: ['codex'] };
+host.onclick({ target: { closest: sel => sel === '[data-guide-action]' ? { dataset: { guideAction: 'deep-action' } } : null } });
+assert.equal(backPushed, 1, 'Must push Settings return callback onto modal back stack');
+assert.equal(modalClosed, 0, 'Must NOT call hideModal() before clicking debateBtn (would wipe back stack)');
+assert.equal(debateClicked, 1, 'Must open debate modal');
+inst.destroy();
 ''')
 
 

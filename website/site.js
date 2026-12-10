@@ -1023,18 +1023,39 @@ if (docSearch) {
 
     let matchedCount = 0;
     for (const sec of sections) {
-      const rows = [...sec.querySelectorAll('[data-doc-row]')];
-      let rowHit = false;
-      for (const row of rows) {
-        const hit = (row.textContent || '').toLowerCase().includes(q);
-        row.hidden = !hit;
-        if (hit) rowHit = true;
+      const blocks = [...sec.querySelectorAll('[data-doc-block]')];
+      let anyBlockHit = false;
+      for (const blk of blocks) {
+        const rows = [...blk.querySelectorAll('[data-doc-row]')];
+        if (rows.length) {
+          let rowHit = false;
+          for (const row of rows) {
+            const hit = (row.textContent || '').toLowerCase().includes(q);
+            row.hidden = !hit;
+            if (hit) rowHit = true;
+          }
+          const headingText = ((blk.querySelector('h3,summary')?.textContent || '') + ' ' + (blk.dataset.keywords || '')).toLowerCase();
+          const blockMatched = rowHit || headingText.includes(q);
+          if (blockMatched && !rowHit) {
+            for (const row of rows) row.hidden = false;
+          }
+          blk.hidden = !blockMatched;
+          if (blockMatched) anyBlockHit = true;
+        } else {
+          const blkText = ((blk.textContent || '') + ' ' + (blk.dataset.keywords || '')).toLowerCase();
+          const blockMatched = blkText.includes(q);
+          blk.hidden = !blockMatched;
+          if (blockMatched) anyBlockHit = true;
+        }
       }
-      const text = ((sec.textContent || '') + ' ' + (sec.dataset.keywords || '')).toLowerCase();
-      const matched = rowHit || text.includes(q);
-      if (matched && rows.length && !rowHit) {
-        // Section title/keywords matched even though no individual row did — show all rows
-        for (const row of rows) row.hidden = false;
+
+      const secHeaderText = ((sec.querySelector('h2')?.textContent || '') + ' ' + (sec.dataset.keywords || '')).toLowerCase();
+      const matched = anyBlockHit || (blocks.length ? secHeaderText.includes(q) : ((sec.textContent || '') + ' ' + (sec.dataset.keywords || '')).toLowerCase().includes(q));
+      if (matched && blocks.length && !anyBlockHit) {
+        for (const blk of blocks) {
+          blk.hidden = false;
+          for (const row of blk.querySelectorAll('[data-doc-row]')) row.hidden = false;
+        }
       }
       sec.hidden = !matched;
       if (matched) matchedCount += 1;
@@ -1046,13 +1067,18 @@ if (docSearch) {
 }
 
 for (const copyBtn of document.querySelectorAll('[data-copy-code]')) {
+  let resetTimer = null;
   copyBtn.addEventListener('click', () => {
     const block = copyBtn.closest('.cli-code-block');
     const codeEl = block?.querySelector('pre code');
     if (!codeEl) return;
-    const orig = copyBtn.textContent;
+    const orig = (copyBtn.dataset.origLabel ||= copyBtn.textContent);
+    if (resetTimer) clearTimeout(resetTimer);
     copyTextWithFeedback(codeEl.textContent, codeEl, copyBtn, '已复制', '已选中').finally(() => {
-      setTimeout(() => { copyBtn.textContent = orig; }, 1800);
+      resetTimer = setTimeout(() => {
+        copyBtn.textContent = orig;
+        resetTimer = null;
+      }, 1800);
     });
   });
 }

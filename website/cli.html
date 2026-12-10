@@ -4,11 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#070A0F">
-  <meta name="description" content="AnY CLI 终端使用文档：一键安装、全屏 TUI 与快捷键、57 个斜杠命令、全部命令行子命令、跨设备配对、JSON 脚本自动化与故障排查。">
+  <meta name="description" content="AnY CLI 终端使用文档：一键安装、全屏 TUI 与快捷键、56 个斜杠命令、全部命令行子命令、跨设备配对、JSON 脚本自动化与故障排查。">
   <title>CLI 终端使用文档 · AnY</title>
   <link rel="icon" href="assets/logo.svg?v=t2">
-  <link rel="stylesheet" href="style.css?v=2.8.65">
-  <script src="site.js?v=2.8.65" defer></script>
+  <link rel="stylesheet" href="style.css?v=2.8.66">
+  <script src="site.js?v=2.8.66" defer></script>
 </head>
 <body class="page-support page-cli-docs">
   <header class="topbar">
@@ -27,7 +27,7 @@
   <main id="top">
     <section class="sub-hero">
       <div class="wrap sub-hero-inner">
-        <div class="cli-hero-kicker">CLI 2.8.56 · 全屏 TUI &amp; 命令行参考</div>
+        <div class="cli-hero-kicker">CLI 2.8.57 · 全屏 TUI &amp; 命令行参考</div>
         <h1>AnY CLI 终端使用文档</h1>
         <p class="lead">在终端里调度多个 Harness、发起论道、管理远程设备与编写 JSON 自动化脚本。与桌面端共享同一本地后台与项目数据。</p>
         <div class="cli-hero-links">
@@ -43,7 +43,7 @@
       <aside class="docs-sidebar" aria-label="CLI 文档目录与搜索">
         <div class="doc-search-box">
           <label class="sr-only" for="docSearchInput">检索 CLI 命令或文档</label>
-          <input id="docSearchInput" type="search" placeholder="搜索命令或关键词，如 /handoff、device、doctor…" data-doc-search>
+          <input id="docSearchInput" type="search" placeholder="搜索命令，如 /handoff…" data-doc-search>
           <small class="doc-search-count" data-doc-search-status></small>
         </div>
 
@@ -330,7 +330,7 @@ any --help</code></pre>
                 <thead><tr><th>命令</th><th>说明与常用参数</th></tr></thead>
                 <tbody>
                   <tr data-doc-row><td><code>any network status</code></td><td>查看当前网络模式（仅本机 / 直连 / 自定义域名）与推荐主入口地址</td></tr>
-                  <tr data-doc-row><td><code>any network mode &lt;local|direct|custom_domain&gt;</code></td><td>切换主机网络访问模式</td></tr>
+                  <tr data-doc-row><td><code>any network mode &lt;local_only|direct|custom_domain&gt;</code></td><td>切换主机网络访问模式</td></tr>
                   <tr data-doc-row><td><code>any network set-url https://...</code></td><td>保存自定义对外访问域名并切换为 <code>custom_domain</code> 模式</td></tr>
                   <tr data-doc-row><td><code>any device list</code> / <code>any device pending [--json]</code></td><td>列出已配对设备与执行设备 / 查看待审批的设备登录请求</td></tr>
                   <tr data-doc-row><td><code>any device add [--label 名称] [--base URL] [--ttl 30d]</code></td><td>自动选用推荐主入口并生成设备配对链接（支持 <code>7d</code> / <code>30d</code> / <code>90d</code> / <code>never</code>）</td></tr>

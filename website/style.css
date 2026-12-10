@@ -871,7 +871,8 @@ html:not(.has-js) .stage-tabs { display: none; }
 
 .cli-table td code {
   font: 13px var(--mono);
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .cli-kbd {

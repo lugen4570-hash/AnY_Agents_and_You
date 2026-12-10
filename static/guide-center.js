@@ -14,6 +14,10 @@
       .replace(/'/g, '&#39;');
   }
 
+  function formatInlineCode(str) {
+    return htmlEsc(str).replace(/`([^`]+)`/g, '<code>$1</code>');
+  }
+
   function isEn(lang) {
     return lang === 'en';
   }
@@ -684,7 +688,7 @@
         },
         {
           id: 'bs-search',
-          target: '#navSearch',
+          target: '.nav-search',
           title: '全局快速搜索 (Ctrl+K)',
           titleEn: 'Quick Search (Ctrl+K)',
           body: '随时按 Ctrl+K 检索任意项目与历史会话，秒切上下文。',
@@ -1294,14 +1298,29 @@
       const style = typeof getComputedStyle === 'function' ? getComputedStyle(el) : null;
       if (style && (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0')) return false;
       const rect = el.getBoundingClientRect();
-      return rect.width > 0 && rect.height > 0;
+      if (!(rect.width > 0 && rect.height > 0)) return false;
+      const vw = (typeof window !== 'undefined' && window.innerWidth) || 1280;
+      const vh = (typeof window !== 'undefined' && window.innerHeight) || 800;
+      if (rect.right <= 0 || rect.left >= vw || rect.bottom <= 0 || rect.top >= vh) return false;
+      return true;
     } catch (e) {
       return false;
     }
   }
 
+  function isSideInspectorOpen() {
+    if (typeof document === 'undefined') return false;
+    const side = document.getElementById('side');
+    return Boolean(
+      (side && side.classList && side.classList.contains('on'))
+      || (document.body && document.body.classList && document.body.classList.contains('meeting-side-docked'))
+    );
+  }
+
   function applyStepPrepare(prepareSpec, snapshot) {
-    if (!prepareSpec || typeof document === 'undefined') return;
+    if (!prepareSpec || typeof document === 'undefined') return false;
+    let animated = false;
+    const vw = (typeof window !== 'undefined' && window.innerWidth) || 1280;
     if (prepareSpec.nav) {
       if (typeof root.switchNavPane === 'function') {
         root.switchNavPane(prepareSpec.nav);
@@ -1309,43 +1328,48 @@
         const btn = document.getElementById(prepareSpec.nav === 'contacts' ? 'navContactsButton' : 'navSessionsButton');
         if (btn && typeof btn.click === 'function') btn.click();
       }
-      if (document.body && document.body.classList.contains('nav-collapsed')) {
+      if (vw < 850 && document.body && !document.body.classList.contains('nav-open')) {
+        snapshot.openedMobileNav = true;
+        document.body.classList.add('nav-open');
+        animated = true;
+      } else if (document.body && document.body.classList.contains('nav-collapsed')) {
         snapshot.uncollapsedNav = true;
         const toggle = document.getElementById('navToggle');
         if (toggle && typeof toggle.click === 'function') toggle.click();
+        animated = true;
       }
     }
     if (prepareSpec.side) {
-      const side = document.getElementById('side');
-      const wasOpen = Boolean(side && !side.inert && (document.body.classList.contains('side-open') || document.body.classList.contains('side-pinned')));
+      const wasOpen = isSideInspectorOpen();
       if (!wasOpen) {
         snapshot.openedSide = true;
-        if (typeof root.toggleSide === 'function') root.toggleSide(true);
-        else {
-          const sideBtn = document.getElementById('sideToggleBtn');
-          if (sideBtn && typeof sideBtn.click === 'function') sideBtn.click();
-        }
+        animated = true;
       }
-      if (typeof root.setSideTab === 'function') {
-        root.setSideTab(prepareSpec.side);
+      if (typeof root.openInspectorTab === 'function') {
+        root.openInspectorTab(prepareSpec.side);
       } else {
+        if (!wasOpen && typeof root.setMeetingSide === 'function') root.setMeetingSide(true);
         const tabBtn = document.querySelector('[data-side-tab="' + prepareSpec.side + '"]');
         if (tabBtn && typeof tabBtn.click === 'function') tabBtn.click();
       }
     }
+    return animated;
   }
 
   function restorePrepareSnapshot(snapshot) {
     if (!snapshot || typeof document === 'undefined') return;
     if (snapshot.openedSide) {
-      const sidePinned = document.body && document.body.classList.contains('side-pinned');
-      if (!sidePinned) {
-        if (typeof root.toggleSide === 'function') root.toggleSide(false);
+      const sideDocked = Boolean(document.body && document.body.classList && document.body.classList.contains('meeting-side-docked'));
+      if (!sideDocked) {
+        if (typeof root.setMeetingSide === 'function') root.setMeetingSide(false);
         else {
           const closeBtn = document.getElementById('sideX');
           if (closeBtn && typeof closeBtn.click === 'function') closeBtn.click();
         }
       }
+    }
+    if (snapshot.openedMobileNav && document.body) {
+      document.body.classList.remove('nav-open');
     }
     if (snapshot.uncollapsedNav && document.body && !document.body.classList.contains('nav-collapsed')) {
       const navClose = document.getElementById('navClose');
@@ -1379,7 +1403,8 @@
     if (typeof opts.onCloseModal === 'function') opts.onCloseModal();
     else if (typeof root.hideModal === 'function') root.hideModal();
 
-    const snapshot = { openedSide: false, uncollapsedNav: false };
+    const snapshot = { openedSide: false, uncollapsedNav: false, openedMobileNav: false };
+    let settleTimer = null;
     const overlay = document.createElement('div');
     overlay.className = 'guide-spotlight-root';
     overlay.setAttribute('role', 'dialog');
@@ -1395,7 +1420,16 @@
     const cardEl = overlay.querySelector('.guide-spotlight-card');
 
     const steps = rawSteps.map(s => Object.assign({}, s, {
-      prepare: () => applyStepPrepare(s.prepare, snapshot),
+      prepare: () => {
+        const animated = applyStepPrepare(s.prepare, snapshot);
+        if (animated) {
+          if (settleTimer) clearTimeout(settleTimer);
+          settleTimer = setTimeout(() => {
+            settleTimer = null;
+            if (activeSpotlight === ctrl) ctrl.refresh();
+          }, 250);
+        }
+      },
     }));
 
     function placeCard(rect) {
@@ -1404,6 +1438,7 @@
       const cw = Math.min(360, vw - 24);
       cardEl.style.width = cw + 'px';
       const ch = cardEl.offsetHeight || 200;
+      if (overlay.classList) overlay.classList.toggle('is-fallback', !rect);
 
       if (!rect) {
         ringEl.hidden = true;
@@ -1511,6 +1546,10 @@
         markTourCompleted(tourId);
       },
       onExit: reason => {
+        if (settleTimer) {
+          clearTimeout(settleTimer);
+          settleTimer = null;
+        }
         window.removeEventListener('keydown', onKeyDown, true);
         window.removeEventListener('resize', onViewportChange);
         window.removeEventListener('scroll', onViewportChange, true);
@@ -1563,13 +1602,16 @@
       if (typeof root.startConnectionWizard === 'function') root.startConnectionWizard('', 'ai');
       else if (typeof root.openConnection === 'function') root.openConnection();
     } else if (actionId === 'open-debate') {
+      const hasRoom = Boolean(root.S && root.S.meeting);
+      const btn = typeof document !== 'undefined' ? document.getElementById('debateBtn') : null;
+      if (!hasRoom || !btn || btn.disabled) {
+        const msg = pick(opts.lang || 'zh-CN', '请先打开或新建一场包含 AI 成员的会话，再发起多 AI 论道。', 'Open or create a session with AI members first to start a Multi-AI Debate.');
+        if (typeof root.uiAlert === 'function') root.uiAlert(msg, { title: pick(opts.lang || 'zh-CN', '暂无法发起论道', 'No Active Session') });
+        return;
+      }
       pushBack();
       if (typeof root.openDebate === 'function') root.openDebate();
-      else {
-        if (typeof opts.onCloseModal === 'function') opts.onCloseModal();
-        const btn = document.getElementById('debateBtn');
-        if (btn && typeof btn.click === 'function') btn.click();
-      }
+      else btn.click();
     } else if (actionId === 'open-extensions') {
       if (typeof opts.openTab === 'function') opts.openTab('extensions');
       else if (typeof root.openAppSettings === 'function') root.openAppSettings('extensions');
@@ -1580,10 +1622,12 @@
       if (typeof opts.onCloseModal === 'function') opts.onCloseModal();
       else if (typeof root.hideModal === 'function') root.hideModal();
       const targetTab = actionId === 'open-changes' ? 'changes' : 'board';
-      if (typeof root.toggleSide === 'function') root.toggleSide(true);
-      else document.getElementById('sideToggleBtn')?.click?.();
-      if (typeof root.setSideTab === 'function') root.setSideTab(targetTab);
-      else document.querySelector('[data-side-tab="' + targetTab + '"]')?.click?.();
+      if (typeof root.openInspectorTab === 'function') {
+        root.openInspectorTab(targetTab);
+      } else {
+        if (!isSideInspectorOpen() && typeof root.setMeetingSide === 'function') root.setMeetingSide(true);
+        document.querySelector('[data-side-tab="' + targetTab + '"]')?.click?.();
+      }
     } else if (actionId === 'focus-composer') {
       if (typeof opts.onCloseModal === 'function') opts.onCloseModal();
       else if (typeof root.hideModal === 'function') root.hideModal();
@@ -1744,16 +1788,16 @@
         +     '</div>'
         +     '<div class="guide-tutorial">'
         +       '<div class="guide-tut-block"><h5>' + htmlEsc(pick(lang, '操作步骤', 'How to Use')) + '</h5>'
-        +         '<ol class="guide-tut-steps">' + tutSteps.map(s => '<li>' + htmlEsc(s) + '</li>').join('') + '</ol>'
+        +         '<ol class="guide-tut-steps">' + tutSteps.map(s => '<li>' + formatInlineCode(s) + '</li>').join('') + '</ol>'
         +       '</div>'
         +       '<div class="guide-tut-grid">'
         +         '<div class="guide-tut-card"><h5>' + htmlEsc(pick(lang, '要点与边界', 'Key Notes')) + '</h5>'
-        +           '<ul>' + tutTips.map(s => '<li>' + htmlEsc(s) + '</li>').join('') + '</ul>'
+        +           '<ul>' + tutTips.map(s => '<li>' + formatInlineCode(s) + '</li>').join('') + '</ul>'
         +         '</div>'
         +         '<div class="guide-tut-card"><h5>' + htmlEsc(pick(lang, '关联命令与快捷键', 'Commands & Shortcuts')) + '</h5>'
         +           '<div class="guide-chip-list">'
         +             tutCommands.map(c => '<code class="guide-cmd-chip">' + htmlEsc(c) + '</code>').join('')
-        +             + tutShortcuts.map(k => '<span class="guide-kbd-chip">' + htmlEsc(k) + '</span>').join('')
+        +             tutShortcuts.map(k => '<span class="guide-kbd-chip">' + htmlEsc(k) + '</span>').join('')
         +           '</div>'
         +         '</div>'
         +       '</div>'
@@ -1776,7 +1820,8 @@
         reducedMotion,
         intervalMs: 3400,
         onChange: st => {
-          if (container.isConnected === false) {
+          const modalEl = typeof container.closest === 'function' ? container.closest('#modal') : null;
+          if (container.isConnected === false || (modalEl && modalEl.classList && !modalEl.classList.contains('show'))) {
             destroyDemo();
             return;
           }
@@ -1784,6 +1829,21 @@
         },
       });
       renderStageAndCaption(currentMod, demoCtrl.getState());
+
+      // Keyboard ArrowUp / ArrowDown navigation on sidebar list
+      const sidebarEl = container.querySelector('.guide-sidebar');
+      if (sidebarEl && typeof sidebarEl.addEventListener === 'function') {
+        sidebarEl.addEventListener('keydown', e => {
+          if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+          if (!filtered.length) return;
+          e.preventDefault();
+          const curIdx = filtered.findIndex(m => m.id === selectedId);
+          const nextIdx = (curIdx + (e.key === 'ArrowDown' ? 1 : -1) + filtered.length) % filtered.length;
+          selectModule(filtered[nextIdx].id);
+          const nextBtn = container.querySelector('[data-guide-mod="' + filtered[nextIdx].id + '"]');
+          if (nextBtn && typeof nextBtn.focus === 'function') nextBtn.focus();
+        });
+      }
 
       // Pause auto-play while hovering stage so users can read calmly
       const stageEl = container.querySelector('#guideStage');
