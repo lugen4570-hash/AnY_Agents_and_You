@@ -115,6 +115,23 @@ def can_install_desktop_update(
     return _impl.can_install_desktop_update(frozen=frozen, executable=executable, platform=platform)
 
 
+def bundle_install_root(
+    frozen: bool | None = None,
+    executable: str | None = None,
+    *,
+    platform: str | None = None,
+    environ: Mapping[str, str] | None = None,
+    log_dir: str | None = None,
+) -> tuple[Path | None, str]:
+    return _impl.bundle_install_root(
+        frozen=frozen,
+        executable=executable,
+        platform=platform,
+        environ=environ,
+        log_dir=log_dir,
+    )
+
+
 def launch_hidden_powershell(
     encoded_command: str,
     env: Mapping[str, str],

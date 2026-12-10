@@ -17,7 +17,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, TypedDict, cast
 
-from ._shared import common_dot_dirs, find_command_with_dirs
+from ._shared import common_dot_dirs, find_command_with_dirs, is_writable_dir_target
 
 logger = logging.getLogger(__name__)
 
@@ -529,6 +529,54 @@ def can_install_desktop_update(
     platform: str | None = None,
 ) -> bool:
     return desktop_update_install_root(frozen=frozen, executable=executable, platform=platform) is not None
+
+
+def bundle_install_root(
+    frozen: bool | None = None,
+    executable: str | None = None,
+    *,
+    platform: str | None = None,
+    environ: Mapping[str, str] | None = None,
+    log_dir: str | None = None,
+) -> tuple[Path | None, str]:
+    plat = sys.platform if platform is None else platform
+    is_frozen = getattr(sys, "frozen", False) if frozen is None else bool(frozen)
+    if not is_frozen:
+        return None, "source"
+    env = os.environ if environ is None else environ
+    if is_msix_packaged(executable=executable, platform=plat, environ=env):
+        return None, "msix"
+    if plat == "darwin":
+        from ._posix import bundle_install_root as posix_bundle_root
+
+        return posix_bundle_root(frozen=is_frozen, executable=executable, platform=plat, environ=env, log_dir=log_dir)
+    if plat != "win32":
+        return None, "unsupported"
+    exe = Path(sys.executable if executable is None else executable).resolve()
+    portable_dir = (env.get("PORTABLE_EXECUTABLE_DIR") or "").strip()
+    is_electron_core = (
+        exe.name.lower() == "anycore.exe"
+        and not portable_dir
+        and (
+            (
+                exe.parent.name.lower() == "core"
+                and exe.parent.parent.name.lower() == "resources"
+                and (exe.parent.parent.parent / "AnY.exe").is_file()
+            )
+            or (exe.parent / "AnY.exe").is_file()
+        )
+    )
+    mode = "windows_electron" if is_electron_core else "portable"
+    if log_dir:
+        base_data = Path(log_dir).resolve()
+    elif is_electron_core and exe.parent.name.lower() == "core" and exe.parent.parent.name.lower() == "resources":
+        base_data = (exe.parent.parent.parent / "data").resolve()
+    else:
+        base_data = (exe.parent / "data").resolve()
+    app_dir = base_data / "app"
+    if not is_writable_dir_target(app_dir):
+        return None, "readonly"
+    return app_dir, mode
 
 
 def launch_hidden_powershell(

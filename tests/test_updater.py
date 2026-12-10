@@ -345,6 +345,274 @@ class Updates(unittest.TestCase):
             self.assertEqual(code, 409)
             self.assertIn('Microsoft Store', inst_body['error'])
 
+    def _make_bundle_zip(self, *, version: str = '99.0.1', runtime_abi: int = 1, api_revision: int = 3,
+                         extra_entries: dict[str, bytes] | None = None, corrupt_checksum: bool = False) -> bytes:
+        import zipfile
+        files: dict[str, bytes] = {
+            'index.html': b'<html><body>AnY Updated</body></html>',
+            'static/app.js': b'console.log("updated");',
+            'bridge/__init__.py': b'',
+            'bridge/version.py': (
+                f'VERSION = "{version}"\nCLI_VERSION = "2.8.55"\nAPI_REVISION = {api_revision}\nRUNTIME_ABI = {runtime_abi}\n'
+            ).encode('utf-8'),
+        }
+        meta = {'app': 'AnY', 'version': version, 'api_revision': api_revision, 'runtime_abi': runtime_abi}
+        files['BUNDLE.json'] = (json.dumps(meta, indent=2) + '\n').encode('utf-8')
+        checksums = {k: hashlib.sha256(v).hexdigest() for k, v in sorted(files.items())}
+        if corrupt_checksum:
+            checksums['index.html'] = '0' * 64
+        files['CHECKSUMS.json'] = (json.dumps(checksums, indent=2) + '\n').encode('utf-8')
+        if extra_entries:
+            files.update(extra_entries)
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as zf:
+            for name, data in sorted(files.items()):
+                zf.writestr(name, data)
+        return buf.getvalue()
+
+    def test_pal_bundle_install_root_modes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data_dir = root / 'data'
+            core = root / 'resources' / 'core' / 'AnYCore.exe'
+            core.parent.mkdir(parents=True)
+            core.write_bytes(b'core')
+            (root / 'AnY.exe').write_bytes(b'shell')
+            self.assertEqual(
+                updater.pal.bundle_install_root(
+                    frozen=False, executable=str(core), platform='win32', environ={}, log_dir=str(data_dir)
+                ),
+                (None, 'source'),
+            )
+            self.assertEqual(
+                updater.pal.bundle_install_root(
+                    frozen=True, executable=str(core), platform='win32', environ={}, log_dir=str(data_dir)
+                ),
+                ((data_dir / 'app').resolve(), 'windows_electron'),
+            )
+            portable = root / 'AnY-Portable.exe'
+            portable.write_bytes(b'portable')
+            self.assertEqual(
+                updater.pal.bundle_install_root(
+                    frozen=True, executable=str(portable), platform='win32', environ={}, log_dir=str(data_dir)
+                ),
+                ((data_dir / 'app').resolve(), 'portable'),
+            )
+            mac_core = root / 'AnY.app' / 'Contents' / 'Resources' / 'core' / 'AnYCore'
+            mac_core.parent.mkdir(parents=True)
+            mac_core.write_bytes(b'mac-core')
+            self.assertEqual(
+                updater.pal.bundle_install_root(
+                    frozen=True, executable=str(mac_core), platform='darwin', environ={}, log_dir=str(data_dir)
+                ),
+                ((data_dir / 'app').resolve(), 'macos_electron'),
+            )
+            self.assertEqual(
+                updater.pal.bundle_install_root(
+                    frozen=True,
+                    executable=str(core),
+                    platform='win32',
+                    environ={'ANY_DISTRIBUTION_CHANNEL': 'microsoft_store'},
+                    log_dir=str(data_dir),
+                ),
+                (None, 'msix'),
+            )
+
+    def test_parse_manifest_supports_bundle_and_portable_and_validates_urls(self):
+        bundle_bytes = b'bundle-zip'
+        portable_bytes = b'portable-exe'
+        manifest = dict(
+            self.manifest(),
+            runtime_abi=1,
+            portable={
+                'version': '99.0.0',
+                'url': updater.DOWNLOAD_ROOT + 'AnY-Portable-99.0.0.exe',
+                'sha256': hashlib.sha256(portable_bytes).hexdigest(),
+                'size': len(portable_bytes),
+            },
+            bundle={
+                'version': '99.0.1',
+                'api_revision': 3,
+                'runtime_abi': 1,
+                'url': updater.DOWNLOAD_ROOT + 'AnY-App-99.0.1.zip',
+                'sha256': hashlib.sha256(bundle_bytes).hexdigest(),
+                'size': len(bundle_bytes),
+                'notes': 'bundle note',
+            },
+        )
+        parsed = updater.parse_manifest(manifest)
+        self.assertEqual(parsed['bundle']['version'], '99.0.1')
+        self.assertEqual(parsed['portable']['version'], '99.0.0')
+
+        bad_bundle = json.loads(json.dumps(manifest))
+        bad_bundle['bundle']['url'] = 'https://evil.test/AnY-App-99.0.1.zip'
+        with self.assertRaises(ValueError):
+            updater.parse_manifest(bad_bundle)
+
+        bad_portable = json.loads(json.dumps(manifest))
+        bad_portable['portable']['url'] = updater.DOWNLOAD_ROOT + 'AnY-Setup-99.0.0.exe'
+        with self.assertRaises(ValueError):
+            updater.parse_manifest(bad_portable)
+
+    def test_check_selects_bundle_when_runtime_abi_matches_and_falls_back_when_mismatched(self):
+        bundle_bytes = self._make_bundle_zip(version='99.0.1', runtime_abi=updater.RUNTIME_ABI)
+        portable_bytes = b'portable-exe'
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data_dir = root / 'data'
+            core = root / 'resources' / 'core' / 'AnYCore.exe'
+            core.parent.mkdir(parents=True)
+            core.write_bytes(b'core')
+            (root / 'AnY.exe').write_bytes(b'shell')
+            manifest = {
+                'app': 'AnY',
+                'version': updater.VERSION,
+                'url': updater.DOWNLOAD_ROOT + f'AnY-Setup-{updater.VERSION}.exe',
+                'sha256': 'a' * 64,
+                'size': 1024,
+                'runtime_abi': updater.RUNTIME_ABI,
+                'bundle': {
+                    'version': '99.0.1',
+                    'api_revision': updater.API_REVISION,
+                    'runtime_abi': updater.RUNTIME_ABI,
+                    'url': updater.DOWNLOAD_ROOT + 'AnY-App-99.0.1.zip',
+                    'sha256': hashlib.sha256(bundle_bytes).hexdigest(),
+                    'size': len(bundle_bytes),
+                    'notes': 'lightweight bundle',
+                },
+            }
+            with patch.object(updater.sys, 'platform', 'win32'), \
+                 patch.object(updater.sys, 'frozen', True, create=True), \
+                 patch.object(updater.sys, 'executable', str(core)), \
+                 patch.object(updater, 'STATE', {'state': 'idle'}), \
+                 patch.object(updater, 'RELEASE', None), \
+                 patch('bridge.common.LOG_DIR', str(data_dir)), \
+                 patch.object(updater, '_open', return_value=io.BytesIO(json.dumps(manifest).encode())):
+                res = updater.check()
+                self.assertEqual(res['state'], 'available')
+                self.assertEqual(res['update_mode'], 'bundle')
+                self.assertEqual(res['latest'], '99.0.1')
+                self.assertTrue(res['can_install'])
+                self.assertTrue(res['hot_restart'])
+
+            # Mismatched runtime_abi + Portable binary -> full fallback targeting portable exe.
+            portable = root / 'AnY-Portable.exe'
+            portable.write_bytes(b'portable')
+            full_manifest = {
+                'app': 'AnY',
+                'version': '99.0.0',
+                'url': updater.DOWNLOAD_ROOT + 'AnY-Setup-99.0.0.exe',
+                'sha256': 'b' * 64,
+                'size': 2048,
+                'runtime_abi': updater.RUNTIME_ABI + 1,
+                'portable': {
+                    'version': '99.0.0',
+                    'url': updater.DOWNLOAD_ROOT + 'AnY-Portable-99.0.0.exe',
+                    'sha256': hashlib.sha256(portable_bytes).hexdigest(),
+                    'size': len(portable_bytes),
+                },
+                'bundle': {
+                    'version': '99.0.0',
+                    'api_revision': updater.API_REVISION,
+                    'runtime_abi': updater.RUNTIME_ABI + 1,
+                    'url': updater.DOWNLOAD_ROOT + 'AnY-App-99.0.0.zip',
+                    'sha256': hashlib.sha256(bundle_bytes).hexdigest(),
+                    'size': len(bundle_bytes),
+                },
+            }
+            with patch.object(updater.sys, 'platform', 'win32'), \
+                 patch.object(updater.sys, 'frozen', True, create=True), \
+                 patch.object(updater.sys, 'executable', str(portable)), \
+                 patch.object(updater, 'STATE', {'state': 'idle'}), \
+                 patch.object(updater, 'RELEASE', None), \
+                 patch('bridge.common.LOG_DIR', str(data_dir)), \
+                 patch.object(updater, '_open', return_value=io.BytesIO(json.dumps(full_manifest).encode())):
+                res_full = updater.check()
+                self.assertEqual(res_full['state'], 'available')
+                self.assertEqual(res_full['update_mode'], 'full')
+                self.assertTrue(res_full['portable_exe'])
+                self.assertEqual(res_full['size'], len(portable_bytes))
+                self.assertTrue(res_full['can_install'])
+
+    def test_bundle_download_extract_rejects_traversal_and_writes_complete_generation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app_dir = Path(tmp) / 'data' / 'app'
+            bad_zip = self._make_bundle_zip(extra_entries={'../escape.txt': b'evil'})
+            bad_release = {
+                'version': '99.0.1',
+                'url': updater.DOWNLOAD_ROOT + 'AnY-App-99.0.1.zip',
+                'sha256': hashlib.sha256(bad_zip).hexdigest(),
+                'size': len(bad_zip),
+                'update_mode': 'bundle',
+                'bundle_runtime_abi': updater.RUNTIME_ABI,
+                'app_dir': str(app_dir),
+            }
+            with patch.object(updater, 'STATE', {'state': 'downloading'}), \
+                 patch.object(updater, '_open', return_value=io.BytesIO(bad_zip)):
+                updater._download(bad_release, str(app_dir))
+                self.assertEqual(updater.status()['state'], 'error')
+                self.assertFalse((Path(tmp) / 'data' / 'escape.txt').exists())
+
+            good_zip = self._make_bundle_zip(version='99.0.1', runtime_abi=updater.RUNTIME_ABI)
+            good_sha = hashlib.sha256(good_zip).hexdigest()
+            good_release = dict(
+                bad_release,
+                sha256=good_sha,
+                size=len(good_zip),
+            )
+            with patch.object(updater, 'STATE', {'state': 'downloading'}), \
+                 patch.object(updater, '_open', return_value=io.BytesIO(good_zip)):
+                updater._download(good_release, str(app_dir))
+                st = updater.status()
+                self.assertEqual(st['state'], 'downloaded')
+                gen_dir = Path(st['path'])
+                self.assertTrue((gen_dir / '.complete').is_file())
+                self.assertEqual((gen_dir / '.complete').read_text(encoding='utf-8').strip(), good_sha)
+
+    def test_bundle_start_install_sets_state_pending_and_restarting(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data_dir = root / 'data'
+            app_dir = data_dir / 'app'
+            core = root / 'resources' / 'core' / 'AnYCore.exe'
+            core.parent.mkdir(parents=True)
+            core.write_bytes(b'core')
+            (root / 'AnY.exe').write_bytes(b'shell')
+
+            good_zip = self._make_bundle_zip(version='99.0.1', runtime_abi=updater.RUNTIME_ABI)
+            good_sha = hashlib.sha256(good_zip).hexdigest()
+            release = {
+                'version': '99.0.1',
+                'api_revision': updater.API_REVISION,
+                'url': updater.DOWNLOAD_ROOT + 'AnY-App-99.0.1.zip',
+                'sha256': good_sha,
+                'size': len(good_zip),
+                'update_mode': 'bundle',
+                'bundle_runtime_abi': updater.RUNTIME_ABI,
+                'hot_restart': True,
+                'bundle_mode': 'windows_electron',
+                'app_dir': str(app_dir),
+            }
+            old_state = dict(updater.STATE)
+            old_release = updater.RELEASE
+            self.addCleanup(lambda: (updater.STATE.clear(), updater.STATE.update(old_state), setattr(updater, 'RELEASE', old_release)))
+            updater.STATE.update(state='downloading', update_mode='bundle', hot_restart=True)
+            updater.RELEASE = release
+            with patch.object(updater.sys, 'platform', 'win32'), \
+                 patch.object(updater.sys, 'frozen', True, create=True), \
+                 patch.object(updater.sys, 'executable', str(core)), \
+                 patch.dict('os.environ', {'ROUNDTABLE_OWNER_LIFECYCLE': '1'}), \
+                 patch('bridge.common.LOG_DIR', str(data_dir)), \
+                 patch.object(updater, '_open', return_value=io.BytesIO(good_zip)):
+                updater._download(release, str(app_dir))
+                self.assertEqual(updater.status()['state'], 'downloaded')
+                res = updater.start_install(lambda: True)
+                self.assertEqual(res['state'], 'restarting')
+                saved = json.loads((app_dir / 'state.json').read_text(encoding='utf-8'))
+                self.assertEqual(saved['active']['version'], '99.0.1')
+                self.assertEqual(saved['pending']['dir'], saved['active']['dir'])
+                self.assertEqual(saved['pending']['attempts'], 0)
+
 
 if __name__ == '__main__':
     unittest.main()

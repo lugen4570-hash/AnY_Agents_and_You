@@ -3,9 +3,10 @@ import hashlib
 import base64
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import platform
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -14,10 +15,12 @@ import time
 from typing import Any
 from urllib.parse import urlsplit
 import urllib.request
+import zipfile
 
+import bridge_boot
 from . import pal
 from .common import get_logger
-from .version import VERSION
+from .version import API_REVISION, RUNTIME_ABI, VERSION
 
 logger = get_logger(__name__)
 
@@ -25,6 +28,7 @@ MANIFEST = 'https://lugen4570-hash.github.io/AnY_Agents_and_You/update.json'
 DOWNLOAD_ROOT = 'https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/'
 MACOS_MANIFEST = MANIFEST.replace('/update.json', '/macos-update.json')
 MAX_INSTALLER = 256 * 1024 * 1024
+MAX_BUNDLE = 32 * 1024 * 1024
 CHUNK_SIZE = 128 * 1024
 RANGE_THRESHOLD = 1024 * 1024
 RANGE_WORKERS = 4
@@ -34,7 +38,7 @@ LOCK = threading.RLock()
 STATE: dict[str, Any] = {'state': 'idle', 'current': VERSION}
 RELEASE: dict[str, Any] | None = None
 CHECK_REVISION = 0
-_BUSY_STATES = ('downloading', 'installing')
+_BUSY_STATES = ('downloading', 'installing', 'restarting')
 _CANCEL_EVENT = threading.Event()
 _TRUSTED_REDIRECT_HOSTS = (
     'lugen4570-hash.github.io',
@@ -101,6 +105,60 @@ public static class AnYUpdateWindows {
 } catch { ReportFailure $_.Exception.Message; exit 1 }
 '''
 
+_PORTABLE_INSTALL_HELPER = r'''
+$ErrorActionPreference = 'Stop'
+function ReportFailure($message) {
+  Add-Type -AssemblyName System.Windows.Forms
+  [System.Windows.Forms.MessageBox]::Show($message, 'AnY 更新') | Out-Null
+}
+try {
+  $targetPid = [int]$env:ANY_UPDATE_CORE_PID
+  $deadline = (Get-Date).AddSeconds(45)
+  while (Get-Process -Id $targetPid -ErrorAction SilentlyContinue) {
+    if ((Get-Date) -ge $deadline) { throw 'AnY 未能安全退出，请关闭 AnY 后手动运行已下载的新版程序。' }
+    Start-Sleep -Milliseconds 200
+  }
+  $exe = $env:ANY_UPDATE_CORE_EXECUTABLE
+  $bak = "$exe.old"
+  if (Test-Path -LiteralPath $bak) { Remove-Item -LiteralPath $bak -Force -ErrorAction SilentlyContinue }
+  if (Test-Path -LiteralPath $exe) { Move-Item -LiteralPath $exe -Destination $bak -Force }
+  Copy-Item -LiteralPath $env:ANY_UPDATE_INSTALLER -Destination $exe -Force
+  Start-Process -FilePath $exe -WorkingDirectory (Split-Path -Parent $exe) | Out-Null
+} catch { ReportFailure $_.Exception.Message; exit 1 }
+'''
+
+_PORTABLE_BUNDLE_RELAUNCH = r'''
+$ErrorActionPreference = 'Stop'
+try {
+  $targetPid = [int]$env:ANY_UPDATE_CORE_PID
+  $deadline = (Get-Date).AddSeconds(30)
+  while (Get-Process -Id $targetPid -ErrorAction SilentlyContinue) {
+    if ((Get-Date) -ge $deadline) { exit 1 }
+    Start-Sleep -Milliseconds 200
+  }
+  $env:ROUNDTABLE_NO_BROWSER = '1'
+  Start-Process -FilePath $env:ANY_UPDATE_CORE_EXECUTABLE -WorkingDirectory (Split-Path -Parent $env:ANY_UPDATE_CORE_EXECUTABLE) | Out-Null
+} catch { exit 1 }
+'''
+
+
+def _current_log_dir() -> str | None:
+    try:
+        from . import common
+        return str(common.LOG_DIR)
+    except Exception:
+        return None
+
+
+def _bundle_root() -> tuple[Path | None, str]:
+    return pal.bundle_install_root(
+        frozen=getattr(sys, 'frozen', False),
+        executable=sys.executable,
+        platform=sys.platform,
+        environ=os.environ,
+        log_dir=_current_log_dir(),
+    )
+
 
 def version(value):
     text = str(value or '')
@@ -134,7 +192,60 @@ def install_root():
 
 
 def can_install():
+    if RELEASE and RELEASE.get('update_mode') == 'bundle':
+        return _bundle_root()[0] is not None
+    if RELEASE and RELEASE.get('portable_exe'):
+        app_dir, mode = _bundle_root()
+        return app_dir is not None and mode == 'portable' and not os.environ.get('PORTABLE_EXECUTABLE_DIR')
     return install_root() is not None
+
+
+def _parse_bundle_entry(bundle_raw: Any) -> dict[str, Any]:
+    if not isinstance(bundle_raw, dict):
+        raise ValueError('增量更新信息格式无效')
+    bv = str(bundle_raw.get('version') or '')
+    version(bv)
+    url = str(bundle_raw.get('url') or '')
+    if url != DOWNLOAD_ROOT + f'AnY-App-{bv}.zip':
+        raise ValueError('增量更新包地址无效')
+    sha = str(bundle_raw.get('sha256') or '').lower()
+    size = bundle_raw.get('size')
+    runtime_abi = bundle_raw.get('runtime_abi')
+    api_revision = bundle_raw.get('api_revision', API_REVISION)
+    if (
+        not re.fullmatch(r'[0-9a-f]{64}', sha)
+        or type(size) is not int
+        or not 0 < size <= MAX_BUNDLE
+        or type(runtime_abi) is not int
+        or runtime_abi < 1
+        or type(api_revision) is not int
+        or api_revision < 1
+    ):
+        raise ValueError('增量更新包校验信息无效')
+    return {
+        'version': bv,
+        'api_revision': api_revision,
+        'runtime_abi': runtime_abi,
+        'url': url,
+        'sha256': sha,
+        'size': size,
+        'notes': str(bundle_raw.get('notes') or '')[:1000],
+    }
+
+
+def _parse_portable_entry(portable_raw: Any) -> dict[str, Any]:
+    if not isinstance(portable_raw, dict):
+        raise ValueError('便携版更新信息格式无效')
+    pv = str(portable_raw.get('version') or '')
+    version(pv)
+    url = str(portable_raw.get('url') or '')
+    if url != DOWNLOAD_ROOT + f'AnY-Portable-{pv}.exe':
+        raise ValueError('便携版更新地址无效')
+    sha = str(portable_raw.get('sha256') or '').lower()
+    size = portable_raw.get('size')
+    if not re.fullmatch(r'[0-9a-f]{64}', sha) or type(size) is not int or not 0 < size <= MAX_INSTALLER:
+        raise ValueError('便携版校验信息无效')
+    return {'version': pv, 'url': url, 'sha256': sha, 'size': size}
 
 
 def parse_manifest(data, *, macos=False, macos_arch=None):
@@ -155,8 +266,77 @@ def parse_manifest(data, *, macos=False, macos_arch=None):
     size = data.get('size')
     if not re.fullmatch(r'[0-9a-f]{64}', sha) or type(size) is not int or not 0 < size <= MAX_INSTALLER:
         raise ValueError('安装包校验信息无效')
-    return {'version': v, 'url': url, 'sha256': sha, 'size': size, 'macos': macos, 'macos_arch': macos_arch,
-            'notes': str(data.get('notes') or '')[:1000]}
+    runtime_abi = data.get('runtime_abi')
+    if runtime_abi is not None and (type(runtime_abi) is not int or runtime_abi < 1):
+        raise ValueError('底座版本信息无效')
+    parsed: dict[str, Any] = {
+        'version': v,
+        'url': url,
+        'sha256': sha,
+        'size': size,
+        'macos': macos,
+        'macos_arch': macos_arch,
+        'notes': str(data.get('notes') or '')[:1000],
+        'runtime_abi': runtime_abi,
+        'update_mode': 'full',
+        'portable_exe': False,
+        'hot_restart': False,
+    }
+    if data.get('bundle') is not None:
+        parsed['bundle'] = _parse_bundle_entry(data['bundle'])
+    if data.get('portable') is not None:
+        parsed['portable'] = _parse_portable_entry(data['portable'])
+    return parsed
+
+
+def _select_release(manifest: dict[str, Any], *, macos: bool) -> dict[str, Any]:
+    app_dir, bundle_mode = _bundle_root()
+    bundle = manifest.get('bundle')
+    if (
+        isinstance(bundle, dict)
+        and app_dir is not None
+        and bundle['runtime_abi'] == RUNTIME_ABI
+        and version(bundle['version']) > version(VERSION)
+    ):
+        return {
+            'version': bundle['version'],
+            'api_revision': bundle['api_revision'],
+            'url': bundle['url'],
+            'sha256': bundle['sha256'],
+            'size': bundle['size'],
+            'notes': bundle['notes'] or manifest['notes'],
+            'macos': macos,
+            'macos_arch': manifest.get('macos_arch'),
+            'update_mode': 'bundle',
+            'bundle_runtime_abi': bundle['runtime_abi'],
+            'app_dir': str(app_dir),
+            'bundle_mode': bundle_mode,
+            'hot_restart': bundle_mode in ('windows_electron', 'macos_electron'),
+            'portable_exe': False,
+        }
+
+    portable = manifest.get('portable')
+    if (
+        not macos
+        and bundle_mode == 'portable'
+        and app_dir is not None
+        and not os.environ.get('PORTABLE_EXECUTABLE_DIR')
+        and isinstance(portable, dict)
+        and version(portable['version']) > version(VERSION)
+    ):
+        return {
+            'version': portable['version'],
+            'url': portable['url'],
+            'sha256': portable['sha256'],
+            'size': portable['size'],
+            'notes': manifest['notes'],
+            'macos': False,
+            'macos_arch': None,
+            'update_mode': 'full',
+            'portable_exe': True,
+            'hot_restart': False,
+        }
+    return manifest
 
 
 def check():
@@ -178,21 +358,41 @@ def check():
             raw = response.read(65537)
         if len(raw) > 65536:
             raise ValueError('更新信息过大')
-        release = parse_manifest(json.loads(raw), macos=macos, macos_arch=macos_arch)
+        parsed = parse_manifest(json.loads(raw), macos=macos, macos_arch=macos_arch)
+        release = _select_release(parsed, macos=macos)
         available = version(release['version']) > version(VERSION)
         with LOCK:
             if revision != CHECK_REVISION or STATE['state'] in _BUSY_STATES:
                 return status()
+            existing_path = Path(STATE.get('path') or '')
+            existing_ok = (
+                (existing_path.is_dir() and (existing_path / '.complete').is_file())
+                if release.get('update_mode') == 'bundle'
+                else existing_path.is_file()
+            )
             if (available and STATE['state'] == 'downloaded' and RELEASE
-                    and all(RELEASE[field] == release[field] for field in ('version', 'url', 'sha256', 'size'))
-                    and Path(STATE.get('path') or '').is_file()):
+                    and all(RELEASE.get(field) == release.get(field)
+                            for field in ('version', 'url', 'sha256', 'size', 'update_mode'))
+                    and existing_ok):
                 RELEASE = release
                 STATE.update(notes=release['notes'])
                 return status()
             RELEASE = release if available else None
-            STATE.update(state='available' if available else 'current', current=VERSION,
-                         latest=release['version'], notes=release['notes'], error='', path='', downloaded=0,
-                         speed=0, size=release['size'], macos_dmg=bool(macos_arch))
+            STATE.update(
+                state='available' if available else 'current',
+                current=VERSION,
+                latest=release['version'],
+                notes=release['notes'],
+                error='',
+                path='',
+                downloaded=0,
+                speed=0,
+                size=release['size'],
+                macos_dmg=bool(macos_arch) and release.get('update_mode') != 'bundle',
+                update_mode=release.get('update_mode', 'full'),
+                hot_restart=bool(release.get('hot_restart')),
+                portable_exe=bool(release.get('portable_exe')),
+            )
             return status()
     except Exception as exc:
         logger.debug("Update check failed: %s", exc)
@@ -233,12 +433,22 @@ def start_download(directory=None, auto_install=False, busy=None, stop_backend=N
         if not RELEASE:
             raise ValueError('请先检查可用更新')
         if auto_install and not can_install():
-            raise ValueError('应用内安装仅支持已安装的 Windows 桌面版。')
+            raise ValueError('应用内安装仅支持已安装的 Windows 桌面版或支持热更的发行版。')
         release = dict(RELEASE)
         CHECK_REVISION += 1
         _CANCEL_EVENT.clear()
-        STATE.update(state='downloading', downloaded=0, speed=0, path='', error='')
-    threading.Thread(target=_download, args=(release, directory, auto_install, busy, stop_backend), daemon=True).start()
+        STATE.update(
+            state='downloading',
+            downloaded=0,
+            speed=0,
+            path='',
+            error='',
+            update_mode=release.get('update_mode', 'full'),
+            hot_restart=bool(release.get('hot_restart')),
+            portable_exe=bool(release.get('portable_exe')),
+        )
+    target_dir = directory if directory is not None else release.get('app_dir')
+    threading.Thread(target=_download, args=(release, target_dir, auto_install, busy, stop_backend), daemon=True).start()
     return status()
 
 
@@ -253,9 +463,162 @@ def cancel_download():
         return status()
 
 
+def _extract_bundle_zip(zip_path: Path, app_dir: Path, expected_sha256: str, version_str: str, runtime_abi: int) -> Path:
+    stage = Path(tempfile.mkdtemp(prefix='.stage-', dir=app_dir))
+    try:
+        with zipfile.ZipFile(zip_path, 'r') as archive:
+            for info in archive.infolist():
+                raw_name = info.filename
+                mode_bits = (info.external_attr >> 16) & 0o170000
+                if mode_bits == 0o120000:
+                    raise ValueError('增量包包含不安全的符号链接')
+                posix = PurePosixPath(raw_name)
+                if (
+                    not raw_name
+                    or raw_name.startswith('/')
+                    or '\\' in raw_name
+                    or ':' in raw_name
+                    or '..' in posix.parts
+                    or not posix.parts
+                    or raw_name == '.complete'
+                ):
+                    raise ValueError('增量包包含不安全路径')
+                target = stage.joinpath(*posix.parts)
+                if info.is_dir():
+                    target.mkdir(parents=True, exist_ok=True)
+                    continue
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with archive.open(info, 'r') as src, target.open('xb') as dst:
+                    shutil.copyfileobj(src, dst)
+        (stage / '.complete').write_text(expected_sha256 + '\n', encoding='utf-8')
+        bridge_boot.verify_generation(stage, expected_sha256, runtime_abi)
+        gen_dir = app_dir / f'release-{version_str}-{expected_sha256[:12]}'
+        if gen_dir.exists():
+            try:
+                bridge_boot.verify_generation(gen_dir, expected_sha256, runtime_abi)
+                return gen_dir
+            except (OSError, ValueError):
+                shutil.rmtree(gen_dir, ignore_errors=True)
+        stage.replace(gen_dir)
+        return gen_dir
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
+
+
+def _start_bundle_install(release: dict[str, Any], stop_backend: Any) -> dict[str, Any]:
+    app_dir, bundle_mode = _bundle_root()
+    if app_dir is None:
+        raise ValueError('当前运行环境不支持业务包热更新。')
+    if stop_backend is None:
+        raise ValueError('无法安全退出当前后台，请手动重启后再更新。')
+    gen_dir = Path(STATE.get('path') or '')
+    runtime_abi = int(release.get('bundle_runtime_abi') or RUNTIME_ABI)
+    bridge_boot.verify_generation(gen_dir, release['sha256'], runtime_abi)
+
+    old_state = bridge_boot.read_state(app_dir)
+    old_active = old_state.get('active')
+    previous = (
+        old_active
+        if isinstance(old_active, dict) and old_active.get('dir') != gen_dir.name
+        else old_state.get('previous')
+    )
+    next_state = {
+        'active': {
+            'dir': gen_dir.name,
+            'version': release['version'],
+            'api_revision': int(release.get('api_revision') or API_REVISION),
+            'runtime_abi': runtime_abi,
+            'sha256': release['sha256'],
+        },
+        'previous': previous if isinstance(previous, dict) else None,
+        'pending': {'dir': gen_dir.name, 'attempts': 0},
+    }
+    bridge_boot.write_state_atomic(app_dir, next_state)
+
+    proc = None
+    try:
+        if bundle_mode == 'portable':
+            environment = dict(
+                os.environ,
+                ANY_UPDATE_CORE_PID=str(os.getpid()),
+                ANY_UPDATE_CORE_EXECUTABLE=str(Path(sys.executable).resolve()),
+            )
+            encoded = base64.b64encode(_PORTABLE_BUNDLE_RELAUNCH.encode('utf-16le')).decode('ascii')
+            proc = pal.launch_hidden_powershell(encoded, environment, popen=subprocess.Popen)
+        elif not (bundle_mode in ('windows_electron', 'macos_electron') and os.environ.get('ROUNDTABLE_OWNER_LIFECYCLE') == '1'):
+            raise ValueError('当前窗口壳未托管后台进程，请退出后重新打开完成更新。')
+
+        STATE.update(state='restarting', error='')
+        try:
+            stopped = stop_backend()
+        except Exception:
+            stopped = False
+        if not stopped:
+            raise ValueError('后台无法安全退出，请确认任务已完成后再更新。')
+        if proc is not None:
+            threading.Thread(target=_watch_install, args=(proc,), daemon=True).start()
+        return dict(STATE)
+    except Exception:
+        if proc is not None:
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+        bridge_boot.write_state_atomic(app_dir, old_state)
+        STATE.update(state='downloaded')
+        raise
+
+
 def start_install(stop_backend=None):
-    """Launch the verified installer for this installation, without force closing apps."""
+    """Launch the verified installer or activate a verified incremental bundle."""
     global CHECK_REVISION
+    with LOCK:
+        release_snapshot = dict(RELEASE) if RELEASE else None
+    if release_snapshot and release_snapshot.get('update_mode') == 'bundle':
+        with LOCK:
+            if STATE.get('state') != 'downloaded' or not RELEASE:
+                raise ValueError('请先下载并校验更新。')
+            CHECK_REVISION += 1
+            return _start_bundle_install(dict(RELEASE), stop_backend)
+    if release_snapshot and release_snapshot.get('portable_exe'):
+        app_dir, mode = _bundle_root()
+        if app_dir is None or mode != 'portable' or os.environ.get('PORTABLE_EXECUTABLE_DIR'):
+            raise ValueError('应用内安装仅支持可写目录中的 Windows 便携版。')
+        if stop_backend is None:
+            raise ValueError('无法安全退出当前后台，请手动运行新版本程序。')
+        with LOCK:
+            if STATE.get('state') != 'downloaded' or not RELEASE:
+                raise ValueError('请先下载并校验更新。')
+            release = dict(RELEASE)
+            installer = Path(STATE.get('path') or '')
+            if not installer.is_file() or installer.stat().st_size != release['size']:
+                raise ValueError('便携版新程序已丢失或被更改，请重新下载。')
+            if _hash_file(str(installer))[1] != release['sha256']:
+                raise ValueError('便携版新程序校验失败，请重新下载。')
+            environment = dict(
+                os.environ,
+                ANY_UPDATE_CORE_PID=str(os.getpid()),
+                ANY_UPDATE_CORE_EXECUTABLE=str(Path(sys.executable).resolve()),
+                ANY_UPDATE_INSTALLER=str(installer),
+            )
+            encoded = base64.b64encode(_PORTABLE_INSTALL_HELPER.encode('utf-16le')).decode('ascii')
+            proc = pal.launch_hidden_powershell(encoded, environment, popen=subprocess.Popen)
+            CHECK_REVISION += 1
+            STATE.update(state='installing', error='')
+            try:
+                stopped = stop_backend()
+            except Exception:
+                stopped = False
+            if not stopped:
+                try:
+                    proc.terminate()
+                except OSError:
+                    pass
+                STATE.update(state='downloaded', error='后台无法安全退出，请确认任务已完成后再更新。')
+                raise ValueError(STATE['error'])
+            threading.Thread(target=_watch_install, args=(proc,), daemon=True).start()
+            return dict(STATE)
+
     root = install_root()
     if root is None:
         raise ValueError('应用内安装仅支持 Windows 桌面版，请手动运行安装程序。')
@@ -474,7 +837,8 @@ def _download(release, directory=None, auto_install=False, busy=None, stop_backe
     temp: str | None = None
     created = None
     try:
-        folder = Path(directory) if directory else Path.home() / 'Downloads'
+        is_bundle = release.get('update_mode') == 'bundle'
+        folder = Path(directory or release.get('app_dir')) if (directory or (is_bundle and release.get('app_dir'))) else Path.home() / 'Downloads'
         folder.mkdir(parents=True, exist_ok=True)
         fd, temp_file = tempfile.mkstemp(prefix='.any-update-', suffix='.tmp', dir=folder)
         temp = temp_file
@@ -482,25 +846,35 @@ def _download(release, directory=None, auto_install=False, busy=None, stop_backe
         total, digest_hex = _hash_file(temp_file)
         if total != release['size'] or digest_hex != release['sha256']:
             raise ValueError('安装包校验失败')
-        if arch := release.get('macos_arch'):
-            name, extension = f"AnY-{release['version']}-macOS-{arch}", '.dmg'
-        elif release.get('macos'):
-            name, extension = f"AnY-{release['version']}-macOS-Python", '.zip'
+        if is_bundle:
+            runtime_abi = int(release.get('bundle_runtime_abi') or RUNTIME_ABI)
+            gen_dir = _extract_bundle_zip(Path(temp_file), folder, digest_hex, release['version'], runtime_abi)
+            os.unlink(temp_file)
+            temp = None
+            target_path = gen_dir
         else:
-            name, extension = 'AnY-Setup-' + release['version'], '.exe'
-        for i in range(1000):
-            path = folder / (name + (('-%d' % i) if i else '') + extension)
-            try:
-                # Reserve a fresh filename without overwriting existing files, then move atomically.
-                with open(path, 'xb'):
-                    created = path
-                os.replace(temp_file, path)
-                temp = None
-                break
-            except FileExistsError:
-                continue
-        else:
-            raise ValueError('下载目录中已有太多同名文件')
+            if arch := release.get('macos_arch'):
+                name, extension = f"AnY-{release['version']}-macOS-{arch}", '.dmg'
+            elif release.get('macos'):
+                name, extension = f"AnY-{release['version']}-macOS-Python", '.zip'
+            elif release.get('portable_exe'):
+                name, extension = 'AnY-Portable-' + release['version'], '.exe'
+            else:
+                name, extension = 'AnY-Setup-' + release['version'], '.exe'
+            for i in range(1000):
+                path = folder / (name + (('-%d' % i) if i else '') + extension)
+                try:
+                    # Reserve a fresh filename without overwriting existing files, then move atomically.
+                    with open(path, 'xb'):
+                        created = path
+                    os.replace(temp_file, path)
+                    temp = None
+                    break
+                except FileExistsError:
+                    continue
+            else:
+                raise ValueError('下载目录中已有太多同名文件')
+            target_path = path
         install_error = ''
         if auto_install:
             try:
@@ -509,7 +883,7 @@ def _download(release, directory=None, auto_install=False, busy=None, stop_backe
             except ValueError as error:
                 install_error = str(error)
         with LOCK:
-            STATE.update(state='downloaded', path=str(path), speed=0, error=install_error)
+            STATE.update(state='downloaded', path=str(target_path), speed=0, error=install_error)
             if auto_install and not install_error:
                 try:
                     start_install(stop_backend)

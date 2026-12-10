@@ -13,7 +13,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from ._shared import common_dot_dirs, find_command_with_dirs
+from ._shared import common_dot_dirs, find_command_with_dirs, is_writable_dir_target
 
 logger = logging.getLogger(__name__)
 
@@ -146,6 +146,40 @@ def can_install_desktop_update(
     platform: str | None = None,
 ) -> bool:
     return desktop_update_install_root(frozen=frozen, executable=executable, platform=platform) is not None
+
+
+def bundle_install_root(
+    frozen: bool | None = None,
+    executable: str | None = None,
+    *,
+    platform: str | None = None,
+    environ: Mapping[str, str] | None = None,
+    log_dir: str | None = None,
+) -> tuple[Path | None, str]:
+    plat = sys.platform if platform is None else platform
+    is_frozen = getattr(sys, "frozen", False) if frozen is None else bool(frozen)
+    if not is_frozen:
+        return None, "source"
+    env = os.environ if environ is None else environ
+    if is_msix_packaged(executable=executable, platform=plat, environ=env):
+        return None, "msix"
+    if plat == "win32":
+        from ._win32 import bundle_install_root as win_bundle_root
+
+        return win_bundle_root(frozen=is_frozen, executable=executable, platform=plat, environ=env, log_dir=log_dir)
+    if plat != "darwin":
+        return None, "unsupported"
+    if log_dir:
+        base_data = Path(log_dir).resolve()
+    else:
+        support = Path.home() / "Library" / "Application Support"
+        mac_data = support / "AnY"
+        legacy = support / "Cojam"
+        base_data = legacy if (not mac_data.exists() and legacy.exists()) else mac_data
+    app_dir = base_data / "app"
+    if not is_writable_dir_target(app_dir):
+        return None, "readonly"
+    return app_dir, "macos_electron"
 
 
 def launch_hidden_powershell(

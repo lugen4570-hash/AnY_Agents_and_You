@@ -1310,7 +1310,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(403, {"error": "请使用有管理权限的个人设备管理本会话成员"})
         if act in ('send', 'turn/retry', 'compact', 'wrapup', 'debate/start', 'debate/continue'):
             from . import updater
-            if updater.status().get('state') == 'installing':
+            if updater.status().get('state') in ('installing', 'restarting'):
                 return self._json(409, {"error": "AnY 正在更新，请重新打开后再操作"})
         if act == "upload":
             name = (parse_qs(qs).get("name") or [""])[0]
@@ -1627,7 +1627,7 @@ class Handler(BaseHTTPRequestHandler):
     def _external_post(self, recall=False):
         """给外部程序用：桌面应用里的 Claude、终端里的 Claude / Codex 等。room 不填 = 用户最近打开的那场。"""
         from . import updater
-        if updater.status().get('state') == 'installing':
+        if updater.status().get('state') in ('installing', 'restarting'):
             return self._json(409, {"error": "AnY 正在更新，请重新打开后再操作"})
         data = self._read_json()
         if data is None:
