@@ -16,10 +16,14 @@ permissions:
 
 jobs:
   bundle:
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
     timeout-minutes: 25
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      PYTHONUTF8: "1"
+    defaults:
+      run:
+        shell: pwsh
     steps:
       - uses: actions/checkout@v4
         with:
@@ -31,54 +35,64 @@ jobs:
         with:
           node-version: "22"
       - name: Install lint and typecheck tools
-        run: python -m pip install mypy ruff
+        run: python -m pip install pillow mypy ruff
       - name: Run static checks and core Python regression suites
         run: |
-          set -euo pipefail
-          node --check static/workspace.js
-          node --check static/agent-settings.js
-          node --check static/app-core.js
-          node --check static/connections.js
-          node --check static/update.js
-          node --check desktop_electron/core.cjs
-          node --check desktop_electron/main.cjs
+          $ErrorActionPreference = 'Stop'
+          foreach ($js in @('static/workspace.js','static/agent-settings.js','static/app-core.js','static/connections.js','static/update.js','static/guide-center.js','desktop_electron/core.cjs','desktop_electron/main.cjs')) {
+            node --check $js
+            if ($LASTEXITCODE -ne 0) { throw "node --check failed: $js" }
+          }
           node desktop_electron/tests/bundle-hot-restart.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'bundle-hot-restart failed' }
           python packaging/check_runtime_abi.py
-          python -m mypy --follow-imports=silent bridge_boot.py bridge/updater.py bridge/web.py bridge/common.py bridge/pal/__init__.py bridge/pal/_shared.py bridge/pal/_posix.py bridge/cli.py bridge/terminal.py
+          if ($LASTEXITCODE -ne 0) { throw 'check_runtime_abi failed' }
+          python -m mypy --follow-imports=silent bridge_boot.py bridge/updater.py bridge/web.py bridge/common.py bridge/pal bridge/cli.py bridge/terminal.py
+          if ($LASTEXITCODE -ne 0) { throw 'mypy failed' }
           python -m ruff check bridge bridge_boot.py packaging/build_app_bundle.py packaging/check_runtime_abi.py packaging/make_update_manifest.py
-          fixtures="$RUNNER_TEMP/any-test-harnesses"
-          mkdir -p "$fixtures"
-          for tool in codex claude; do
-            printf '#!/bin/sh\nexit 88\n' > "$fixtures/$tool"
-            chmod +x "$fixtures/$tool"
-          done
-          export PATH="$fixtures:$PATH"
+          if ($LASTEXITCODE -ne 0) { throw 'ruff check failed' }
+          $fixtures = Join-Path $env:RUNNER_TEMP 'any-test-harnesses'
+          New-Item -ItemType Directory -Path $fixtures -Force | Out-Null
+          foreach ($tool in @('codex', 'claude')) {
+            Set-Content -LiteralPath (Join-Path $fixtures "$tool.cmd") -Value '@exit /b 88' -Encoding ascii
+          }
+          $env:Path = "$fixtures;$env:Path"
           python tests/run_all.py
+          if ($LASTEXITCODE -ne 0) { throw 'tests/run_all.py failed' }
       - name: Build deterministic AnY-App bundle
         id: build
         run: |
-          set -euo pipefail
-          ver=$(python -c "from bridge.version import VERSION; print(VERSION)")
-          abi=$(python -c "from bridge.version import RUNTIME_ABI; print(RUNTIME_ABI)")
-          if [[ "${GITHUB_REF_TYPE:-}" == "tag" && "$GITHUB_REF_NAME" != "v${ver}-bundle" ]]; then
-            echo "Tag $GITHUB_REF_NAME does not match v${ver}-bundle" >&2
-            exit 1
-          fi
-          python packaging/build_app_bundle.py --output-dir dist
-          echo "version=$ver" >> "$GITHUB_OUTPUT"
-          echo "runtime_abi=$abi" >> "$GITHUB_OUTPUT"
+          $ErrorActionPreference = 'Stop'
+          $ver = (python -c "from bridge.version import VERSION; print(VERSION)").Trim()
+          $abi = (python -c "from bridge.version import RUNTIME_ABI; print(RUNTIME_ABI)").Trim()
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$ver-bundle") {
+            throw "Tag $env:GITHUB_REF_NAME does not match v$ver-bundle"
+          }
+          python packaging/build_app_bundle.py --output-dir dist --source-ref HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'build_app_bundle failed' }
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "runtime_abi=$abi" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
       - name: Publish bundle-only GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
         run: |
-          set -euo pipefail
-          ver="${{ steps.build.outputs.version }}"
-          tag="v${ver}-bundle"
-          if gh release view "$tag" --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            echo "Release $tag already exists; refusing to overwrite." >&2
-            exit 1
-          fi
-          cd dist
-          gh release create "$tag" --repo "${{ github.repository }}" --verify-tag --latest=false \
-            --title "AnY ${ver} App Bundle" \
-            --notes "AnY ${ver} 轻量业务热更包（RUNTIME_ABI=${{ steps.build.outputs.runtime_abi }}）。" \
-            "AnY-App-${ver}.zip" "AnY-App-${ver}.zip.sha256"
+          $ErrorActionPreference = 'Stop'
+          $ver = "${{ steps.build.outputs.version }}"
+          $abi = "${{ steps.build.outputs.runtime_abi }}"
+          $tag = "v$ver-bundle"
+          $ErrorActionPreference = 'Continue'
+          gh release view $tag --repo "${{ github.repository }}" *> $null
+          $exists = ($LASTEXITCODE -eq 0)
+          $ErrorActionPreference = 'Stop'
+          if ($exists) {
+            throw "Release $tag already exists; refusing to overwrite."
+          }
+          Push-Location dist
+          try {
+            gh release create $tag --repo "${{ github.repository }}" --verify-tag --latest=false `
+              --title "AnY $ver App Bundle" `
+              --notes "AnY $ver 轻量业务热更包（RUNTIME_ABI=$abi）。" `
+              "AnY-App-$ver.zip" "AnY-App-$ver.zip.sha256"
+            if ($LASTEXITCODE -ne 0) { throw 'gh release create failed' }
+          } finally {
+            Pop-Location
+          }
