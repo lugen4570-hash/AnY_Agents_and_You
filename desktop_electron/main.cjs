@@ -10,8 +10,11 @@ const { createCore, isMsixRuntime, readDistribution } = require('./core.cjs');
 const scheme = 'any-desktop';
 const origin = `${scheme}://app`;
 const startup = `${origin}/renderer/startup.html`;
-const assets = app.isPackaged ? path.join(process.resourcesPath, 'ui') : path.join(__dirname, '..');
+const defaultAssets = app.isPackaged ? path.join(process.resourcesPath, 'ui') : path.join(__dirname, '..');
 const renderer = path.join(__dirname, 'renderer');
+function activeAssets() {
+  return core?.activeAssetsDir?.() || defaultAssets;
+}
 const tab = randomBytes(24).toString('base64url');
 if (process.platform === 'win32' && app.isPackaged && app.name === 'AnY' && !isMsixRuntime(app, readDistribution(app))) {
   app.setAppUserModelId('com.any.desktop');
@@ -125,6 +128,40 @@ async function quitForUpdate() {
   app.quit();
 }
 
+async function restartCoreForUpdate() {
+  if (updating) return;
+  updating = true;
+  if (!core) { updating = false; return; }
+  await new Promise(resolve => setTimeout(resolve, 250));
+  let confirmed;
+  try {
+    const response = await core.request('/api/update/status');
+    confirmed = response.ok && (await response.json()).state === 'restarting';
+  } catch {
+    confirmed = true;
+  }
+  if (!confirmed) { updating = false; return; }
+  stopUpdatePoll();
+  clearInterval(heartbeatTimer);
+  rememberWorkspace();
+  const message = '正在应用更新并重启本机核心…';
+  setStatus('starting', message);
+  try {
+    if (window && !window.isDestroyed()) await window.loadURL(startup);
+    await core.restartForBundleUpdate();
+    if (closing) return;
+    await core.lease(tab, 'open');
+    setStatus('ready', '本机核心已连接');
+    if (window && !window.isDestroyed()) await window.loadURL(origin + '/' + workspaceQuery);
+    heartbeatTimer = setInterval(tick, 5000);
+  } catch (error) {
+    setStatus('error', error.message);
+    await logStartupError(error);
+  } finally {
+    updating = false;
+  }
+}
+
 async function pollUpdateState() {
   if (updating) { stopUpdatePoll(); return; }
   try {
@@ -132,6 +169,7 @@ async function pollUpdateState() {
     if (!response.ok) return;
     const data = await response.json();
     if (data.state === 'installing') void quitForUpdate();
+    else if (data.state === 'restarting') void restartCoreForUpdate();
     else if (data.state !== 'downloading') stopUpdatePoll();
   } catch { /* keep polling while a download is in flight */ }
 }
@@ -139,6 +177,7 @@ async function pollUpdateState() {
 function watchUpdateState(state) {
   if (updating) return;
   if (state === 'installing') { void quitForUpdate(); return; }
+  if (state === 'restarting') { void restartCoreForUpdate(); return; }
   if (state === 'downloading' && !updatePoll) {
     updatePoll = setInterval(pollUpdateState, 1500);
     if (typeof updatePoll.unref === 'function') updatePoll.unref();
@@ -154,7 +193,7 @@ async function serve(request) {
   if (url.host !== 'app' || url.username || url.password) return new Response(null, { status: 404 });
   const route = url.pathname;
   if (route === '/') {
-    let html = await fs.readFile(path.join(assets, 'index.html'), 'utf8');
+    let html = await fs.readFile(path.join(activeAssets(), 'index.html'), 'utf8');
     html = html.replace('__RT_TOKEN__', '').replace('</head>',
       `<meta name="any-browser-origin" content="${core.origin}">
       <link rel="stylesheet" href="/renderer/workspace.css">
@@ -172,7 +211,7 @@ async function serve(request) {
     return fileResponse(path.join(renderer, path.basename(route)));
   }
   if (/^\/static\/[\w.-]+$/.test(route) && !route.endsWith('.html') && route !== '/static/member-connector.zip') {
-    return fileResponse(path.join(assets, 'static', path.basename(route)));
+    return fileResponse(path.join(activeAssets(), 'static', path.basename(route)));
   }
   if (!(route.startsWith('/api/') || route.startsWith('/files/') || route === '/static/member-connector.zip')) {
     return new Response(null, { status: 404 });
@@ -316,7 +355,7 @@ function destroyTray() {
 function ensureTray() {
   if (tray) return tray;
   try {
-    const iconFile = path.join(assets, 'static', 'icon-192.png');
+    const iconFile = path.join(defaultAssets, 'static', 'icon-192.png');
     const img = nativeImage.createFromPath(iconFile);
     tray = new Tray(img.isEmpty() ? img : img.resize({ width: 16, height: 16 }));
     tray.setToolTip('AnY · 本地多 AI 协作工作台');

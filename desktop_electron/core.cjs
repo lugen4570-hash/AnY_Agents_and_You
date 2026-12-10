@@ -116,8 +116,118 @@ function coreEnvironment(app, location, port) {
   return env;
 }
 
+function parseVersionMeta(versionFile) {
+  const text = fs.readFileSync(versionFile, 'utf8');
+  const version = /^VERSION\s*=\s*"([^"]+)"/m.exec(text)?.[1];
+  const revision = Number(/^API_REVISION\s*=\s*(\d+)/m.exec(text)?.[1]);
+  const abiMatch = /^RUNTIME_ABI\s*=\s*(\d+)/m.exec(text);
+  const runtimeAbi = abiMatch ? Number(abiMatch[1]) : 1;
+  return { version, revision, runtimeAbi };
+}
+
+function readBundleStateFile(dataDir) {
+  const statePath = path.join(dataDir, 'app', 'state.json');
+  try {
+    if (!fs.existsSync(statePath)) return null;
+    const parsed = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeBundleStateAtomic(dataDir, state) {
+  const appDir = path.join(dataDir, 'app');
+  fs.mkdirSync(appDir, { recursive: true });
+  const target = path.join(appDir, 'state.json');
+  const tmp = path.join(appDir, `.state-${process.pid}-${Date.now()}.tmp`);
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(state, null, 2) + '\n', 'utf8');
+    fs.renameSync(tmp, target);
+  } catch (error) {
+    try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch {}
+    throw error;
+  }
+}
+
+function isValidGenerationDir(appDir, entry, expectedAbi) {
+  if (!entry || typeof entry !== 'object') return null;
+  const dirName = String(entry.dir || '');
+  if (!/^release-[0-9A-Za-z._-]+$/.test(dirName)) return null;
+  if (entry.runtime_abi !== expectedAbi) return null;
+  const genDir = path.join(appDir, dirName);
+  const completeFile = path.join(genDir, '.complete');
+  const versionFile = path.join(genDir, 'bridge', 'version.py');
+  const indexFile = path.join(genDir, 'index.html');
+  if (!fs.existsSync(completeFile) || !fs.existsSync(versionFile) || !fs.existsSync(indexFile)) return null;
+  const recorded = fs.readFileSync(completeFile, 'utf8').trim().toLowerCase();
+  const expectedSha = String(entry.sha256 || '').trim().toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(expectedSha) || recorded !== expectedSha) return null;
+  const bundleJson = path.join(genDir, 'BUNDLE.json');
+  if (fs.existsSync(bundleJson)) {
+    try {
+      const meta = JSON.parse(fs.readFileSync(bundleJson, 'utf8'));
+      if (meta?.app !== 'AnY' || meta?.runtime_abi !== expectedAbi) return null;
+    } catch {
+      return null;
+    }
+  }
+  return { genDir, versionFile };
+}
+
+function resolveBundleState(dataDir, baseVersionFile, baseAssetsDir, options = {}) {
+  const fallback = { isBundle: false, versionFile: baseVersionFile, assetsDir: baseAssetsDir };
+  if (!options.isPackaged || options.isMsix || !dataDir) return fallback;
+  let baseMeta;
+  try {
+    baseMeta = parseVersionMeta(baseVersionFile);
+  } catch {
+    return fallback;
+  }
+  const state = readBundleStateFile(dataDir);
+  if (!state || !state.active) return fallback;
+  const pending = state.pending;
+  if (pending && pending.dir === state.active.dir && Number(pending.attempts || 0) >= 2) {
+    return fallback;
+  }
+  const appDir = path.join(dataDir, 'app');
+  const valid = isValidGenerationDir(appDir, state.active, baseMeta.runtimeAbi);
+  if (!valid) return fallback;
+  return { isBundle: true, versionFile: valid.versionFile, assetsDir: valid.genDir };
+}
+
+function rollbackPendingBundle(dataDir, baseVersionFile) {
+  if (!dataDir) return false;
+  let baseMeta;
+  try {
+    baseMeta = parseVersionMeta(baseVersionFile);
+  } catch {
+    return false;
+  }
+  const state = readBundleStateFile(dataDir);
+  if (!state || !state.active || !state.pending || state.pending.dir !== state.active.dir) return false;
+  const appDir = path.join(dataDir, 'app');
+  const prev = state.previous;
+  const prevValid = isValidGenerationDir(appDir, prev, baseMeta.runtimeAbi);
+  const nextState = {
+    active: prevValid ? prev : null,
+    previous: null,
+    pending: null,
+  };
+  try {
+    writeBundleStateAtomic(dataDir, nextState);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function createCore(app) {
   const location = locateCore(app);
+  const defaultAssetsDir = app.isPackaged ? path.join(process.resourcesPath, 'ui') : path.resolve(__dirname, '..');
+  let currentBundle = resolveBundleState(location.data, location.versionFile, defaultAssetsDir, {
+    isPackaged: app.isPackaged, isMsix: location.isMsix,
+  });
   const basePort = Number(process.env.ROUNDTABLE_PORT || '8765');
   if (!Number.isInteger(basePort) || basePort < 1 || basePort > 65535) throw Error('AnY 本机端口无效。');
   let port = basePort;
@@ -185,11 +295,12 @@ function createCore(app) {
     throw Error(`本机端口 ${basePort}-${Math.min(65535, basePort + maxAttempts - 1)} 均已被占用，请释放端口后重试。`);
   }
 
-  async function connect() {
+  async function connectAttempt() {
     token = '';
-    const versionText = fs.readFileSync(location.versionFile, 'utf8');
-    const version = /^VERSION\s*=\s*"([^"]+)"/m.exec(versionText)?.[1];
-    const revision = Number(/^API_REVISION\s*=\s*(\d+)/m.exec(versionText)?.[1]);
+    currentBundle = resolveBundleState(location.data, location.versionFile, defaultAssetsDir, {
+      isPackaged: app.isPackaged, isMsix: location.isMsix,
+    });
+    const { version, revision } = parseVersionMeta(currentBundle.versionFile);
     let info = await pickAvailablePort();
     if (!info) {
       if (!child) {
@@ -227,6 +338,61 @@ function createCore(app) {
     token = credential;
   }
 
+  async function waitChildExit(timeoutMs = 15000) {
+    const deadline = Date.now() + timeoutMs;
+    while (child && Date.now() < deadline) {
+      await delay(150);
+    }
+    if (child) {
+      try { child.kill(); } catch {}
+      await delay(250);
+    }
+  }
+
+  async function connect() {
+    try {
+      await connectAttempt();
+    } catch (error) {
+      if (app.isPackaged && !location.isMsix && rollbackPendingBundle(location.data, location.versionFile)) {
+        if (child) {
+          try { child.kill(); } catch {}
+          await waitChildExit(3000);
+        }
+        child = null;
+        childError = null;
+        await connectAttempt();
+        return;
+      }
+      throw error;
+    }
+  }
+
+  async function restartForBundleUpdate() {
+    if (child) {
+      await waitChildExit(15000);
+    } else {
+      const deadline = Date.now() + 6000;
+      while (Date.now() < deadline) {
+        try {
+          const alive = await identity();
+          if (!alive) break;
+        } catch {
+          break;
+        }
+        await delay(200);
+      }
+      try {
+        if (await identity()) throw Error('本机核心由外部启动，请关闭旧窗口或终端后重新打开。');
+      } catch (err) {
+        if (err.message.includes('外部启动')) throw err;
+      }
+    }
+    child = null;
+    childError = null;
+    token = '';
+    await connect();
+  }
+
   async function lease(tab, action) {
     const response = await request('/api/ui/session', {
       method: 'POST',
@@ -237,11 +403,19 @@ function createCore(app) {
   }
 
   return {
-    connect, lease, request,
+    connect, lease, request, restartForBundleUpdate,
+    activeAssetsDir: () => currentBundle.assetsDir,
     get origin() { return origin; },
     get port() { return port; },
     log: path.join(location.data, 'bridge.log'),
   };
 }
 
-module.exports = { createCore, ensureMsixDataDir, isMsixRuntime, readDistribution };
+module.exports = {
+  createCore,
+  ensureMsixDataDir,
+  isMsixRuntime,
+  readDistribution,
+  resolveBundleState,
+  rollbackPendingBundle,
+};
