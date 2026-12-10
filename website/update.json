@@ -1,11 +1,11 @@
 {
   "app": "AnY",
-  "version": "2.8.63",
-  "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-Setup-2.8.63.exe",
-  "sha256": "b3717f78118273bfd0569ae8572d2a6ef142f42c2e1e5a9896bb733b45e94770",
-  "size": 155091228,
-  "notes": "CLI 新增外部联系人、房间创建和分享命令，交互终端支持添加联系人和生成邀请链接。桌面端更新 Harness 配置界面和上下文用量展示。Windows 安装包未签名。",
-  "windows_release": "v2.8.63-unsigned-windows",
+  "version": "2.8.64",
+  "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-Setup-2.8.64.exe",
+  "sha256": "e546679b24bdffa595f27c93496963704f137ab0032d2c83a9d20dfb25060945",
+  "size": 155158440,
+  "notes": "统一多端设备用户登录与游客登录：远程未登录页支持 6 位验证码 10 秒重连与重名替换；桌面端「我的设备」大瘦身并新增顶部审批提醒、4 档网络模式设置与未登录隐私收紧；CLI 新增 any connect / any use / any join 远程直连与主机审批；优化双栏 Harness 展示。Windows 安装包未签名。",
+  "windows_release": "v2.8.64-unsigned-windows",
   "companion_version": "2.8.50",
   "macos_version": "2.8.63",
   "macos_release": "v2.8.63-macos-electron"
