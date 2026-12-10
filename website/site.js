@@ -1016,20 +1016,44 @@ if (docSearch) {
     if (!q) {
       for (const sec of sections) sec.hidden = false;
       for (const blk of document.querySelectorAll('[data-doc-block]')) blk.hidden = false;
+      for (const row of document.querySelectorAll('[data-doc-row]')) row.hidden = false;
       if (searchStatus) searchStatus.textContent = '';
       return;
     }
 
     let matchedCount = 0;
     for (const sec of sections) {
+      const rows = [...sec.querySelectorAll('[data-doc-row]')];
+      let rowHit = false;
+      for (const row of rows) {
+        const hit = (row.textContent || '').toLowerCase().includes(q);
+        row.hidden = !hit;
+        if (hit) rowHit = true;
+      }
       const text = ((sec.textContent || '') + ' ' + (sec.dataset.keywords || '')).toLowerCase();
-      const matched = text.includes(q);
+      const matched = rowHit || text.includes(q);
+      if (matched && rows.length && !rowHit) {
+        // Section title/keywords matched even though no individual row did — show all rows
+        for (const row of rows) row.hidden = false;
+      }
       sec.hidden = !matched;
       if (matched) matchedCount += 1;
     }
     if (searchStatus) {
       searchStatus.textContent = matchedCount ? `找到 ${matchedCount} 个相关章节` : '没有匹配的章节，请换个关键词试试';
     }
+  });
+}
+
+for (const copyBtn of document.querySelectorAll('[data-copy-code]')) {
+  copyBtn.addEventListener('click', () => {
+    const block = copyBtn.closest('.cli-code-block');
+    const codeEl = block?.querySelector('pre code');
+    if (!codeEl) return;
+    const orig = copyBtn.textContent;
+    copyTextWithFeedback(codeEl.textContent, codeEl, copyBtn, '已复制', '已选中').finally(() => {
+      setTimeout(() => { copyBtn.textContent = orig; }, 1800);
+    });
   });
 }
 

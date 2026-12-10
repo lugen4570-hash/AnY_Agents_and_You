@@ -749,6 +749,141 @@ html:not(.has-js) .stage-tabs { display: none; }
   -webkit-backdrop-filter: blur(8px);
   color: var(--muted);
 }
+
+/* ===== CLI Documentation Page ===== */
+.cli-hero-kicker {
+  display: inline-block;
+  margin-bottom: 12px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
+  font: 12px var(--mono);
+}
+
+.cli-hero-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 20px;
+}
+
+.doc-sidebar-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+
+.doc-sidebar-foot a {
+  color: var(--muted);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.doc-sidebar-foot a:hover {
+  color: var(--ink);
+}
+
+.cli-code-block {
+  margin-top: 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper);
+  overflow: hidden;
+}
+
+.cli-code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.cli-code-block pre {
+  margin: 0;
+  padding: 12px 14px;
+  overflow-x: auto;
+  font: 13px/1.6 var(--mono);
+  color: var(--ink);
+}
+
+.cli-copy-btn {
+  padding: 3px 10px;
+  border-radius: 5px;
+  border: 1px solid var(--control-line);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.cli-copy-btn:hover {
+  background: var(--panel);
+}
+
+.cli-tui-preview {
+  margin: 14px 0 0;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper);
+  color: var(--ink);
+  font: 12.5px/1.55 var(--mono);
+  overflow-x: auto;
+}
+
+.cli-table-wrap {
+  margin-top: 12px;
+  overflow-x: auto;
+}
+
+.cli-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.cli-table th,
+.cli-table td {
+  text-align: left;
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+
+.cli-table th {
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.cli-table td code {
+  font: 13px var(--mono);
+  white-space: nowrap;
+}
+
+.cli-kbd {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--control-line);
+  background: var(--panel);
+  color: var(--ink);
+  font: 12px var(--mono);
+  white-space: nowrap;
+}
 .signal-motion-toggle:hover { color: var(--ink); border-color: var(--control-line); }
 .signal-motion-toggle svg { width: 15px; height: 15px; fill: currentColor; }
 .signal-motion-toggle .signal-play,

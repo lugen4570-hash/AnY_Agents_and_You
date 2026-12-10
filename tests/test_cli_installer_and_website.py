@@ -130,6 +130,46 @@ class CliInstallerAndWebsiteTests(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
+    def test_website_cli_docs_page_structure_and_command_completeness(self):
+        cli_html_path = ROOT / 'website' / 'cli.html'
+        self.assertTrue(cli_html_path.is_file(), 'website/cli.html must exist')
+        html = cli_html_path.read_text(encoding='utf-8')
+        for marker in (
+            'id="quickstart"',
+            'id="tui"',
+            'id="slash-commands"',
+            'id="subcommands"',
+            'id="workflows"',
+            'id="scripting"',
+            'id="env"',
+            'id="troubleshooting"',
+            'data-doc-search',
+            'data-doc-nav',
+            'data-copy-code',
+        ):
+            self.assertIn(marker, html, f'Missing marker {marker} in website/cli.html')
+
+        # Code-to-docs completeness: every TUI slash command in bridge/terminal_input.py
+        if str(ROOT) not in sys.path:
+            sys.path.insert(0, str(ROOT))
+        from bridge.terminal_input import COMMANDS
+        for name in COMMANDS:
+            self.assertIn(f'/{name}', html, f'TUI slash command /{name} missing from website/cli.html')
+
+        # Every top-level CLI subcommand in bridge/cli.py
+        for subcmd in (
+            'any open', 'any serve', 'any rooms', 'any send', 'any messages',
+            'any contact', 'any room', 'any device', 'any network',
+            'any connect', 'any hosts', 'any use', 'any join', 'any leave',
+            'any guest', 'any member', 'any login', 'any logout', 'any account',
+            'any agents', 'any doctor', 'any update',
+        ):
+            self.assertIn(subcmd, html, f'CLI subcommand `{subcmd}` missing from website/cli.html')
+
+        site_js = (ROOT / 'website' / 'site.js').read_text(encoding='utf-8')
+        self.assertIn('data-copy-code', site_js)
+        self.assertIn('data-doc-row', site_js)
+
 
 if __name__ == '__main__':
     unittest.main()

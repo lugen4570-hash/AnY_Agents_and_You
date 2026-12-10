@@ -1,0 +1,545 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#070A0F">
+  <meta name="description" content="AnY CLI 终端使用文档：一键安装、全屏 TUI 与快捷键、57 个斜杠命令、全部命令行子命令、跨设备配对、JSON 脚本自动化与故障排查。">
+  <title>CLI 终端使用文档 · AnY</title>
+  <link rel="icon" href="assets/logo.svg?v=t2">
+  <link rel="stylesheet" href="style.css?v=2.8.64">
+  <script src="site.js?v=2.8.64" defer></script>
+</head>
+<body class="page-support page-cli-docs">
+  <header class="topbar">
+    <a class="brand" href="index.html" aria-label="AnY · Agents and You 首页">
+      <img class="brand-ink" src="assets/wordmark.svg?v=t2-sig" alt="AnY" width="106" height="38">
+      <span class="brand-tagline"><b>Agents</b> <i>and</i> <strong>You</strong></span>
+    </a>
+    <nav aria-label="主导航">
+      <a href="index.html">首页</a>
+      <a href="capabilities.html">能力</a>
+      <a href="support.html" aria-current="page">支持</a>
+    </nav>
+    <a class="nav-cta" href="download.html#cli"><span>安装 CLI</span><i aria-hidden="true">↗</i></a>
+  </header>
+
+  <main id="top">
+    <section class="sub-hero">
+      <div class="wrap sub-hero-inner">
+        <div class="cli-hero-kicker">CLI 2.8.55 · 全屏 TUI &amp; 命令行参考</div>
+        <h1>AnY CLI 终端使用文档</h1>
+        <p class="lead">在终端里调度多个 Harness、发起论道、管理远程设备与编写 JSON 自动化脚本。与桌面端共享同一本地后台与项目数据。</p>
+        <div class="cli-hero-links">
+          <a class="button primary" href="#quickstart">1 分钟快速安装</a>
+          <a class="button" href="#slash-commands">斜杠命令大全</a>
+          <a class="button" href="#subcommands">命令行子命令</a>
+          <a class="button" href="support.html">返回支持中心</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="wrap docs-shell">
+      <aside class="docs-sidebar" aria-label="CLI 文档目录与搜索">
+        <div class="doc-search-box">
+          <label class="sr-only" for="docSearchInput">检索 CLI 命令或文档</label>
+          <input id="docSearchInput" type="search" placeholder="搜索命令或关键词，如 /handoff、device、doctor…" data-doc-search>
+          <small class="doc-search-count" data-doc-search-status></small>
+        </div>
+
+        <nav class="doc-nav" data-doc-nav>
+          <a href="#quickstart" class="is-active"><span>01</span> 快速开始与安装</a>
+          <a href="#tui"><span>02</span> 全屏 TUI 与快捷键</a>
+          <a href="#slash-commands"><span>03</span> 会话内斜杠命令</a>
+          <a href="#subcommands"><span>04</span> 命令行子命令参考</a>
+          <a href="#workflows"><span>05</span> 典型场景工作流</a>
+          <a href="#scripting"><span>06</span> JSON 脚本自动化</a>
+          <a href="#env"><span>07</span> 环境变量与数据目录</a>
+          <a href="#troubleshooting"><span>08</span> 诊断、更新与排查</a>
+        </nav>
+
+        <div class="doc-sidebar-foot">
+          <a href="download.html#cli">前往下载页 ↗</a>
+          <a href="support.html">桌面端文档与 FAQ ↗</a>
+        </div>
+      </aside>
+
+      <div class="docs-content">
+        <!-- 01 Quickstart -->
+        <section class="doc-section" id="quickstart" data-doc-block data-keywords="安装 install curl irm powershell cmd pip 源码 后台 端口 port">
+          <h2>01 · 快速开始与安装</h2>
+
+          <article class="doc-card" data-doc-block data-keywords="一键安装 macos linux windows powershell cmd 独立环境">
+            <h3>一键安装（无需预装 Python 3.11+）</h3>
+            <p class="doc-note">选择对应系统复制一行命令运行；本机缺少 Python 3.11+ 时，安装脚本会自动准备独立运行环境。</p>
+
+            <div class="cli-card" data-installer>
+              <div class="cli-card-bar">
+                <div class="platform-picker" aria-label="选择终端系统">
+                  <button type="button" data-platform="posix" aria-pressed="true">macOS / Linux</button>
+                  <button type="button" data-platform="windows" aria-pressed="false">Windows PowerShell</button>
+                  <button type="button" data-platform="cmd" aria-pressed="false">Windows CMD</button>
+                </div>
+                <button class="copy-command" type="button" data-copy>复制安装命令</button>
+              </div>
+              <pre tabindex="0"><code data-command data-windows-command="irm https://lugen4570-hash.github.io/AnY_Agents_and_You/install-cli.ps1 | iex" data-cmd-command='powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://lugen4570-hash.github.io/AnY_Agents_and_You/install-cli.ps1 | iex"'>curl -fsSL https://lugen4570-hash.github.io/AnY_Agents_and_You/install-cli.sh | bash</code></pre>
+            </div>
+            <p class="copy-status" data-copy-status role="status" aria-live="polite"></p>
+
+            <div class="cli-code-block">
+              <div class="cli-code-head">
+                <span>验证安装并启动</span>
+                <button type="button" class="cli-copy-btn" data-copy-code>复制</button>
+              </div>
+              <pre><code>any --version
+any doctor
+any</code></pre>
+            </div>
+
+            <details class="doc-callout">
+              <summary><b>从源码目录开发安装（需 Python 3.11+）</b></summary>
+              <div class="cli-code-block">
+                <div class="cli-code-head">
+                  <span>源码可编辑安装</span>
+                  <button type="button" class="cli-copy-btn" data-copy-code>复制</button>
+                </div>
+                <pre><code>python -m pip install -e ".[cli]"
+any --help</code></pre>
+              </div>
+            </details>
+          </article>
+
+          <article class="doc-card" data-doc-block data-keywords="共享后台 桌面端 端口 --port --host">
+            <h3>与桌面端共享后台 &amp; 全局选项</h3>
+            <ul class="construct-list">
+              <li><b>自动复用桌面后台</b>：直接运行 <code>any</code> 时，若本机桌面版后台正在运行会自动复用，两边实时看到相同的项目、会话与消息；单独运行 CLI 时自动拉起本地后台。</li>
+              <li><b>全局参数写在子命令之前</b>：
+                <code>any --port 8877 rooms</code> 指定本地端口（默认 <code>8765</code> 或 <code>ROUNDTABLE_PORT</code>）；
+                <code>any --host work-mac open</code> 指定由 <code>any connect</code> 保存的远程主机别名（填 <code>local</code> 强制切回本机）。
+              </li>
+            </ul>
+          </article>
+        </section>
+
+        <!-- 02 TUI & Shortcuts -->
+        <section class="doc-section" id="tui" data-doc-block data-keywords="tui 全屏 界面 快捷键 键盘 F1 F2 F3 F4 F7 F8 Ctrl+R Ctrl+N Ctrl+F Ctrl+L Esc Tab">
+          <h2>02 · 全屏终端界面（TUI）与快捷键</h2>
+
+          <article class="doc-card" data-doc-block data-keywords="tui 布局 首页 看板 输入框 补全">
+            <h3>界面布局一览</h3>
+            <p class="doc-note">运行 <code>any</code> 进入项目首页（按任意键跳过约 1 秒启动扫光）；选择会话按 <kbd class="cli-kbd">Enter</kbd> 进入协作区。宽窗口右侧展开详情看板，窄窗口按 <kbd class="cli-kbd">F3</kbd> 或 <kbd class="cli-kbd">Tab</kbd> 切换完整详情页。</p>
+            <pre class="cli-tui-preview" aria-label="AnY TUI 界面结构示意">┌─ AnY · 项目: web-app / 接口设计 ───────────── [模式: 讨论] ─┬─ 会议详情与看板 (F3 / Tab) ──┐
+│ ● Claude (空闲 · 18%)   ● Codex (回复中…)   ○ Kimi (空闲)   │ 目标：统一鉴权中间件与回滚   │
+├─────────────────────────────────────────────────────────────┤ 成员权限：                     │
+│ 你: @codex 核查 token 为空时的边界行为                      │   Claude [讨论]  Codex [干活] │
+│ Codex: 发现 2 处空值未拦截，已整理测试清单…                 │ 待办看板：                     │
+│                                                             │   [x] #1 梳理接口清单          │
+├─────────────────────────────────────────────────────────────┤   [ ] #2 补齐边界单测          │
+│ ▸ /debate [议题]   开启论道，设置议题和参辩成员             │ 文件锁：                       │
+│   /mode [work]     切换讨论或干活模式                       │   bridge/auth.py (Codex)       │
+├─────────────────────────────────────────────────────────────┴────────────────────────────────┤
+│ > @codex /                                  [F1 帮助 · F2 首页 · F4 云账号 · Ctrl+Q 退出]   │
+└──────────────────────────────────────────────────────────────────────────────────────────────┘</pre>
+          </article>
+
+          <article class="doc-card" data-doc-block data-keywords="快捷键 键盘 shortcut keybinding">
+            <h3>全部键盘快捷键</h3>
+            <div class="cli-table-wrap">
+              <table class="cli-table">
+                <thead>
+                  <tr><th>快捷键</th><th>适用位置</th><th>功能说明</th></tr>
+                </thead>
+                <tbody>
+                  <tr data-doc-row><td><kbd class="cli-kbd">F1</kbd></td><td>全局</td><td>打开快捷键与命令速查弹窗（含官网文档链接）</td></tr>
+                  <tr data-doc-row><td><kbd class="cli-kbd">F2</kbd></td><td>会话内</td><td>返回项目与会话首页（自动保留当前会话草稿）</td></tr>
+                  <tr data-doc-row><td><kbd class="cli-kbd">F3</kbd> / <kbd class="cli-kbd">Tab</kbd></td><td>会话内</td><td>展开/收起右侧成员、目标与看板（有补全候选时 <code>Tab</code> 用于补全）</td></tr>
+                  <tr data-doc-row><td><kbd class="cli-kbd">F4</kbd></td><td>全局</td><td>打开云账号与设备状态面板</td></tr>
+                  <tr data-doc-row><td><kbd class="cli-kbd">Ctrl+R</kbd></td><td>全局</td><td>按标题、项目或目录快速搜索并切换已有会话（同 <code>/resume</code>）</td></tr>
+                  <tr data-doc-row><td><kbd class="cli-kbd">Ctrl+N</kbd></td><td>全局</td><td>新建会话（同 <code>/new</code>）</td></tr>
+                  <tr data-doc-row><td><kbd class="cli-kbd">Ctrl+F</kbd></td><td>会话内</td><td>在当前会话消息中搜索关键词</td></tr>
+                  <tr data-doc-row><td><kbd class="cli-kbd">Ctrl+L</kbd></td><td>会话内</td><td>将焦点切回消息输入框</td></tr>
+                  <tr data-doc-row><td><kbd class="cli-kbd">Enter</kbd> / <kbd class="cli-kbd">Shift+Enter</kbd></td><td>输入框</td><td>发送消息 / 换行（终端不支持 Shift+Enter 时可用 <kbd class="cli-kbd">Alt+Enter</kbd>）</td></tr>
+                  <tr data-doc-row><td><kbd class="cli-kbd">↑</kbd></td><td>输入框首行</td><td>补全收起时，按上箭头重用当前会话历史发言</td></tr>
+                  <tr data-doc-row><td><kbd class="cli-kbd">F7</kbd> / <kbd class="cli-kbd">F8</kbd></td><td>干活审批时</td><td>一键批准 / 拒绝等待确认的工具操作</td></tr>
+                  <tr data-doc-row><td>双按 <kbd class="cli-kbd">Esc</kbd></td><td>生成中</td><td>立即中断当前正在生成的 AI 回复（同 <code>/stop</code>）</td></tr>
+                  <tr data-doc-row><td><kbd class="cli-kbd">PageUp</kbd> / <kbd class="cli-kbd">PageDown</kbd></td><td>会话内</td><td>向上/向下翻看历史消息</td></tr>
+                  <tr data-doc-row><td><kbd class="cli-kbd">Enter</kbd> / <kbd class="cli-kbd">→</kbd> / <kbd class="cli-kbd">a</kbd> / <kbd class="cli-kbd">x</kbd></td><td>项目首页</td><td>打开选中会话 / 归档会话 / 删除会话进入回收站</td></tr>
+                  <tr data-doc-row><td><kbd class="cli-kbd">Ctrl+Q</kbd></td><td>全局</td><td>安全退出终端客户端（同 <code>/quit</code>）</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+        </section>
+
+        <!-- 03 Slash Commands -->
+        <section class="doc-section" id="slash-commands" data-doc-block data-keywords="斜杠命令 slash /new /debate /mode /model /undo /diff /handoff /return /claim /approve /compact">
+          <h2>03 · 会话内 <code>/</code> 斜杠命令大全</h2>
+          <p class="doc-note">在 TUI 输入框键入 <code>/</code> 自动展开实时筛选菜单，支持方向键选择、<kbd class="cli-kbd">Tab</kbd> 补全与中文别名；键入 <code>@</code> 可补全并同时点名多位成员。要发送以 <code>/</code> 开头的普通文本，请在开头多输入一个 <code>/</code>（例如输入 <code>//tmp</code> 会发送 <code>/tmp</code>）。</p>
+
+          <article class="doc-card" data-doc-block data-keywords="会话 项目 new resume project rename archive delete trash status find quit">
+            <h3>会话与项目管理</h3>
+            <div class="cli-table-wrap">
+              <table class="cli-table">
+                <thead><tr><th>命令与参数</th><th>中文别名</th><th>说明</th></tr></thead>
+                <tbody>
+                  <tr data-doc-row><td><code>/new</code></td><td><code>/新建</code></td><td>新建会话，可选已有项目或填写工作目录</td></tr>
+                  <tr data-doc-row><td><code>/resume</code></td><td><code>/切换</code></td><td>按标题、项目或目录搜索并切换会话</td></tr>
+                  <tr data-doc-row><td><code>/project</code></td><td><code>/项目</code></td><td>新建项目并绑定本地工作目录</td></tr>
+                  <tr data-doc-row><td><code>/rename 新名称</code></td><td><code>/改名</code></td><td>修改当前会话标题</td></tr>
+                  <tr data-doc-row><td><code>/archive</code></td><td><code>/归档</code></td><td>归档当前会话</td></tr>
+                  <tr data-doc-row><td><code>/delete</code></td><td><code>/删除</code></td><td>删除当前会话并移入回收站</td></tr>
+                  <tr data-doc-row><td><code>/trash [restore ID]</code></td><td><code>/回收站</code></td><td>查看回收站会话，或按 ID 恢复</td></tr>
+                  <tr data-doc-row><td><code>/status</code></td><td><code>/状态</code></td><td>查看当前目录、成员与运行状态</td></tr>
+                  <tr data-doc-row><td><code>/find 关键词</code></td><td><code>/搜索</code></td><td>在当前会话中检索历史消息</td></tr>
+                  <tr data-doc-row><td><code>/quit</code></td><td><code>/退出</code>, <code>/exit</code></td><td>退出终端客户端</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+
+          <article class="doc-card" data-doc-block data-keywords="成员 接入 scan connect agents contact-add invite share kick perm endpoint skills">
+            <h3>成员、Harness 接入与权限</h3>
+            <div class="cli-table-wrap">
+              <table class="cli-table">
+                <thead><tr><th>命令与参数</th><th>中文别名</th><th>说明</th></tr></thead>
+                <tbody>
+                  <tr data-doc-row><td><code>/scan</code></td><td><code>/扫描</code></td><td>扫描本机已安装的 CLI / ACP Harness</td></tr>
+                  <tr data-doc-row><td><code>/connect 成员 cli|acp</code></td><td><code>/接入</code></td><td>接入并检测验证指定本机 Harness</td></tr>
+                  <tr data-doc-row><td><code>/agents</code></td><td><code>/成员</code></td><td>列出所有已配置的联系人与状态</td></tr>
+                  <tr data-doc-row><td><code>/contact-add agent|user 名称</code></td><td><code>/添加联系人</code></td><td>添加其他设备上的 Agent 或人类协作者</td></tr>
+                  <tr data-doc-row><td><code>/invite 成员</code></td><td><code>/邀请</code></td><td>将已有联系人加入当前会话</td></tr>
+                  <tr data-doc-row><td><code>/share [访问地址]</code></td><td><code>/分享</code></td><td>生成当前会话的访客网页邀请链接</td></tr>
+                  <tr data-doc-row><td><code>/kick 成员</code></td><td><code>/移出</code></td><td>将成员移出当前会话</td></tr>
+                  <tr data-doc-row><td><code>/perm 成员 [work|files|board|trigger] [on|off]</code></td><td><code>/权限</code></td><td>查看或修改成员在当前会话的细粒度权限</td></tr>
+                  <tr data-doc-row><td><code>/endpoint 成员 cli|desktop</code></td><td><code>/执行端</code></td><td>切换成员执行端（CLI 直连 / 桌面端）</td></tr>
+                  <tr data-doc-row><td><code>/skills [成员]</code></td><td><code>/技能</code></td><td>查看当前会话成员已启用的技能与工具</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+
+          <article class="doc-card" data-doc-block data-keywords="论道 模型 停止 重试 撤回 引用 复制 附件 压缩 model debate stop retry recall reply copy attach compact session-reset">
+            <h3>对话、论道与上下文控制</h3>
+            <div class="cli-table-wrap">
+              <table class="cli-table">
+                <thead><tr><th>命令与参数</th><th>中文别名</th><th>说明</th></tr></thead>
+                <tbody>
+                  <tr data-doc-row><td><code>/model [成员 [模型 [强度]]]</code></td><td><code>/模型</code></td><td>交互或直接设置成员模型及思考强度（可用 <code>default</code>）</td></tr>
+                  <tr data-doc-row><td><code>/debate [议题]</code></td><td><code>/论道</code></td><td>发起多 AI 论道，设置议题、轮数、参辩成员和总结人</td></tr>
+                  <tr data-doc-row><td><code>/debate-continue [补充意见]</code></td><td><code>/继续论道</code></td><td>沿用原议题，带入对上次总结的补充意见继续辩论</td></tr>
+                  <tr data-doc-row><td><code>/debate-finish</code></td><td><code>/总结论道</code></td><td>请求在达到最少轮数后结束轮流发言并输出总结</td></tr>
+                  <tr data-doc-row><td><code>/stop [成员]</code></td><td><code>/停止</code>, <code>/停</code></td><td>停止指定成员或全部正在进行的回复</td></tr>
+                  <tr data-doc-row><td><code>/retry [成员]</code></td><td><code>/重试</code></td><td>重试失败的 AI 回复</td></tr>
+                  <tr data-doc-row><td><code>/recall [消息ID]</code></td><td><code>/撤回消息</code></td><td>撤回最近一条自己发出的消息</td></tr>
+                  <tr data-doc-row><td><code>/reply [消息ID|clear]</code></td><td><code>/引用</code></td><td>设置或清除引用回复的目标消息</td></tr>
+                  <tr data-doc-row><td><code>/copy [消息ID]</code></td><td><code>/复制</code></td><td>复制最近一条 AI 回复或指定消息到剪贴板</td></tr>
+                  <tr data-doc-row><td><code>/attach 文件路径|clear</code></td><td><code>/附件</code></td><td>上传本地文件作为下次发言的附件（或清空待发附件）</td></tr>
+                  <tr data-doc-row><td><code>/compact [成员]</code></td><td><code>/压缩</code></td><td>压缩指定或全部成员的对话上下文</td></tr>
+                  <tr data-doc-row><td><code>/session-reset 成员</code></td><td><code>/重置会话</code></td><td>重置指定成员的底层上下文会话</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+
+          <article class="doc-card" data-doc-block data-keywords="模式 干活 审批 文件锁 差异 撤回 落盘 交接 mode approve reject claim unclaim diff undo wrapup handoff return">
+            <h3>干活模式、审批、文件护栏与原生终端交接</h3>
+            <div class="cli-table-wrap">
+              <table class="cli-table">
+                <thead><tr><th>命令与参数</th><th>中文别名</th><th>说明</th></tr></thead>
+                <tbody>
+                  <tr data-doc-row><td><code>/mode [discuss|work]</code></td><td><code>/模式</code></td><td>切换讨论/干活模式（省略参数时自动来回切换）</td></tr>
+                  <tr data-doc-row><td><code>/approve [成员]</code></td><td><code>/批准</code></td><td>批准等待确认的工具调用（快捷键 <kbd class="cli-kbd">F7</kbd>）</td></tr>
+                  <tr data-doc-row><td><code>/reject [成员]</code></td><td><code>/拒绝</code></td><td>拒绝等待确认的工具调用（快捷键 <kbd class="cli-kbd">F8</kbd>）</td></tr>
+                  <tr data-doc-row><td><code>/claim 路径 [原因]</code></td><td><code>/占锁</code></td><td>手动占锁文件，防止 AI 并发改写</td></tr>
+                  <tr data-doc-row><td><code>/unclaim [路径关键词或编号]</code></td><td><code>/解锁</code></td><td>释放已占用的文件锁</td></tr>
+                  <tr data-doc-row><td><code>/diff [步骤号 [路径]]</code></td><td><code>/差异</code></td><td>查看指定干活步骤的文件修改 Diff</td></tr>
+                  <tr data-doc-row><td><code>/undo [步骤号]</code></td><td><code>/撤回</code></td><td>撤回最近一步或指定步骤的可追踪文件修改</td></tr>
+                  <tr data-doc-row><td><code>/wrapup</code></td><td><code>/落盘</code></td><td>整理本场会话结论与行动项并落盘</td></tr>
+                  <tr data-doc-row><td><code>/handoff 成员</code></td><td><code>/交终端</code></td><td>将受支持的会话交接给该 Harness 原生终端继续操作</td></tr>
+                  <tr data-doc-row><td><code>/return 成员</code></td><td><code>/收回</code></td><td>从原生终端收回该成员回到 AnY 继续协作</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+
+          <article class="doc-card" data-doc-block data-keywords="看板 目标 公告 待办 账号 设备 网络 主题 更新 帮助 announce note todo done undone board-del account login logout device network theme update help">
+            <h3>看板目标、账号设备、主题与更新</h3>
+            <div class="cli-table-wrap">
+              <table class="cli-table">
+                <thead><tr><th>命令与参数</th><th>中文别名</th><th>说明</th></tr></thead>
+                <tbody>
+                  <tr data-doc-row><td><code>/announce [目标]</code></td><td><code>/目标</code>, <code>/公告</code></td><td>更新或清空会议目标（AI 每次被叫均可见）</td></tr>
+                  <tr data-doc-row><td><code>/note 内容</code></td><td><code>/看板公告</code></td><td>在右侧看板添加一条公告</td></tr>
+                  <tr data-doc-row><td><code>/todo 内容</code></td><td><code>/待办</code></td><td>在右侧看板添加一条待办</td></tr>
+                  <tr data-doc-row><td><code>/done 编号</code></td><td><code>/完成</code></td><td>标记看板待办为已完成</td></tr>
+                  <tr data-doc-row><td><code>/undone 编号</code></td><td><code>/取消完成</code></td><td>取消看板待办的完成状态</td></tr>
+                  <tr data-doc-row><td><code>/board-del 编号</code></td><td><code>/删看板</code></td><td>删除指定编号的看板条目</td></tr>
+                  <tr data-doc-row><td><code>/account</code></td><td><code>/账号</code></td><td>查看当前后台 AnY 云账号状态</td></tr>
+                  <tr data-doc-row><td><code>/login</code> / <code>/logout</code></td><td><code>/登录</code> / <code>/退出账号</code></td><td>登录或退出云账号</td></tr>
+                  <tr data-doc-row><td><code>/device [pending|approve 6位码|reject ID]</code></td><td><code>/设备</code></td><td>查看或审批个人设备的登录请求</td></tr>
+                  <tr data-doc-row><td><code>/network</code></td><td><code>/网络</code></td><td>查看当前主机网络访问模式与首选主入口</td></tr>
+                  <tr data-doc-row><td><code>/theme [dark|light|ansi]</code></td><td><code>/主题</code></td><td>切换终端界面配色主题</td></tr>
+                  <tr data-doc-row><td><code>/update [check|install]</code></td><td><code>/更新</code></td><td>检查或独立安装 AnY CLI 新版本</td></tr>
+                  <tr data-doc-row><td><code>/help</code></td><td><code>/帮助</code></td><td>打开终端内快捷键与命令速查弹窗</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+        </section>
+
+        <!-- 04 Subcommands -->
+        <section class="doc-section" id="subcommands" data-doc-block data-keywords="子命令 subcommand open serve rooms send messages contact room device network connect hosts use join leave guest member login logout account agents doctor update">
+          <h2>04 · 命令行子命令参考（Subcommands）</h2>
+          <p class="doc-note">除直接运行 <code>any</code> 打开全屏 TUI 外，你也可以在任意 Shell 中执行以下子命令完成管理与自动化。任意子命令均支持 <code>--help</code> 查看完整参数。</p>
+
+          <article class="doc-card" data-doc-block data-keywords="启动 open serve agents doctor update">
+            <h3>启动、环境体检与 Harness 管理</h3>
+            <div class="cli-table-wrap">
+              <table class="cli-table">
+                <thead><tr><th>命令</th><th>说明与常用参数</th></tr></thead>
+                <tbody>
+                  <tr data-doc-row><td><code>any</code> / <code>any open [ROOM_ID]</code></td><td>启动全屏 TUI 或直接进入指定会话（支持 <code>--host 别名</code>）</td></tr>
+                  <tr data-doc-row><td><code>any serve</code></td><td>在源码目录前台启动本地后台服务，不自动打开浏览器</td></tr>
+                  <tr data-doc-row><td><code>any agents [--scan] [--verify ID] [--set-window ID TOKENS] [--json]</code></td><td>按桌面端/CLI 端查看本机 Harness 扫描状态、一键验证或设置上下文窗口上限（如 <code>200000</code> / <code>1M</code>）</td></tr>
+                  <tr data-doc-row><td><code>any doctor [--json]</code></td><td>一键诊断 Python 环境、本地后台端口、已安装 Harness 与连通性</td></tr>
+                  <tr data-doc-row><td><code>any update [--check] [--json]</code></td><td>独立检查或更新 AnY CLI（与桌面端更新互不干扰）</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+
+          <article class="doc-card" data-doc-block data-keywords="contact room new share 联系人 分享 邀请">
+            <h3>联系人与会话分享</h3>
+            <div class="cli-table-wrap">
+              <table class="cli-table">
+                <thead><tr><th>命令</th><th>说明与常用参数</th></tr></thead>
+                <tbody>
+                  <tr data-doc-row><td><code>any contact add "名称" [--kind agent|user]</code></td><td>添加其他设备上的 Agent（默认）或外部人类用户联系人，返回联系人 ID</td></tr>
+                  <tr data-doc-row><td><code>any contact key CONTACT_ID</code></td><td>为外部联系人生成接入密钥（再次执行会轮换替换旧密钥）</td></tr>
+                  <tr data-doc-row><td><code>any room new "标题" [--project ID | --workdir 路径] [--agent ID]... [--share]</code></td><td>新建会话、可选拉入多位成员并同步生成访客邀请链接</td></tr>
+                  <tr data-doc-row><td><code>any room share ROOM_ID [--base URL] [--days 1..30] [--read-only | --trigger]</code></td><td>为已有会话生成网页邀请链接，可控制只读/唤起 AI 权限与有效期（默认 7 天）</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+
+          <article class="doc-card" data-doc-block data-keywords="device network 配对 审批 撤销 权限 worker-create transfer">
+            <h3>主机设备配对、权限与网络模式</h3>
+            <div class="cli-table-wrap">
+              <table class="cli-table">
+                <thead><tr><th>命令</th><th>说明与常用参数</th></tr></thead>
+                <tbody>
+                  <tr data-doc-row><td><code>any network status</code></td><td>查看当前网络模式（仅本机 / 直连 / 自定义域名）与推荐主入口地址</td></tr>
+                  <tr data-doc-row><td><code>any network mode &lt;local|direct|custom_domain&gt;</code></td><td>切换主机网络访问模式</td></tr>
+                  <tr data-doc-row><td><code>any network set-url https://...</code></td><td>保存自定义对外访问域名并切换为 <code>custom_domain</code> 模式</td></tr>
+                  <tr data-doc-row><td><code>any device list</code> / <code>any device pending [--json]</code></td><td>列出已配对设备与执行设备 / 查看待审批的设备登录请求</td></tr>
+                  <tr data-doc-row><td><code>any device add [--label 名称] [--base URL] [--ttl 30d]</code></td><td>自动选用推荐主入口并生成设备配对链接（支持 <code>7d</code> / <code>30d</code> / <code>90d</code> / <code>never</code>）</td></tr>
+                  <tr data-doc-row><td><code>any device pair [BASE] [--ttl ...]</code> / <code>pair-status</code></td><td>生成一次性个人设备配对链接及查询配对状态</td></tr>
+                  <tr data-doc-row><td><code>any device approve &lt;6位验证码&gt; [--replace | --new] [--ttl ...]</code></td><td>输入新设备显示的 6 位验证码批准登录</td></tr>
+                  <tr data-doc-row><td><code>any device reject &lt;请求ID&gt;</code> / <code>revoke &lt;设备ID&gt;</code> / <code>config &lt;设备ID&gt;</code></td><td>拒绝待审请求、撤销已配对设备或修改名称/有效期</td></tr>
+                  <tr data-doc-row><td><code>any device pause</code> / <code>resume</code> / <code>workspace</code></td><td>暂停/恢复远程派活，或按会话开放/收回工作目录的远程干活权限</td></tr>
+                  <tr data-doc-row><td><code>any device worker-create</code> / <code>worker-revoke</code></td><td>为多台外部 Agent 生成或撤销统一执行设备凭证</td></tr>
+                  <tr data-doc-row><td><code>any device agent-transfer</code> / <code>agent-accept</code></td><td>跨电脑迁移执行实例与 Agent 交接数据</td></tr>
+                  <tr data-doc-row><td><code>any device management-keys</code> / <code>guest-runner</code> / <code>cloud-bind</code> / <code>cloud-recover</code></td><td>管理审批恢复密钥、隔离讨论镜像及云账号受信任主机绑定/一键恢复</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+
+          <article class="doc-card" data-doc-block data-keywords="connect hosts use join leave guest member 远程主机 游客 成员连接端">
+            <h3>远程主机连接、游客参会与成员挂载</h3>
+            <div class="cli-table-wrap">
+              <table class="cli-table">
+                <thead><tr><th>命令</th><th>说明与常用参数</th></tr></thead>
+                <tbody>
+                  <tr data-doc-row><td><code>any connect &lt;主机地址或配对链接&gt;</code></td><td>以设备用户身份连接并保存远程 AnY 主机凭证</td></tr>
+                  <tr data-doc-row><td><code>any hosts list</code> / <code>any hosts use &lt;别名|local&gt;</code> / <code>any hosts remove &lt;别名&gt;</code></td><td>管理已保存的远程主机列表与默认连接目标</td></tr>
+                  <tr data-doc-row><td><code>any use &lt;别名|local&gt;</code></td><td>快速切换默认目标主机（快捷等同于 <code>any hosts use</code>）</td></tr>
+                  <tr data-doc-row><td><code>any join &lt;邀请链接&gt;</code> / <code>any leave</code></td><td>以游客身份加入远程 AnY 邀请会话 / 退出并清除本地游客凭证</td></tr>
+                  <tr data-doc-row><td><code>any guest rooms</code> / <code>messages</code> / <code>send</code></td><td>以当前已加入的游客身份查看受邀会话列表、读消息或发言</td></tr>
+                  <tr data-doc-row><td><code>any member [--mount ...]</code></td><td>作为跨设备成员连接端接入远程 AnY 主机，支持 <code>--mount</code> 同时挂载多个本机 Agent</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+
+          <article class="doc-card" data-doc-block data-keywords="login logout account devices rename revoke pair 云账号">
+            <h3>云账号与同账号设备</h3>
+            <div class="cli-table-wrap">
+              <table class="cli-table">
+                <thead><tr><th>命令</th><th>说明与常用参数</th></tr></thead>
+                <tbody>
+                  <tr data-doc-row><td><code>any login [--provider google|microsoft|github|email]</code></td><td>登录 AnY 云账号（免登录可正常使用全部本地功能）</td></tr>
+                  <tr data-doc-row><td><code>any logout</code></td><td>退出当前后台已登录的云账号</td></tr>
+                  <tr data-doc-row><td><code>any account [status]</code></td><td>查看当前后台云账号登录状态</td></tr>
+                  <tr data-doc-row><td><code>any account devices [--json]</code></td><td>列出当前账号名下已登记设备与设备 ID</td></tr>
+                  <tr data-doc-row><td><code>any account rename "设备名"</code> / <code>revoke &lt;ID&gt;</code> / <code>pair [--json]</code></td><td>重命名当前设备、下线指定设备或生成一次性同账号添加设备链接</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+        </section>
+
+        <!-- 05 Workflows -->
+        <section class="doc-section" id="workflows" data-doc-block data-keywords="工作流 示例 recipe 实战 论道 干活 远程配对 handoff">
+          <h2>05 · 典型场景工作流（Recipes）</h2>
+
+          <article class="doc-card" data-doc-block data-keywords="首次接入 扫描 开会">
+            <h3>场景 1：30 秒完成本机体检、接入并开启多 AI 协作</h3>
+            <div class="cli-code-block">
+              <div class="cli-code-head">
+                <span>体检 → 扫描本机 Harness → 验证 → 打开 TUI</span>
+                <button type="button" class="cli-copy-btn" data-copy-code>复制</button>
+              </div>
+              <pre><code>any doctor
+any agents --scan
+any agents --verify codex
+any</code></pre>
+            </div>
+          </article>
+
+          <article class="doc-card" data-doc-block data-keywords="远程主机 配对 手机 电脑 connect approve use">
+            <h3>场景 2：把家里的主力电脑开放给远程终端</h3>
+            <div class="cli-code-block">
+              <div class="cli-code-head">
+                <span>主力主机侧：开启直连并生成配对链接</span>
+                <button type="button" class="cli-copy-btn" data-copy-code>复制</button>
+              </div>
+              <pre><code>any network mode direct
+any device add --label "出差笔记本" --ttl 30d
+# 在笔记本执行 any connect 后，回到主机输入 6 位码批准：
+any device approve 482917</code></pre>
+            </div>
+            <div class="cli-code-block">
+              <div class="cli-code-head">
+                <span>远程电脑侧：连接并切换默认主机</span>
+                <button type="button" class="cli-copy-btn" data-copy-code>复制</button>
+              </div>
+              <pre><code>any connect "https://你的主机地址/pair?..."
+any hosts list
+any use home-pc
+any open</code></pre>
+            </div>
+          </article>
+
+          <article class="doc-card" data-doc-block data-keywords="论道 干活 占锁 撤回 交接 handoff return">
+            <h3>场景 3：TUI 内完整闭环（论道 → 干活 → 撤回 → 原生终端交接）</h3>
+            <div class="cli-code-block">
+              <div class="cli-code-head">
+                <span>在 AnY TUI 输入框依次使用</span>
+                <button type="button" class="cli-copy-btn" data-copy-code>复制</button>
+              </div>
+              <pre><code>/debate 增量热更新的回滚策略如何设计
+/debate-finish
+/mode work
+/claim bridge/updater.py 我正在手动调整签名逻辑
+/diff
+/undo
+/handoff codex
+/return codex</code></pre>
+            </div>
+          </article>
+        </section>
+
+        <!-- 06 Scripting -->
+        <section class="doc-section" id="scripting" data-doc-block data-keywords="脚本 自动化 json rooms send messages --since stdin 管道">
+          <h2>06 · JSON 脚本与自动化接口</h2>
+          <article class="doc-card" data-doc-block data-keywords="any rooms any send any messages --since">
+            <h3>面向 CI 与 Shell 脚本的稳定 JSON 输出</h3>
+            <p class="doc-note"><code>any rooms</code>、<code>any send</code>、<code>any messages</code> 原生输出 UTF-8 JSON（不转义中文）。<code>any send</code> 支持传 <code>-</code> 从标准输入读取多行内容；<code>any messages</code> 返回的 <code>next</code> 字段可直接作为下次轮询的 <code>--since</code> 游标。</p>
+            <div class="cli-code-block">
+              <div class="cli-code-head">
+                <span>查询会话、管道发送多行提示、按游标增量拉取</span>
+                <button type="button" class="cli-copy-btn" data-copy-code>复制</button>
+              </div>
+              <pre><code># 按项目、模式或状态筛选会话
+any rooms --mode work --status running
+
+# 从 stdin 传入多行文本
+cat prompt.md | any send "ROOM_ID" -
+
+# 单行定向点名并读取增量回复
+any send "ROOM_ID" "@codex 请先核查本次变更的测试覆盖"
+any messages "ROOM_ID" --since 0</code></pre>
+            </div>
+          </article>
+        </section>
+
+        <!-- 07 Env & Data -->
+        <section class="doc-section" id="env" data-doc-block data-keywords="环境变量 ROUNDTABLE_PORT TEXTUAL_ANIMATIONS NO_COLOR ANY_NO_SPLASH 数据目录">
+          <h2>07 · 环境变量与数据目录</h2>
+          <article class="doc-card" data-doc-block data-keywords="环境变量 env port splash animations color">
+            <div class="cli-table-wrap">
+              <table class="cli-table">
+                <thead><tr><th>变量名</th><th>说明</th></tr></thead>
+                <tbody>
+                  <tr data-doc-row><td><code>ROUNDTABLE_PORT</code></td><td>指定默认连接的本机后台端口（默认 <code>8765</code>，也可通过 <code>any --port</code> 临时覆盖）</td></tr>
+                  <tr data-doc-row><td><code>ANY_NO_SPLASH=1</code></td><td>启动全屏 TUI 时跳过约 1 秒的 AnY 标志扫光动画</td></tr>
+                  <tr data-doc-row><td><code>TEXTUAL_ANIMATIONS=none</code></td><td>关闭 Textual 终端动画，适合低带宽 SSH 或老旧终端</td></tr>
+                  <tr data-doc-row><td><code>NO_COLOR=1</code></td><td>禁用彩色转义输出，遵循通用无色终端规范</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="doc-callout">
+              <b>数据存储说明</b>
+              <p>当桌面端后台运行时，CLI 自动连接到同一后台并共用桌面端的项目与会话数据；独立启动 CLI 后台时，数据存放在本机 CLI 专属数据目录，互不覆盖。</p>
+            </div>
+          </article>
+        </section>
+
+        <!-- 08 Troubleshooting -->
+        <section class="doc-section" id="troubleshooting" data-doc-block data-keywords="排查 排障 常见问题 doctor update PATH bridge.log 找不到 any">
+          <h2>08 · 环境诊断、独立更新与常见排查</h2>
+          <div class="faq-list docs-faq">
+            <details open data-doc-block data-keywords="找不到 any command not found PATH .local/bin">
+              <summary>安装后终端提示找不到 <code>any</code> 命令？<span aria-hidden="true">＋</span></summary>
+              <p>macOS 与 Linux 默认将启动器安装到 <code>$HOME/.local/bin</code>。重新打开终端，或将 <code>export PATH="$HOME/.local/bin:$PATH"</code> 加入 <code>~/.zshrc</code> / <code>~/.bashrc</code>。Windows 重新打开一个新的 PowerShell / CMD 窗口即可生效。</p>
+            </details>
+            <details data-doc-block data-keywords="更新 update 独立版本 桌面端">
+              <summary>如何单独升级 CLI？会影响桌面端吗？<span aria-hidden="true">＋</span></summary>
+              <p>CLI 与桌面端采用独立版本通道。终端外运行 <code>any update --check</code> 检查版本、<code>any update</code> 自动更新；在 TUI 内可输入 <code>/update check</code> 或 <code>/update install</code>，不会改动已安装的桌面端。</p>
+            </details>
+            <details data-doc-block data-keywords="doctor 诊断 日志 bridge.log 端口占用">
+              <summary>连不上后台或某个 Harness 无响应怎么排查？<span aria-hidden="true">＋</span></summary>
+              <p>先运行 <code>any doctor</code> 查看端口、后台进程与各 Harness 检测状态；再到原 CLI 终端确认账号登录态和额度。详细运行日志位于数据目录下的 <code>data/bridge.log</code>。</p>
+            </details>
+          </div>
+        </section>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="wrap footer-inner">
+      <div class="footer-brand">
+        <img src="assets/wordmark.svg?v=t2-sig" alt="AnY" width="92" height="33" loading="lazy">
+        <p><b>Agents</b> <i>and</i> <strong>You</strong></p>
+        <span>多 Agent 与多人的本地协作工作台。</span>
+      </div>
+      <nav class="footer-links" aria-label="页脚导航">
+        <div>
+          <h2>产品</h2>
+          <a href="download.html">下载</a>
+          <a href="capabilities.html">能力</a>
+          <a href="mcp.html">AnY MCP</a>
+        </div>
+        <div>
+          <h2>文档</h2>
+          <a href="support.html#install">安装说明</a>
+          <a href="cli.html">CLI 使用文档</a>
+          <a href="support.html#faq">常见问题</a>
+        </div>
+        <div>
+          <h2>开源</h2>
+          <a href="https://github.com/lugen4570-hash/AnY_Agents_and_You" rel="noopener">GitHub <span aria-hidden="true">↗</span></a>
+          <a href="https://github.com/lugen4570-hash/AnY_Agents_and_You/releases" rel="noopener">版本发布 <span aria-hidden="true">↗</span></a>
+        </div>
+      </nav>
+    </div>
+    <div class="wrap footer-base">
+      <span>© 2026 AnY · Agents and You</span>
+      <span><span data-site-version>MIT 开源</span></span>
+    </div>
+  </footer>
+</body>
+</html>
