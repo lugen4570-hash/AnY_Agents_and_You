@@ -24,11 +24,23 @@ $commonArgs = @(
     "--add-data", "static;static",
     "--add-data", "bridge\presets;bridge\presets",
     "--add-data", "bridge\catalog;bridge\catalog",
+    "--hidden-import", "bridge_boot",
     "--hidden-import", "bridge.web",
     "--hidden-import", "bridge.acp",
     "--hidden-import", "bridge.discovery",
     "--hidden-import", "bridge.conn_settings",
     "--hidden-import", "bridge.mcp_stdio",
+    "--hidden-import", "sqlite3",
+    "--hidden-import", "html.parser",
+    "--hidden-import", "xml.etree.ElementTree",
+    "--hidden-import", "zipfile",
+    "--hidden-import", "tarfile",
+    "--hidden-import", "asyncio",
+    "--hidden-import", "concurrent.futures",
+    "--hidden-import", "csv",
+    "--hidden-import", "hmac",
+    "--hidden-import", "secrets",
+    "--hidden-import", "mimetypes",
     "roundtable.py"
 )
 

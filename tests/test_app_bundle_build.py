@@ -1,0 +1,87 @@
+import hashlib
+import importlib.util
+import json
+from pathlib import Path
+import tempfile
+import unittest
+import zipfile
+
+from bridge.version import API_REVISION, RUNTIME_ABI, VERSION
+
+
+def _load_script(name: str):
+    path = Path(__file__).resolve().parents[1] / "packaging" / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(f"any_{name}", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class AppBundleBuildTests(unittest.TestCase):
+    def test_build_bundle_contains_required_entries_and_valid_checksums(self):
+        build_app_bundle = _load_script("build_app_bundle")
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            result = build_app_bundle.build_bundle(root, out_dir)
+            archive_path = result["path"]
+            self.assertEqual(archive_path.name, f"AnY-App-{VERSION}.zip")
+            self.assertTrue(archive_path.is_file())
+            self.assertEqual(result["version"], VERSION)
+            self.assertEqual(result["api_revision"], API_REVISION)
+            self.assertEqual(result["runtime_abi"], RUNTIME_ABI)
+            self.assertEqual(result["size"], archive_path.stat().st_size)
+            self.assertEqual(result["sha256"], hashlib.sha256(archive_path.read_bytes()).hexdigest())
+
+            sha_file = out_dir / f"{archive_path.name}.sha256"
+            self.assertTrue(sha_file.is_file())
+            self.assertIn(result["sha256"], sha_file.read_text(encoding="utf-8"))
+
+            with zipfile.ZipFile(archive_path, "r") as zf:
+                self.assertIsNone(zf.testzip())
+                names = set(zf.namelist())
+                self.assertIn("BUNDLE.json", names)
+                self.assertIn("CHECKSUMS.json", names)
+                self.assertIn("index.html", names)
+                self.assertIn("static/member-connector.zip", names)
+                self.assertIn("bridge/version.py", names)
+                self.assertFalse(any("__pycache__" in n or n.startswith("data/") for n in names))
+
+                meta = json.loads(zf.read("BUNDLE.json").decode("utf-8"))
+                self.assertEqual(meta["app"], "AnY")
+                self.assertEqual(meta["version"], VERSION)
+                self.assertEqual(meta["api_revision"], API_REVISION)
+                self.assertEqual(meta["runtime_abi"], RUNTIME_ABI)
+
+                checksums = json.loads(zf.read("CHECKSUMS.json").decode("utf-8"))
+                self.assertEqual(set(checksums.keys()), names - {"CHECKSUMS.json"})
+                for rel, expected_sha in checksums.items():
+                    self.assertEqual(hashlib.sha256(zf.read(rel)).hexdigest(), expected_sha)
+
+    def test_build_bundle_is_deterministic_across_repeated_runs(self):
+        build_app_bundle = _load_script("build_app_bundle")
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp1, tempfile.TemporaryDirectory() as tmp2:
+            r1 = build_app_bundle.build_bundle(root, Path(tmp1))
+            r2 = build_app_bundle.build_bundle(root, Path(tmp2))
+            self.assertEqual(r1["sha256"], r2["sha256"])
+            self.assertEqual(r1["path"].read_bytes(), r2["path"].read_bytes())
+
+    def test_check_runtime_abi_accepts_current_bridge_imports(self):
+        check_runtime_abi = _load_script("check_runtime_abi")
+        root = Path(__file__).resolve().parents[1]
+        self.assertEqual(check_runtime_abi.check_tree(root), [])
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = Path(tmp)
+            (fake / "bridge").mkdir()
+            (fake / "bridge_boot.py").write_text("import json\n", encoding="utf-8")
+            (fake / "bridge" / "__init__.py").write_text("", encoding="utf-8")
+            (fake / "bridge" / "bad.py").write_text("import nonexistent_third_party_pkg\n", encoding="utf-8")
+            errors = check_runtime_abi.check_tree(fake)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("nonexistent_third_party_pkg", errors[0])
+
+
+if __name__ == "__main__":
+    unittest.main()
