@@ -170,6 +170,15 @@ class CliInstallerAndWebsiteTests(unittest.TestCase):
         self.assertIn('data-copy-code', site_js)
         self.assertIn('data-doc-row', site_js)
 
+    def test_website_pages_and_docs_cross_link_cli_html(self):
+        for page in ('index.html', 'capabilities.html', 'support.html', 'download.html', 'mcp.html'):
+            content = (ROOT / 'website' / page).read_text(encoding='utf-8')
+            self.assertIn('cli.html', content, f'website/{page} must link to cli.html')
+        cli_md = (ROOT / 'docs' / 'CLI.md').read_text(encoding='utf-8')
+        self.assertIn('https://lugen4570-hash.github.io/AnY_Agents_and_You/cli.html', cli_md)
+        for cmd in ('any doctor', 'any agents', 'any device', 'any network', 'any connect', 'any join'):
+            self.assertIn(cmd, cli_md, f'docs/CLI.md missing `{cmd}`')
+
 
 if __name__ == '__main__':
     unittest.main()

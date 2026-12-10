@@ -752,7 +752,11 @@ def main(argv=None):
     if argv and argv[0] == "member":
         from .member import main as run_member
         return run_member(argv[1:] or ["--help"])
-    parser = argparse.ArgumentParser(prog="any", description="AnY 终端客户端")
+    parser = argparse.ArgumentParser(
+        prog="any",
+        description="AnY 终端客户端",
+        epilog="完整 CLI 使用文档：https://lugen4570-hash.github.io/AnY_Agents_and_You/cli.html",
+    )
     parser.add_argument("--version", action="version", version=f"AnY CLI {CLI_VERSION}")
     parser.add_argument("--port", type=port_number, default=os.environ.get("ROUNDTABLE_PORT", "8765"),
                         help="本机后台端口（默认 8765 或 ROUNDTABLE_PORT）")

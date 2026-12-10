@@ -422,6 +422,7 @@ class HelpModal(ModalScreen):
             "  Ctrl+N 新建会话 · Ctrl+F 会话内搜索 · PageUp/PageDown 翻看历史",
             "  首页：Enter/→ 打开 · a 归档 · x 删除进回收站",
             "  会话内：Enter 发送 · Shift+Enter 换行 · F7 批准 / F8 拒绝 · 双按 Esc 停止",
+            "  完整 CLI 使用文档：https://lugen4570-hash.github.io/AnY_Agents_and_You/cli.html",
             "",
             "常用命令：",
         ]
