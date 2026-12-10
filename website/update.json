@@ -21,8 +21,6 @@
     "api_revision": 3,
     "runtime_abi": 1,
     "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-App-2.8.65.zip",
-    "sha256": "4564a7c7a1ca89da002be354b979691b688b4fd75ee5a32cbd103930f448255e",
-    "size": 1109334,
     "notes": "新增轻量增量热更新通道（AnY-App 业务包随运行时 ABI 自动校验、异常自动回滚）；修复弹窗单选框与复选框宽度拉伸问题。"
   }
 }
