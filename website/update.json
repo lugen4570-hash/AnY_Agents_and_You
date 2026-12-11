@@ -1,28 +1,28 @@
 {
   "app": "AnY",
-  "version": "2.8.68",
-  "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-Setup-2.8.68.exe",
-  "sha256": "c7dc8578d32b6fd39eef9ec03ffb22ed4bfe70f4bfd8a7ce9e87ce1c6642f664",
-  "size": 156915366,
-  "notes": "新增论道有效讨论轮数（min_effective_rounds，未达轮数禁止跳过/结束并自动深挖追问）与可折叠顶部论道进度条；同步更新 Windows、macOS、CLI（2.8.59）与热更业务包。Windows 安装包未签名。",
-  "windows_release": "v2.8.68-unsigned-windows",
+  "version": "2.8.69",
+  "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-Setup-2.8.69.exe",
+  "sha256": "2016d4be3b0a7ac9f050c8ecf8076b1956545b452d2945a4c332dd3e6714b463",
+  "size": 156921688,
+  "notes": "所有 Harness（含 CLI / Codex / Claude / ACP / HTTP / Bridge）支持关闭 AnY 后继续后台运行，撤回与主动停止仍保留打断；修复独立进程流式预览、生图白名单、重连放锁、@ 代码块/邮箱误触与 Cursor 双重历史问题；同步更新 Windows、热更业务包与 CLI（2.8.60），macOS 2.8.68 桌面端可通过 2.8.69 热更包同步全部后端修复。Windows 安装包未签名。",
+  "windows_release": "v2.8.69-unsigned-windows",
   "companion_version": "2.8.50",
   "macos_version": "2.8.68",
   "macos_release": "v2.8.68-macos-electron",
   "runtime_abi": 1,
   "portable": {
-    "version": "2.8.68",
-    "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-Portable-2.8.68.exe",
-    "sha256": "e83581593fae2ea26cdf36ef7c6655dc21b579bc2bacc8ac694ed6de73ab81fe",
-    "size": 15718947
+    "version": "2.8.69",
+    "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-Portable-2.8.69.exe",
+    "sha256": "1e27daaa21fc5a32113cda49f4dde6fa22f3c1eeb1b759ed748602909120b3a5",
+    "size": 15725116
   },
   "bundle": {
-    "version": "2.8.68",
+    "version": "2.8.69",
     "api_revision": 3,
     "runtime_abi": 1,
-    "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-App-2.8.68.zip",
-    "sha256": "0ca8606df5902e2466baee104b26f2b6a8d7c68f5e924b82319c274fc67206b8",
-    "size": 1153817,
-    "notes": "论道新增「至少有效轮数」与自动追问机制（未达目标轮数禁止跳过/结束），并将论道进度条与「继续论道」收拢到顶部可折叠状态栏；同步更新网页端、桌面端与 CLI（2.8.59）。"
+    "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-App-2.8.69.zip",
+    "sha256": "2c0952749bc39977a390fddafe48a1ba7c5274c3d58b64ecfe3000c5e0501bf8",
+    "size": 1157466,
+    "notes": "全 Harness 关闭 AnY 后保持后台继续工作（含 ACP / HTTP / Bridge），撤回与主动停止仍保留打断；修复独立进程实时流式、生图白名单、重连放锁、@ 提及误触与 Cursor 双重历史问题；同步更新 Windows、macOS 热更通道与 CLI（2.8.60）。"
   }
 }
