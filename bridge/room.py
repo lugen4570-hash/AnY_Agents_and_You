@@ -846,11 +846,11 @@ class Room:
                 tail = self.messages[cp_upto + 1:] if cp is not None else self.messages
                 d = [m for m in tail if not m.get("recalled") and not m.get("quiet") and not _hidden_from(m, ai)][-MAX_CONTEXT:]
                 first = True
-            elif fresh or rebuilding or (first and cp is not None):
+            elif fresh or rebuilding or (first and (cp is not None or self.meta["last_seen"].get(ai, -1) >= 0)):
                 tail = self.messages[cp_upto + 1:] if cp is not None else self.messages
                 d = [m for m in tail
                      if not m.get("recalled") and (rebuilding or m["speaker"] != ai or m.get("origin") == "external")
-                     and not m.get("quiet") and not _hidden_from(m, ai)]
+                     and not m.get("quiet") and not _hidden_from(m, ai)][-MAX_CONTEXT:]
             ver = self.meta["ann_ver"]
             parts = []
             mode = mode or self.mode()

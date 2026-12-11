@@ -9,8 +9,8 @@ import webbrowser
 from . import backend
 
 TITLE = "AnY"
-BUSY_TEXT = "还有任务正在运行或排队。现在关闭窗口，如果这是最后一个 AnY 页面，任务会中断。确定关闭吗？"
-BUSY_UNKNOWN_TEXT = "无法确认后台是否仍有任务正在运行或排队。现在关闭窗口可能导致进行中的任务中断。确定关闭吗？"
+BUSY_TEXT = "还有 AI 任务正在后台运行。关闭 AnY 窗口不会中断它们，重新打开后会自动接回结果。确定关闭吗？"
+BUSY_UNKNOWN_TEXT = "暂时无法确认后台任务状态。正在后台运行的 AI 不会因关闭窗口而中断，重新打开后会自动同步。确定关闭吗？"
 
 
 def base_url():

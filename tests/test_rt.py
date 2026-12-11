@@ -294,6 +294,47 @@ class T(unittest.TestCase):
         self.assertEqual(list(json.loads(agents.claude_mcp_config(r, "discuss", "k"))["mcpServers"]), ["bridge"])
         self.assertEqual(list(json.loads(agents.claude_mcp_config(r, "work", "k"))["mcpServers"]), ["bridge", "blender"])
 
+    def test_mentions_filters_code_emails_and_compound_tokens(self):
+        text = (
+            "先看邮箱 dev@claude.com 和包名 @claude-code @codex/sdk 还有 @claude.com。\n"
+            "行内代码 `@claude` 也不算。\n"
+            "```python\n"
+            "@claude @codex 写代码注释里不算\n"
+            "```\n"
+            "~~~\n"
+            "@claude 另一个代码块\n"
+            "~~~\n"
+            "请@claude看一下，并让 @codex. 补充，或者 @claude/@user 一起确认。"
+        )
+        self.assertEqual(common.mentions(text), ["claude", "codex", "用户"])
+
+    def test_cursor_uses_delta_grok_stays_full_and_rebuild_caps_context(self):
+        self.assertEqual(registry.get("cursor")["context"], "delta")
+        self.assertEqual(registry.get("grok")["context"], "full")
+        r = new("截断验证")
+        for i in range(R.MAX_CONTEXT + 15):
+            r.add_message("你", f"消息 #{i}")
+        with r.lock:
+            r.meta["claude_session"] = "c-old"
+            r.meta["last_seen"]["claude"] = R.MAX_CONTEXT + 10
+        r.recall_message(0, "你")
+        with r.lock:
+            r._prepare_recall_context("claude")
+            prompt, _, _, _ = r.build_prompt("claude", "discuss")
+        self.assertNotIn("消息 #1\n", prompt)
+        self.assertIn(f"消息 #{R.MAX_CONTEXT + 14}", prompt)
+
+        # context=delta 但首轮后缺少 session_id 时，不丢失最近历史
+        r2 = new("cursor兜底")
+        for i in range(R.MAX_CONTEXT + 5):
+            r2.add_message("你", f"记录 #{i}")
+        with r2.lock:
+            r2.meta["cursor_session"] = None
+            r2.meta["last_seen"]["cursor"] = R.MAX_CONTEXT
+            prompt2, _, _, _ = r2.build_prompt("cursor", "discuss")
+        self.assertNotIn("记录 #0\n", prompt2)
+        self.assertIn(f"记录 #{R.MAX_CONTEXT + 4}", prompt2)
+
 
 if __name__ == "__main__":
     try:

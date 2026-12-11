@@ -1846,21 +1846,19 @@ class ExclusiveServer(ThreadingHTTPServer):
 
 
 def _stop_runtime() -> None:
-    """Close AnY-owned agent sessions and terminate AnY detached workers cleanly on exit."""
+    """Close AnY-owned idle handles while keeping detached harness workers alive by default."""
     from . import detached_jobs
-    keep_detached = os.environ.get("ROUNDTABLE_KEEP_DETACHED_ON_EXIT") == "1"
+    keep_detached = os.environ.get("ROUNDTABLE_KEEP_DETACHED_ON_EXIT", "1") != "0"
     detached_jobs.begin_shutdown()
     snapshot = R.rooms.all()
     for room in snapshot:
         try:
-            with room.lock:
-                busy = bool(room.state["running"] or room.pending or not room.jobs.empty())
             if not keep_detached:
+                with room.lock:
+                    busy = bool(room.state["running"] or room.pending or not room.jobs.empty())
                 if busy:
                     room.stop_ais()
                 detached_jobs.cancel_jobs(room)
-            elif busy and not detached_jobs.has_active_jobs(room):
-                room.stop_ais()
         except Exception as error:
             logger.warning("退出时停止会话失败: %s", error, exc_info=True)
         try:

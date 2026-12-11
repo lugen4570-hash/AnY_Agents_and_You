@@ -709,11 +709,15 @@ def claude_settings(room, mode, key):
                         "disableClaudeAiConnectors": True}
     if room is not None:
         cfg = room.meta["tools"]["claude"]
-        wd = room.workdir()
-        plugs = _cached(("cplug", wd), lambda: claude_plugins(wd))
-        s["enabledPlugins"] = {p["id"]: plugin_on(p, cfg) for p in plugs}
-        for pid, on in cfg["plugins"].items():   # 会议里设过、但这台机器上已经找不到的，照写不误
-            s["enabledPlugins"].setdefault(pid, on)
+        precomputed = getattr(room, "precomputed_claude_plugins", None)
+        if isinstance(precomputed, dict):
+            s["enabledPlugins"] = dict(precomputed)
+        else:
+            wd = room.workdir()
+            plugs = _cached(("cplug", wd), lambda: claude_plugins(wd))
+            s["enabledPlugins"] = {p["id"]: plugin_on(p, cfg) for p in plugs}
+            for pid, on in cfg["plugins"].items():   # 会议里设过、但这台机器上已经找不到的，照写不误
+                s["enabledPlugins"].setdefault(pid, on)
         if cfg["skills_off"]:
             s["skillOverrides"] = {n: "off" for n in cfg["skills_off"]}
     return json.dumps(s, ensure_ascii=False)

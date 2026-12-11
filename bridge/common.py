@@ -378,6 +378,16 @@ def is_archived(status: str | None) -> bool:
 _mention_cache: dict[str, tuple[tuple[str, ...], re.Pattern[str]]] = {}
 
 
+_FENCE_CODE_RE = re.compile(r"^[ \t]*(```|~~~)[^\n]*\n[\s\S]*?^[ \t]*\1[ \t]*$", re.MULTILINE)
+_INLINE_CODE_RE = re.compile(r"(`+)([^\n]*?)\1")
+
+
+def _strip_code_for_mentions(text: str) -> str:
+    """移除 Markdown 代码块和行内反引号片段，避免技术文本中的 @ 误唤醒成员。"""
+    cleaned = _FENCE_CODE_RE.sub(" ", text)
+    return _INLINE_CODE_RE.sub(" ", cleaned)
+
+
 def _mention_re(ids: Sequence[str]) -> re.Pattern[str]:
     """@ 后面能跟的名字：注册表里启用的 agent id + 用户。id 变了就重编一次。"""
     key = tuple(ids)
@@ -385,7 +395,7 @@ def _mention_re(ids: Sequence[str]) -> re.Pattern[str]:
     if hit and hit[0] == key:
         return hit[1]
     names = [re.escape(x) for x in key] + ["用户", "user"]
-    rx = re.compile(r"@(" + "|".join(names) + r")(?![A-Za-z0-9_])", re.I)
+    rx = re.compile(r"(?<![A-Za-z0-9._%+-])@(" + "|".join(names) + r")(?![A-Za-z0-9_]|[-/.][A-Za-z0-9_])", re.I)
     _mention_cache["re"] = (key, rx)
     return rx
 
@@ -393,7 +403,7 @@ def _mention_re(ids: Sequence[str]) -> re.Pattern[str]:
 def mentions(text: str, exclude: str | None = None) -> list[str]:
     """按出现顺序返回名字列表：注册表里的 agent id / 用户。"""
     seen: list[str] = []
-    for mt in _mention_re(list(AIS)).finditer(text):
+    for mt in _mention_re(list(AIS)).finditer(_strip_code_for_mentions(text)):
         n = mt.group(1).lower()
         if n == "user":
             n = "用户"

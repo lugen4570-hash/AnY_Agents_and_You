@@ -278,8 +278,8 @@ async function closeWindow(event) {
     if (busy !== false) {
       const result = await dialog.showMessageBox(window, {
         type: 'warning', buttons: ['继续使用', '关闭 AnY'], defaultId: 0, cancelId: 0,
-        message: busy ? '还有任务运行或排队' : '无法确认后台任务状态',
-        detail: '关闭最后一个 AnY 窗口可能中断任务。',
+        message: busy ? '还有 AI 任务正在后台运行' : '暂时无法确认后台任务状态',
+        detail: '关闭 AnY 窗口不会中断正在后台工作的 AI，重新打开后会自动接回结果。',
       });
       if (result.response === 0) { closing = false; return; }
     }

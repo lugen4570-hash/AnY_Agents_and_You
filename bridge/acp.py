@@ -283,9 +283,12 @@ class AcpProcess:
             self.config_options = [o for o in opts if isinstance(o, dict) and o.get("id")]
         self.applied = None
         room = getattr(self, "active_room", None)
-        if room is not None and hasattr(room, "save_meta") and self.config_options:
-            from . import model_catalog
-            model_catalog.record_acp_options(room, self.pid, self.config_options)
+        if room is not None and self.config_options:
+            if hasattr(room, "save_meta"):
+                from . import model_catalog
+                model_catalog.record_acp_options(room, self.pid, self.config_options)
+            elif hasattr(room, "record_acp_options"):
+                room.record_acp_options(self.config_options)
 
     def _option_id(self, category):
         """category（model / thought_level）对应的配置 id；agent 没声明就返回 None，不瞎发。"""
@@ -313,9 +316,12 @@ class AcpProcess:
                 raise AcpError("ACP 拒绝 %s=%s，未发送本轮请求：%s" % (category, value, error)) from error
         self.applied = (sid, model, effort)
         room = getattr(self, "active_room", None)
-        if room is not None and hasattr(room, "save_meta"):
-            from . import model_catalog
-            model_catalog.accepted(room, self.pid, model_catalog.request_id(room, self.pid), "ACP 配置接口已确认")
+        if room is not None:
+            if hasattr(room, "save_meta"):
+                from . import model_catalog
+                model_catalog.accepted(room, self.pid, model_catalog.request_id(room, self.pid), "ACP 配置接口已确认")
+            elif hasattr(room, "note_acp_accepted"):
+                room.note_acp_accepted()
 
     def prompt(self, text, images, mode, room, wanted_sid=None):
         with self.lock:

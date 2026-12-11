@@ -18,12 +18,12 @@ import threading
 import time
 from typing import Any
 
-from . import access, agents, drivers, execution, registry
+from . import access, agents, common, drivers, execution, guard, registry
 from .common import HERE, PROJECT, get_logger, mode_key, now_str, read_json, write_json
 
 logger = get_logger(__name__)
 
-DETACH_DRIVERS = frozenset({"cli", "codex", "claude"})
+DETACH_DRIVERS = frozenset({"cli", "codex", "claude", "acp", "http", "bridge"})
 _shutting_down = threading.Event()
 _collect_lock = threading.Lock()
 
@@ -140,6 +140,18 @@ def spawn_job(
     job_id = "job_" + secrets.token_hex(8)
     job_path = os.path.join(jdir, job_id + ".json")
     mo_m, mo_e = room.effective_models(ai)
+    room_meta = getattr(room, "meta", None) or {}
+    driver = (registry.get(ai) or {}).get("driver") or ""
+    claude_enabled_plugins = None
+    session_named = False
+    if driver == "claude" or ai == "claude":
+        cfg = (room_meta.get("tools") or {}).get("claude") or agents.default_tools("claude")
+        wd = room.workdir()
+        plugs = agents._cached(("cplug", wd), lambda: agents.claude_plugins(wd))
+        claude_enabled_plugins = {p["id"]: agents.plugin_on(p, cfg) for p in plugs}
+        for pid_k, on in (cfg.get("plugins") or {}).items():
+            claude_enabled_plugins.setdefault(pid_k, on)
+        session_named = bool(sid and agents.named.get(("claude", sid)) == room.session_name())
     payload: dict[str, Any] = {
         "id": job_id,
         "room_id": room.id,
@@ -156,7 +168,11 @@ def spawn_job(
         "model": mo_m,
         "effort": mo_e,
         "instructions": room.system_instructions(ai, mode),
-        "tools": (room.meta.get("tools") or {}).get(ai) or agents.default_tools(ai),
+        "tools": (room_meta.get("tools") or {}).get(ai) or agents.default_tools(ai),
+        "execution": {ai: execution._stored(execution.binding(room, ai))},
+        "permissions": access.permissions(room, ai) if "permissions" in room_meta else None,
+        "claude_enabled_plugins": claude_enabled_plugins,
+        "session_named": session_named,
         "bridge_key": room.keys.get(ai, ""),
         "upto": upto,
         "ver": ver,
@@ -170,11 +186,17 @@ def spawn_job(
         "pid": 0,
         "live": "",
         "live_time": "",
+        "live_tool": "",
+        "live_details": "",
+        "live_answer": "",
+        "live_answer_item": "",
         "result": None,
         "created_at": time.time(),
     }
     write_json(job_path, payload)
-    proc = subprocess.Popen(_worker_cmd(job_path), **_detach_popen_kwargs())
+    worker_env = dict(os.environ)
+    worker_env["ROUNDTABLE_LOG_DIR"] = str(getattr(common, "LOG_DIR", "") or getattr(registry, "LOG_DIR", ""))
+    proc = subprocess.Popen(_worker_cmd(job_path), env=worker_env, **_detach_popen_kwargs())
     payload["pid"] = proc.pid
     write_json(job_path, payload)
     return job_path
@@ -193,6 +215,9 @@ def wait_for_job(
     'done' | 'detached' | 'cancelled' | 'dead'.
     """
     last_live = ""
+    last_tool = ""
+    last_answer_item = ""
+    last_answer = ""
     startup_deadline = time.time() + 15.0
     while True:
         if is_shutting_down():
@@ -203,11 +228,25 @@ def wait_for_job(
         if not isinstance(data, dict):
             return "dead", None
         status = data.get("status")
-        live_text = data.get("live") or ""
-        if live_text and live_text != last_live:
-            last_live = live_text
-            if on_live:
+        if on_live:
+            live_tool = str(data.get("live_tool") or "")
+            if live_tool and live_tool != last_tool:
+                last_tool = live_tool
+                on_live({"tool": live_tool})
+            live_text = str(data.get("live") or "")
+            if live_text and live_text != last_live:
+                last_live = live_text
                 on_live({"live": live_text})
+            ans_item = str(data.get("live_answer_item") or "")
+            ans_text = str(data.get("live_answer") or "")
+            if ans_text and (ans_item, ans_text) != (last_answer_item, last_answer):
+                if ans_item == last_answer_item and ans_text.startswith(last_answer):
+                    delta = ans_text[len(last_answer):]
+                else:
+                    delta = ans_text
+                last_answer_item, last_answer = ans_item, ans_text
+                if delta:
+                    on_live({"answer_item": ans_item, "answer_delta": delta})
         if status == "done":
             return "done", data
         if status in ("collected", "cancelled"):
@@ -320,9 +359,22 @@ def apply_job_result(room: Any, job_path: str, data: dict[str, Any], *, was_stop
         return True
 
     from . import model_catalog
+    if res.get("acp_config_options"):
+        model_catalog.record_acp_options(room, ai, res["acp_config_options"])
+    if res.get("acp_config_accepted"):
+        model_catalog.accepted(
+            room,
+            ai,
+            str(data.get("model_revision") or "") or model_catalog.request_id(room, ai),
+            "ACP 配置接口已确认",
+        )
     model_catalog.result(room, ai, str(data.get("model_revision") or ""), ok, out, new_sid)
 
     if ok:
+        if res.get("allowed_send_paths") and hasattr(room, "allow_send_paths"):
+            room.allow_send_paths(res["allowed_send_paths"])
+        if ai == "claude" and new_sid and data.get("session_name"):
+            agents.named[("claude", new_sid)] = data["session_name"]
         with room.lock:
             room.meta[ai + "_session"] = new_sid
             room.meta["last_seen"][ai] = max(int(room.meta["last_seen"].get(ai, -1)), upto)
@@ -423,7 +475,20 @@ def _reattach_watcher(room: Any, job_path: str, data: dict[str, Any]) -> None:
                     if ai not in room.state["running"]:
                         room.state["running"].append(ai)
                     room.turn_sources[ai] = source
-                    room.live[ai] = {"text": data.get("live") or "", "time": data.get("live_time") or "", "since": float(data.get("t0") or time.time())}
+                    live_entry: dict[str, Any] = {
+                        "text": data.get("live") or "",
+                        "time": data.get("live_time") or "",
+                        "since": float(data.get("t0") or time.time()),
+                    }
+                    if data.get("live_tool"):
+                        live_entry["last_tool"] = data["live_tool"]
+                    if data.get("live_details"):
+                        live_entry["details"] = data["live_details"]
+                    if data.get("live_answer"):
+                        live_entry["answer"] = data["live_answer"]
+                    if data.get("live_answer_item"):
+                        live_entry["answer_item"] = data["live_answer_item"]
+                    room.live[ai] = live_entry
                 try:
                     state, final_data = wait_for_job(
                         job_path,
@@ -440,12 +505,15 @@ def _reattach_watcher(room: Any, job_path: str, data: dict[str, Any]) -> None:
                         write_json(job_path, final_data)
                         room.add_message("系统", "%s 后台任务意外退出，未返回结果。" % ai)
                 finally:
-                    with room.lock:
+                    with room.turn_ready:
                         if ai in room.state["running"]:
                             room.state["running"].remove(ai)
                         room.turn_sources.pop(ai, None)
+                        room.turn_dispatch.pop(ai, None)
                         room.state["stopped"].discard(ai)
                         room.live.pop(ai, None)
+                        room.turn_ready.notify_all()
+                    guard.guard.release_turn((room.id, ai))
         finally:
             with _reattach_lock:
                 _reattached.discard(job_path)
@@ -497,13 +565,32 @@ class _DetachedRoomProxy:
         self._instructions = job.get("instructions") or ""
         ai = job.get("ai") or ""
         self.keys = {ai: job.get("bridge_key") or ""}
-        self.meta = {"tools": {ai: job.get("tools") or agents.default_tools(ai)}}
+        meta: dict[str, Any] = {
+            "tools": {ai: job.get("tools") or agents.default_tools(ai)},
+            "execution": dict(job.get("execution") or {}),
+        }
+        if job.get("sid"):
+            meta[ai + "_session"] = job.get("sid")
+        if isinstance(job.get("permissions"), dict):
+            meta["permissions"] = {ai: dict(job["permissions"])}
+        self.meta = meta
+        self.precomputed_claude_plugins = job.get("claude_enabled_plugins")
+        self.allowed_send_paths: list[str] = []
+        self.acp_config_options: list[dict[str, Any]] | None = None
+        self.acp_config_accepted = False
         self.procs: dict[str, Any] = {}
         self.codex = None
         self.ctx: dict[str, Any] | None = None
         self._job_path = job_path
         self._last_live_write = 0.0
         self._live_lock = threading.Lock()
+        self._live_text = ""
+        self._live_tool = ""
+        self._live_details = ""
+        self._live_latest = ""
+        self._live_answer = ""
+        self._live_answer_item = ""
+        self._live_time = ""
 
     def workdir(self) -> str:
         return self._workdir
@@ -526,8 +613,17 @@ class _DetachedRoomProxy:
     def system_instructions(self, _ai: str, _mode: str | None = None) -> str:
         return self._instructions
 
-    def allow_send_paths(self, _paths: list[str]) -> None:
-        return None
+    def allow_send_paths(self, paths: list[str]) -> None:
+        for path in paths or ():
+            s = str(path or "").strip()
+            if s and s not in self.allowed_send_paths:
+                self.allowed_send_paths.append(s)
+
+    def record_acp_options(self, options: list[dict[str, Any]]) -> None:
+        self.acp_config_options = list(options)
+
+    def note_acp_accepted(self) -> None:
+        self.acp_config_accepted = True
 
     def note_ctx(self, _ai: str, res: dict[str, Any]) -> None:
         used = res.get("ctx_used")
@@ -540,18 +636,57 @@ class _DetachedRoomProxy:
             self.ctx = entry
 
     def push_live(self, _ai: str, res: dict[str, Any]) -> None:
-        text = str((res or {}).get("live") or "").strip()
-        if not text:
+        if not isinstance(res, dict):
             return
-        now = time.time()
+        urgent = False
+        changed = False
         with self._live_lock:
-            if now - self._last_live_write < 0.4:
+            if "answer_delta" in res:
+                item = str(res.get("answer_item") or "")
+                delta = str(res.get("answer_delta") or "")
+                urgent = item != self._live_answer_item
+                previous = self._live_answer if not urgent else ""
+                updated = (previous + delta)[-12000:]
+                if urgent or updated != self._live_answer:
+                    self._live_answer_item = item
+                    self._live_answer = updated
+                    self._live_time = now_str()
+                    changed = True
+            else:
+                t = res.pop("live", None)
+                tool = res.pop("tool", None)
+                if tool and (title := str(tool).strip()[:300]) and title != self._live_tool:
+                    self._live_tool = title
+                    self._live_details = (self._live_details + ("\n\n" if self._live_details else "") + title)[-12000:]
+                    self._live_latest = ""
+                    self._live_text = title
+                    self._live_time = now_str()
+                    urgent = True
+                    changed = True
+                if t and (txt := str(t).strip()):
+                    if txt != self._live_latest:
+                        previous = self._live_details
+                        if self._live_latest and txt.startswith(self._live_latest):
+                            previous = previous[:-len(self._live_latest)]
+                        self._live_details = (previous + ("\n\n" if previous else "") + txt)[-12000:]
+                        self._live_latest = txt
+                    self._live_text = txt if len(txt) <= 400 else txt[:400] + "…"
+                    self._live_time = now_str()
+                    changed = True
+            if not changed:
+                return
+            now = time.time()
+            if not urgent and now - self._last_live_write < 0.35:
                 return
             self._last_live_write = now
             cur = read_json(self._job_path)
             if isinstance(cur, dict) and cur.get("status") == "running":
-                cur["live"] = text[-400:]
-                cur["live_time"] = now_str()
+                cur["live"] = self._live_text
+                cur["live_time"] = self._live_time
+                cur["live_tool"] = self._live_tool
+                cur["live_details"] = self._live_details
+                cur["live_answer"] = self._live_answer
+                cur["live_answer_item"] = self._live_answer_item
                 write_json(self._job_path, cur)
 
 
@@ -574,6 +709,8 @@ def run_worker(job_path: str) -> int:
     images = list(job.get("images") or ())
     mode = job.get("mode") or "discuss"
     proxy = _DetachedRoomProxy(job, job_path)
+    if job.get("session_named") and sid and proxy.session_name():
+        agents.named[("claude", sid)] = proxy.session_name()
 
     try:
         res = drivers.call(ai, prompt, sid, images, mode, proxy)
@@ -582,11 +719,16 @@ def run_worker(job_path: str) -> int:
     except Exception as error:
         ok, out, new_sid, edits = False, f"{ai} 后台任务出错：{error}", sid, []
     finally:
-        # Always cleanly stop any codex app-server spawned by this worker so no thread lock leaks.
+        # Always cleanly stop any codex/acp runtime spawned by this worker so no thread lock leaks.
         try:
             agents.stop_codex(proxy)
         except Exception as error:
             logger.debug("停止 worker 的 Codex 会话时出错: %s", error)
+        try:
+            from . import acp
+            acp.stop(proxy)
+        except Exception as error:
+            logger.debug("停止 worker 的 ACP 会话时出错: %s", error)
 
     cur = read_json(job_path)
     if not isinstance(cur, dict):
@@ -601,6 +743,9 @@ def run_worker(job_path: str) -> int:
         "sid": new_sid,
         "edits": edits,
         "ctx": proxy.ctx,
+        "allowed_send_paths": list(proxy.allowed_send_paths),
+        "acp_config_options": proxy.acp_config_options,
+        "acp_config_accepted": proxy.acp_config_accepted,
     }
     write_json(job_path, cur)
     return 0

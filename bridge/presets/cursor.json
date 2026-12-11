@@ -44,7 +44,7 @@
     "text": "result",
     "session": "session_id"
   },
-  "context": "full",
+  "context": "delta",
   "models": [],
   "efforts": [],
   "default": [
