@@ -519,8 +519,8 @@
         {
           label: '确认网络接入模式',
           labelEn: 'Check Network Mode',
-          caption: '在「设置 → 网络与访问」选择仅本机、局域网/Tailscale 直连或自定义域名。',
-          captionEn: 'Configure Local-only, LAN/Tailscale direct, or custom domain under Settings → Network & Access.',
+          caption: '在「设置 → 网络与访问」选择仅本机或私有网络 / 自建部署（自动直连或自定义域名）。',
+          captionEn: 'Configure Local-only or Private Network / Self-hosted (auto direct or custom domain) under Settings → Network & Access.',
         },
         {
           label: '邀请人类协作者',
@@ -543,7 +543,7 @@
       ],
       tutorial: {
         steps: [
-          '跨设备访问前，先在「设置 → 网络与访问」确认对外地址不是 `127.0.0.1`（局域网 IP、Tailscale 地址或 HTTPS 域名）。',
+          '跨设备访问前，先在「设置 → 网络与访问」确认对外地址不是 `127.0.0.1`（局域网 IP、私有组网地址或自定义 HTTPS 域名）。',
           '邀请同事参会：点击「联系人 → ＋ 接入 → 邀请加入会话」，勾选只读 / 发言 / 唤起 AI 权限后分享链接或二维码。',
           '接入别台电脑的 AI：在「Harness 接入 → 其他设备上的 Harness」生成连接配置并连同成员连接端发给对方。',
           '配对自己的手机或电脑：在「设置 → 我的设备 → ＋ 添加或审批设备」生成配对链接/二维码并设置有效期。',
@@ -1235,8 +1235,8 @@
           ? '<div class="gd-card-pop is-enter"><div class="gd-card-title">' + t('主机网络访问模式', 'Host Network Access Mode') + '</div>'
             + '<div class="gd-grid-3">'
             +   '<div class="gd-tile"><b>' + t('仅本机', 'Local') + '</b><small>127.0.0.1</small></div>'
-            +   '<div class="gd-tile is-selected"><b>' + t('局域网 / Tailscale', 'LAN / Tailscale') + '</b><small>100.x.y.z:8765</small></div>'
-            +   '<div class="gd-tile"><b>' + t('自定义域名', 'Custom URL') + '</b><small>https://...</small></div>'
+            +   '<div class="gd-tile is-selected"><b>' + t('私有网络 / 自建', 'Private / Self-hosted') + '</b><small>' + t('局域网 / 反代域名', 'LAN / Custom URL') + '</small></div>'
+            +   '<div class="gd-tile"><b>' + t('AnY 云中继', 'AnY Relay') + '</b><small>' + t('即将上线', 'Coming soon') + '</small></div>'
             + '</div></div>'
           : s === 1
           ? '<div class="gd-card-pop is-enter"><div class="gd-card-title">' + t('邀请协作者 · 单会话权限隔离', 'Invite Guest · Per-Room Permissions') + '</div>'

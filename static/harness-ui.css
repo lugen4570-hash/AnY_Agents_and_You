@@ -3764,7 +3764,15 @@ html[data-theme="dark"] .harness-badge.is-warn {
 .network-mode-card > span{flex:1;min-width:0}
 .network-mode-card b{display:block;font-size:13px}
 .network-mode-card small{display:block;color:var(--mut);font-size:12px;margin-top:2px;line-height:1.5}
-.network-custom-row{margin-top:12px}
+.network-private-panel{
+  margin:-2px 0 2px 14px;padding:10px 12px;border-radius:0 10px 10px 0;
+  border-left:2px solid color-mix(in srgb,var(--accent,#24577a) 35%,var(--line));
+  background:color-mix(in srgb,var(--soft,#f2f0eb) 72%,transparent);
+}
+.network-private-panel[hidden]{display:none}
+.network-submodes{display:flex;flex-direction:column;gap:6px}
+.network-subcard{padding:9px 11px;border-radius:9px}
+.network-custom-row{margin-top:10px}
 .network-custom-row[hidden]{display:none}
 .network-custom-row label{display:block;font-size:13px;font-weight:550;color:var(--fg)}
 .network-custom-row input{margin-top:6px;margin-bottom:6px;box-sizing:border-box}

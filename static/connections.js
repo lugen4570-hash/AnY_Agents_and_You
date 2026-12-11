@@ -925,7 +925,7 @@ function renderJoinRemoteRoom(w) {
 function renderConnectionDevice(w) {
   wizardFrame(w, '<h3>配置其他设备</h3><p class="hint">先在那台设备的浏览器里打开下方地址，确认能访问这台电脑上的 AnY。</p>'
     + '<label>其他设备能访问的 AnY 地址<input id="connRemoteBase" type="url" value="' + esc(w.base) + '"></label>'
-    + '<p class="hint">在同一个局域网，使用 AnY 的局域网地址。跨网络请填写双方可访问的 Tailscale 或 HTTPS 地址。</p>'
+    + '<p class="hint">在同一个局域网，使用 AnY 的局域网地址。跨网络请填写双方可访问的私有网络或 HTTPS 地址。</p>'
     + '<div class="btns connection-actions"><button id="connDeviceNext" class="pri">下一步：选择 Harness 类型</button></div>');
   const input = document.getElementById('connRemoteBase');
   input.oninput = () => { w.base = input.value.trim().replace(/\/+$/, ''); wizardError(''); };
@@ -1209,7 +1209,7 @@ function renderConnectionSetup(w) {
     const hint = document.getElementById('connBaseHint');
     const showBaseHint = () => {
       const issue = connectionBaseWarning(w.base);
-      hint.textContent = issue || '这个地址必须能在朋友的电脑上打开。同一局域网可用局域网地址；跨网络需双方可达的 Tailscale 或 HTTPS 地址。HTTP 的消息和密钥未加密，避免在不可信网络使用。';
+      hint.textContent = issue || '这个地址必须能在朋友的电脑上打开。同一局域网可用局域网地址；跨网络需双方可达的私有网络或 HTTPS 地址。HTTP 的消息和密钥未加密，避免在不可信网络使用。';
       hint.classList.toggle('warn', !!issue);
     };
     showBaseHint();

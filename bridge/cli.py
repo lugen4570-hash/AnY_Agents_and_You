@@ -384,21 +384,21 @@ def _add_device_commands(commands):
     recover = actions.add_parser("cloud-recover", help="经云账号撤销所有旧主机访问凭证")
     recover.add_argument("--email", help="设备名额已用完时，用原云账号的邮箱验证码恢复")
 
-    net = commands.add_parser("network", help="查看或切换主机网络访问模式（仅本机 / 直连 / 自定义域名）")
+    net = commands.add_parser("network", help="查看或切换主机网络访问模式（仅本机 / 私有网络自动直连 / 自定义域名）")
     net_actions = net.add_subparsers(dest="network_action")
     net_status = net_actions.add_parser("status", help="查看当前网络模式与首选主入口")
     net_status.add_argument("--json", action="store_true", help="以 JSON 输出结果")
     net_mode = net_actions.add_parser("mode", help="切换网络模式")
     net_mode.add_argument("mode", choices=("local_only", "direct", "custom_domain"), help="目标网络模式")
-    net_mode.add_argument("--url", default="", help="当 mode 为 custom_domain 时填写自定义对外域名")
+    net_mode.add_argument("--url", default="", help="当 mode 为 custom_domain 时填写自定义对外域名或反代地址")
     net_mode.add_argument("--json", action="store_true", help="以 JSON 输出结果")
-    net_url = net_actions.add_parser("set-url", help="保存自定义对外域名并切换为 custom_domain 模式")
+    net_url = net_actions.add_parser("set-url", help="保存自定义对外域名或反代地址并切换为 custom_domain 模式")
     net_url.add_argument("url", help="例如 https://any.example.com")
     net_url.add_argument("--json", action="store_true", help="以 JSON 输出结果")
     net.add_argument("--json", action="store_true", help="以 JSON 输出结果")
 
     conn = commands.add_parser("connect", help="以设备用户身份连接远程 AnY 主机（支持主机地址或配对链接）")
-    conn.add_argument("target", help="远程主机地址（如 https://host.ts.net）或配对链接")
+    conn.add_argument("target", help="远程主机地址（如 https://any.example.com 或私有网络地址）或配对链接")
     conn.add_argument("--name", default="", help="为这台主机起个别名（用于 --host 或 any use）")
     conn.add_argument("--label", default="", help="在目标主机上显示的设备名称")
     conn.add_argument("--json", action="store_true", help="以 JSON 输出结果")
@@ -726,8 +726,8 @@ def _run_network(client, args):
         return res
     mode_labels = {
         "local_only": "仅本机（关闭远程访问）",
-        "direct": "局域网 / 私有网络直连",
-        "custom_domain": "自定义域名 / 反向代理",
+        "direct": "私有网络 / 自建部署（自动直连）",
+        "custom_domain": "私有网络 / 自建部署（自定义域名 / 反向代理）",
         "cloud_relay": "AnY 加密云中继",
     }
     mode = res.get("mode") or "direct"

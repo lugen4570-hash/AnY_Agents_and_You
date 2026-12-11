@@ -2540,8 +2540,11 @@
       if (mount && typeof fetch === 'function') {
         const local = isLocalWorkspace();
         const renderNetwork = net => {
-          const modes = Array.isArray(net.modes) ? net.modes : [];
+          const modeById = Object.fromEntries((Array.isArray(net.modes) ? net.modes : []).map(m => [m.id, m]));
           const curMode = net.mode || 'direct';
+          const isPrivate = curMode === 'direct' || curMode === 'custom_domain';
+          const curScope = curMode === 'local_only' ? 'local_only' : (isPrivate ? 'private' : curMode);
+          const curPrivateKind = curMode === 'custom_domain' ? 'custom_domain' : 'direct';
           const customUrl = net.custom_base_url || '';
           const preferred = net.preferred_public_base || '';
           const detected = [
@@ -2549,17 +2552,58 @@
             net.tailscale_url ? 'Tailscale 直连：<code>' + esc(net.tailscale_url) + '</code>' : '',
             net.lan_url ? '局域网地址：<code>' + esc(net.lan_url) + '</code>' : '',
           ].filter(Boolean);
+          const scopes = [
+            modeById.local_only || {
+              id: 'local_only',
+              label: '仅本机',
+              desc: '只允许当前电脑访问（127.0.0.1），关闭局域网与远程入口。',
+              available: true,
+            },
+            {
+              id: 'private',
+              label: '私有网络 / 自建部署（默认）',
+              desc: '支持局域网、异地组网、内网域名、反向代理或自建穿透，全端统一同一主入口。',
+              available: true,
+            },
+            modeById.cloud_relay || {
+              id: 'cloud_relay',
+              label: 'AnY 加密云中继（即将上线）',
+              desc: '免配置直连，由中继分发无语义短链，端到端加密且不暴露主机名与 IP。',
+              available: false,
+            },
+          ];
+          const privateKinds = [
+            {
+              id: 'direct',
+              label: '自动探测局域网 / 私有网络地址（默认，无需配置）',
+              desc: '无需填写域名，自动选用可用的局域网或私有网络地址。',
+            },
+            {
+              id: 'custom_domain',
+              label: '手动指定自定义域名 / 反向代理地址',
+              desc: '填入你自己的内网域名或反代穿透地址（Nginx / Caddy / Cloudflare Tunnel / frp），不暴露本机设备名与内网 IP。',
+            },
+          ];
+          const renderCard = (name, item, selectedId, extraClass, disabled) => '<label class="network-mode-card'
+            + (extraClass ? ' ' + extraClass : '')
+            + (selectedId === item.id ? ' is-active' : '')
+            + (disabled ? ' is-disabled' : '') + '">'
+            + '<input type="radio" name="' + name + '" value="' + esc(item.id) + '"'
+            + (selectedId === item.id ? ' checked' : '') + (disabled ? ' disabled' : '') + '>'
+            + '<span><b>' + esc(item.label) + '</b><small>' + esc(item.desc) + '</small></span></label>';
+          const privatePanelHtml = '<div id="networkPrivatePanel" class="network-private-panel"' + (isPrivate ? '' : ' hidden') + '>'
+            + '<div class="network-submodes">'
+            + privateKinds.map(k => renderCard('networkPrivateKind', k, curPrivateKind, 'network-subcard', !local)).join('')
+            + '</div>'
+            + '<div id="networkCustomUrlRow" class="network-custom-row"' + (curPrivateKind === 'custom_domain' ? '' : ' hidden') + '>'
+            + '<label>自定义对外访问根地址<input id="networkCustomUrl" type="url" placeholder="https://any.example.com" value="' + esc(customUrl) + '"' + (local ? '' : ' disabled') + '></label>'
+            + '<p class="hint">填写完整根地址后，所有配对二维码和游客邀请链接都会统一走此入口，不会暴露本机设备名和内网 IP。</p>'
+            + '</div></div>';
           mount.innerHTML = '<div class="settings-group"><h4>远程接入模式</h4>'
             + '<p class="hint">决定其他设备如何访问这台主机，并统一所有二维码、邀请链接与 CLI 的默认主入口。</p>'
             + (local ? '' : '<p class="hint connection-base-warning">切换网络模式请在运行 AnY 的电脑上进行。</p>')
             + '<div class="network-modes">'
-            + modes.map(m => '<label class="network-mode-card' + (curMode === m.id ? ' is-active' : '') + (m.available ? '' : ' is-disabled') + '">'
-              + '<input type="radio" name="networkMode" value="' + esc(m.id) + '"' + (curMode === m.id ? ' checked' : '') + (local && m.available ? '' : ' disabled') + '>'
-              + '<span><b>' + esc(m.label) + '</b><small>' + esc(m.desc) + '</small></span></label>').join('')
-            + '</div>'
-            + '<div id="networkCustomUrlRow" class="network-custom-row"' + (curMode === 'custom_domain' ? '' : ' hidden') + '>'
-            + '<label>自定义对外访问根地址<input id="networkCustomUrl" type="url" placeholder="https://any.example.com" value="' + esc(customUrl) + '"' + (local ? '' : ' disabled') + '></label>'
-            + '<p class="hint">支持 Nginx / Caddy / Cloudflare Tunnel / frp 等反代。填写后，所有配对二维码和游客邀请链接都会固定使用这个域名，不会暴露设备名和内网 IP。</p>'
+            + scopes.map(s => renderCard('networkScope', s, curScope, '', !(local && s.available)) + (s.id === 'private' ? privatePanelHtml : '')).join('')
             + '</div>'
             + (local ? '<div class="btns" style="justify-content:flex-start;margin-top:12px"><button type="button" class="pri" id="networkSaveBtn">保存网络设置</button></div>' : '')
             + '<p id="networkStatusMsg" class="hint" role="status"></p>'
@@ -2571,23 +2615,32 @@
             + (net.hostname_hint ? '<p class="hint network-privacy-tip">隐私提示：' + esc(net.hostname_hint.message) + '</p>' : '')
             + '<p class="hint">未登录外部访问者仅能看到登录页，无法通过接口获取上述内网 IP 或主机地址。</p>'
             + '</div>';
-          mount.querySelectorAll('input[name="networkMode"]').forEach(radio => {
-            radio.onchange = () => {
-              mount.querySelectorAll('.network-mode-card').forEach(card => card.classList.toggle('is-active', card.querySelector('input')?.checked));
-              const customRow = document.getElementById('networkCustomUrlRow');
-              if (customRow) customRow.hidden = radio.value !== 'custom_domain';
-            };
+          const syncNetworkVisibility = () => {
+            const scope = mount.querySelector('input[name="networkScope"]:checked')?.value || 'private';
+            const subKind = mount.querySelector('input[name="networkPrivateKind"]:checked')?.value || 'direct';
+            mount.querySelectorAll('input[name="networkScope"]').forEach(r => r.closest('.network-mode-card')?.classList.toggle('is-active', r.checked));
+            mount.querySelectorAll('input[name="networkPrivateKind"]').forEach(r => r.closest('.network-mode-card')?.classList.toggle('is-active', r.checked));
+            const panel = document.getElementById('networkPrivatePanel');
+            if (panel) panel.hidden = scope !== 'private';
+            const customRow = document.getElementById('networkCustomUrlRow');
+            if (customRow) customRow.hidden = !(scope === 'private' && subKind === 'custom_domain');
+          };
+          mount.querySelectorAll('input[name="networkScope"], input[name="networkPrivateKind"]').forEach(radio => {
+            radio.onchange = syncNetworkVisibility;
           });
           const saveBtn = document.getElementById('networkSaveBtn');
           if (saveBtn) saveBtn.onclick = async () => {
-            const picked = mount.querySelector('input[name="networkMode"]:checked')?.value || 'direct';
+            const scope = mount.querySelector('input[name="networkScope"]:checked')?.value || 'private';
+            const subKind = mount.querySelector('input[name="networkPrivateKind"]:checked')?.value || 'direct';
+            const picked = scope === 'local_only' ? 'local_only' : (subKind === 'custom_domain' ? 'custom_domain' : 'direct');
             const customVal = (document.getElementById('networkCustomUrl')?.value || '').trim();
             const errEl = document.getElementById('networkErrorMsg');
             const stEl = document.getElementById('networkStatusMsg');
             if (errEl) errEl.textContent = '';
             if (stEl) stEl.textContent = '';
             saveBtn.disabled = true;
-            const [ok, res] = await post('/api/settings/network', { mode: picked, custom_base_url: customVal });
+            const payload = picked === 'custom_domain' ? { mode: picked, custom_base_url: customVal } : { mode: picked };
+            const [ok, res] = await post('/api/settings/network', payload);
             saveBtn.disabled = false;
             if (!ok) {
               if (errEl) errEl.textContent = (res && res.error) || '保存失败';

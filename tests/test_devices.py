@@ -750,6 +750,16 @@ class DeviceHTTP(unittest.TestCase):
         self.assertIn("version", local_info)
         self.assertIn("network_mode", local_info)
 
+        # Generic network mode cards avoid vendor-specific Tailscale copy
+        st, body, _ = call("/api/settings/network", token=web.RT_TOKEN)
+        self.assertEqual(st, 200, body)
+        modes_blob = " ".join(
+            f"{m.get('label', '')} {m.get('desc', '')}"
+            for m in (body_json(body).get("modes") or [])
+        )
+        self.assertNotIn("Tailscale", modes_blob)
+        self.assertIn("私有网络 / 自建部署", modes_blob)
+
         # 2) Custom domain mode sets preferred_public_base
         st, body, _ = call(
             "/api/settings/network",

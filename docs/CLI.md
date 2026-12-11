@@ -47,7 +47,7 @@ python -m pip install -e ".[cli]"
 | 命令 | 用途 |
 | --- | --- |
 | `any network status` | 查看当前网络模式与首选主入口地址 |
-| `any network mode <local_only\|direct\|custom_domain>` | 切换仅本机 / 局域网与 Tailscale 直连 / 自定义域名 |
+| `any network mode <local_only\|direct\|custom_domain>` | 切换仅本机 / 私有网络自动直连 / 自定义域名与反代 |
 | `any network set-url https://...` | 保存自定义对外域名并切为 `custom_domain` 模式 |
 | `any device list` / `any device pending [--json]` | 列出已配对设备与执行设备 / 查看待审批登录请求 |
 | `any device add [--label 名称] [--base URL] [--ttl 30d]` | 自动选用推荐入口生成配对链接（支持 `7d`/`30d`/`90d`/`never`） |

@@ -80,13 +80,13 @@ def save(*, mode: str | None = None, custom_base_url: str | None = None) -> dict
             if candidate not in NETWORK_MODES:
                 raise NetworkSettingsError(400, "无效的网络模式，可选：local_only、direct、custom_domain、cloud_relay")
             if candidate == "cloud_relay":
-                raise NetworkSettingsError(400, "AnY 加密云中继尚未开放，当前请先选择「局域网 / 私有网络直连」或「自定义域名 / 反向代理」")
+                raise NetworkSettingsError(400, "AnY 加密云中继尚未开放，当前请先选择「仅本机」或「私有网络 / 自建部署」")
             next_mode = candidate
         next_custom = current["custom_base_url"]
         if custom_base_url is not None:
             next_custom = clean_base_url(custom_base_url)
         if next_mode == "custom_domain" and not next_custom:
-            raise NetworkSettingsError(400, "切换到「自定义域名 / 反向代理」模式前，请先填写对外访问地址（如 https://any.example.com）")
+            raise NetworkSettingsError(400, "选择自定义域名 / 反向代理前，请先填写对外访问地址（如 https://any.example.com）")
         data = {
             "mode": next_mode,
             "custom_base_url": next_custom,
@@ -133,7 +133,7 @@ def hostname_privacy_hint(url: str | None) -> dict | None:
         return {
             "hostname": host,
             "machine_label": label,
-            "message": f"当前地址包含默认设备名「{label}」。如需隐藏设备型号，可在 Tailscale 控制台免费把机器改名为中性名称（如 node-a），或在「设置 → 网络与访问」填写自定义域名。",
+            "message": f"当前地址包含默认设备名「{label}」。如需隐藏设备型号，可在组网控制台把机器改名为中性名称（如 node-a），或在「设置 → 网络与访问」填写自定义域名。",
         }
     return None
 
@@ -169,14 +169,14 @@ def snapshot(
             },
             {
                 "id": "direct",
-                "label": "局域网 / 私有网络直连（默认）",
-                "desc": "无需域名，自动优先使用 Tailscale HTTPS 或局域网地址，全端统一同一主入口。",
+                "label": "私有网络 / 自建部署 · 自动地址（默认）",
+                "desc": "无需域名，自动选用可用的局域网或私有网络地址，全端统一同一主入口。",
                 "available": True,
             },
             {
                 "id": "custom_domain",
-                "label": "自定义域名 / 反向代理",
-                "desc": "填入你自己的域名（Nginx / Caddy / Cloudflare Tunnel / frp），所有二维码与邀请均走此域名，不暴露设备名和内网 IP。",
+                "label": "私有网络 / 自建部署 · 自定义域名 / 反向代理",
+                "desc": "填入你自己的域名或反代地址（Nginx / Caddy / Cloudflare Tunnel / frp），所有二维码与邀请均走此地址，不暴露设备名和内网 IP。",
                 "available": True,
             },
             {

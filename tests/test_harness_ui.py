@@ -605,6 +605,12 @@ assert.match(appCss, /#mbox input:not\(\[type="checkbox"\]\):not\(\[type="radio"
 assert.match(appCss, /#mbox input\[type="checkbox"\],#mbox input\[type="radio"\]\{[^}]*width:auto[^}]*padding:0[^}]*border:0/);
 assert.match(harnessCss, /\.network-mode-card input\{[^}]*width:16px[^}]*flex:none/);
 assert.match(harnessCss, /\.network-mode-card > span\{[^}]*flex:1/);
+assert.match(harnessCss, /\.network-private-panel\[hidden\]\{display:none\}/);
+const harnessJs = require('fs').readFileSync('static/harness-ui.js', 'utf8');
+assert.match(harnessJs, /name="networkScope"/);
+assert.match(harnessJs, /name="networkPrivateKind"/);
+assert.match(harnessJs, /私有网络 \/ 自建部署（默认）/);
+assert.ok(!/自动优先使用 Tailscale/.test(harnessJs));
 ''')
 
 
