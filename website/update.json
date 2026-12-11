@@ -17,12 +17,12 @@
     "size": 15672567
   },
   "bundle": {
-    "version": "2.8.66",
+    "version": "2.8.67",
     "api_revision": 3,
     "runtime_abi": 1,
-    "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-App-2.8.66.zip",
-    "sha256": "979680765e5483f26d9204db90081b4b734a8877e9001f813f98e3d24ed0c77b",
-    "size": 1144037,
-    "notes": "新增桌面端交互式引导中心（设置内支持一键导览与分步指引）及 CLI 独立文档联动；延续轻量增量热更新通道与弹窗控件修复。"
+    "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-App-2.8.67.zip",
+    "sha256": "a6accd6caa8696d01c9fa25e6c12ba5d36a797eaa43ffc7a10d712f1c96398cd",
+    "size": 1145113,
+    "notes": "将「设置 → 网络与访问」收拢为「仅本机 / 私有网络与自建部署（自动直连或自定义域名反代） / AnY 加密云中继」三档结构，并去除通用提示中的第三方工具绑定；同步引导中心与连接向导文案。"
   }
 }
