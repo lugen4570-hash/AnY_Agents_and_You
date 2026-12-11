@@ -1,5 +1,22 @@
 # AnY 交接摘要
 
+## AnY 2.8.67 业务热更包 / CLI 2.8.58 · 远程接入三档收拢与去除通用 Tailscale 文案（2026-12-11）
+
+- **范围与源码提交**：
+  - `9e57bf7`：按用户确认将「设置 → 网络与访问 → 远程接入模式」收拢为 **仅本机 / 私有网络 / 自建部署（默认，二级切换自动直连或自定义域名反代） / AnY 加密云中继（即将上线）** 三档结构，保持后端 `NETWORK_MODES` 与现有配置完全兼容；移除桌面端设置、引导中心（`static/guide-center.js`）、接入向导（`static/connections.js`）、后端模式描述（`bridge/network_settings.py`）、CLI 帮助与文档（`bridge/cli.py`、`docs/CLI.md`、`website/cli.html`）通用文案中的 `Tailscale` 字样，并补充 `tests/test_devices.py` 与 `tests/test_harness_ui.py` 回归测试。
+  - `b05bd68`：递增业务包版本至 `2.8.67`、CLI 至 `2.8.58`（`RUNTIME_ABI = 1`、`API_REVISION = 3`，Windows 底座沿用 `2.8.65`、macOS 底座沿用 `2.8.66`），同步 `pyproject.toml`、`desktop_electron/package*.json`、`tauri.conf.json`、`packaging/any*.iss` 与 `website/cli-release.json`。
+  - `06bd720`：同步 `website/update.json`（`bundle = 2.8.67`）及官网页面版本与静态缓存参数。
+- **跨平台构建、验证与 GitHub Release 状态（全平台齐全）**：
+  - **轻量热更业务包 `v2.8.67-bundle`（全量 769 项测试通过并发布）**：[Bundle 发布 `48712877791`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48712877791)（5m18s）在 `windows-latest` 通过前端语法检查、`desktop_electron/tests/bundle-hot-restart.cjs`、`packaging/check_runtime_abi.py`、定向 `mypy`（10 文件 0 问题）、`ruff` 与 `tests/run_all.py`（`769 tests; 0 failing modules`），并使用 `--source-ref HEAD` 生成与发布 [v2.8.67-bundle](https://github.com/lugen4570-hash/AnY_Agents_and_You/releases/tag/v2.8.67-bundle)（Windows `2.8.65` 安装版/便携版与 macOS `2.8.66` 双架构桌面版均按 `RUNTIME_ABI = 1` 自动热更至 `2.8.67`）：
+    - `AnY-App-2.8.67.zip`：`1145113` 字节，SHA-256 `a6accd6caa8696d01c9fa25e6c12ba5d36a797eaa43ffc7a10d712f1c96398cd`
+  - **CLI（`cli-v2.8.58` 四端全部通过）**：[CLI CI `48712878147`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48712878147) 跨 `ubuntu-latest`（含 Docker 隔离干活）、`windows-latest`、`macos-26`（Apple Silicon）与 `macos-15-intel` 四端全部通过。
+- **官网同步与线上复核**：[Pages 部署与校验 `48713661235`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48713661235) 通过 `build`、`deploy`、`Verify the live macOS manifests and downloads` 与 `Verify the live Windows packages and CLI archive`；本机直连官网复核全部一致：
+  - `https://lugen4570-hash.github.io/AnY_Agents_and_You/update.json`：`200`，`version = 2.8.65`（`156832096` 字节）、`portable = 2.8.65`（`15672567` 字节）、`macos_version = 2.8.66`、`bundle = 2.8.67`（`api_revision = 3`、`runtime_abi = 1`、`1145113` 字节，SHA-256 `a6accd6caa8696d01c9fa25e6c12ba5d36a797eaa43ffc7a10d712f1c96398cd`）。
+  - `https://lugen4570-hash.github.io/AnY_Agents_and_You/macos-update-arm64.json` 与 `macos-update-x86_64.json`：均为 `200`，`version = 2.8.66`，`bundle = 2.8.67`（SHA-256 与 `update.json` 一致）。
+  - 下载线上 `/downloads/AnY-App-2.8.67.zip`（`1145113` 字节，SHA-256 校验通过）并验证包内 `static/harness-ui.js` 含三档 `networkScope` 且 `bridge/network_settings.py` 已移除通用 `Tailscale` 文案。
+  - `https://lugen4570-hash.github.io/AnY_Agents_and_You/cli/current.json`：`200`，`version = 2.8.58`，`commit = b05bd68cc8bb301a6bea60563084792bb633d802`，下载归档核对 `713046` 字节、SHA-256 `6fe8ade41066b252fd9fde9e1bf8c80fbfbd243950d6ddeb5ec2a9eb74db68dd` 一致。
+  - `HEAD` 确认 `/downloads/AnY-Setup-2.8.65.exe`（`156832096`）、`/downloads/AnY-Portable-2.8.65.exe`（`15672567`）、`/downloads/AnY-macOS-arm64.dmg`（`135843809`）、`/downloads/AnY-macOS-x86_64.dmg`（`144011260`）、`/downloads/AnY-macOS-Python.zip`（`2344908`）及 `/index.html`、`/download.html`、`/support.html`、`/cli.html` 均为 `200`。
+
 ## AnY 2.8.65 底座 + 2.8.66 业务包与 macOS 双架构 / CLI 2.8.57 · 轻量热更架构、弹窗控件修复与交互式引导中心全平台发布（2026-12-10 ~ 2026-12-11）
 
 - **范围与源码提交**：
