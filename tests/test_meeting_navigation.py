@@ -271,6 +271,123 @@ assert.match(modalHtml,/已辩 1 轮/);
                                 capture_output=True, text=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_debate_blind_waiting_card_and_blind_first_toggle(self):
+        script = r"""
+const fs=require('fs'),vm=require('vm'),assert=require('assert/strict');
+const meetingJs=fs.readFileSync('static/app-meeting.js','utf8');
+const statusPart=meetingJs.slice(0,meetingJs.indexOf('// 公告'));
+const debatePart=meetingJs.slice(meetingJs.indexOf('const debateBtn='),meetingJs.indexOf('function syncUndo('));
+
+function makeEl(tag){
+  const el={
+    tagName:tag,id:'',type:'',className:'',textContent:'',title:'',hidden:false,open:false,disabled:false,
+    parentElement:null,children:[],dataset:{},style:{setProperty(k,v){this[k]=v}},
+    _classes:new Set(),
+    classList:{
+      add(...ks){ks.forEach(k=>el._classes.add(k))},
+      remove(...ks){ks.forEach(k=>el._classes.delete(k))},
+      toggle(k,v){if(v===undefined)v=!el._classes.has(k);if(v)el._classes.add(k);else el._classes.delete(k);return v},
+      contains(k){return el._classes.has(k)},
+    },
+    set innerHTML(v){this._html=v},
+    get innerHTML(){return this._html||''},
+    appendChild(c){c.parentElement=this;this.children.push(c);return c},
+    remove(){if(this.parentElement){this.parentElement.children=this.parentElement.children.filter(x=>x!==this);this.parentElement=null}},
+    querySelector(sel){
+      if(sel==='.progress-label')return el._label||(el._label=makeEl('span'));
+      if(sel==='.progress-text')return el._text||(el._text=makeEl('div'));
+      if(sel==='.live-answer-body')return el._answer||(el._answer=makeEl('div'));
+      return null;
+    },
+    focus(){},
+  };
+  return el;
+}
+
+const feed=makeEl('div');
+feed.scrollHeight=200;feed.scrollTop=180;feed.clientHeight=200;
+feed.querySelector=()=>null;
+const st=makeEl('div'), stText=makeEl('span'), debateBtn=makeEl('button');
+const nodes={stText,debateBtn};
+let modalHtml='', posts=[];
+const blindInput={checked:false};
+const formObj={
+  elements:{namedItem:name=>({moderator:{value:'codex',innerHTML:''},topic:{focus(){}},minimum:{value:'0'},maximum:{value:'3'},blind_first:blindInput}[name])},
+  querySelector:()=>({disabled:false,textContent:''}),
+  querySelectorAll:()=>[{value:'codex'},{value:'antigravity'}],
+  onchange:null,onsubmit:null,
+};
+const ctx=vm.createContext({
+  RID:'room1',
+  S:{
+    meeting:'room1',
+    participants:['codex','antigravity'],
+    permissions:{codex:{read:true,post:true},antigravity:{read:true,post:true}},
+    ais:{codex:{},antigravity:{}},
+    running:['antigravity'],
+    live:{},
+    debate:{
+      topic:'议题',status:'running',completed_rounds:0,
+      participants:['codex','antigravity'],moderator:'antigravity',
+      blind_active:true,blind_done:['codex'],blind_pending:['antigravity'],
+    },
+  },
+  msgById:{},
+  feed,st,
+  esc:String,
+  agentMeta:id=>({codex:{label:'Codex',kind:'agent'},antigravity:{label:'Antigravity',kind:'agent'}}[id]||null),
+  agentColor:()=>'#34a853',
+  api:p=>'/api/r/room1/'+p,
+  poll(){},
+  hideModal(){},
+  showModal(html){modalHtml=html},
+  fetch:()=>Promise.resolve({json:()=>Promise.resolve({})}),
+  window:{__debateDefs:1},
+  FormData:function(){return {get:k=>({topic:'新议题',minimum:'1',maximum:'3'}[k]??'')}},
+  setInterval:()=>1,clearInterval(){},setTimeout:()=>1,clearTimeout(){},
+  document:{
+    createElement:makeEl,
+    getElementById:id=>id==='debateForm'?formObj:(nodes[id]||(id==='debateContinueBtn'?null:(nodes[id]=makeEl('div')))),
+  },
+  async post(url,body){posts.push([url,JSON.parse(JSON.stringify(body))]);return [true,{debate:{topic:'新议题',status:'running',completed_rounds:0}}]},
+});
+vm.runInContext(statusPart+'\n'+debatePart+'\nglobalThis.__liveCards=liveCards;',ctx);
+
+// 1) During blind first round, codex finished while antigravity is still running:
+// codex must show a waiting card instead of vanishing, and status bar must mention blind waiting.
+ctx.drawStatus();
+assert.ok(ctx.__liveCards.has('codex'),'completed blind participant must keep a waiting card');
+assert.ok(ctx.__liveCards.has('antigravity'),'still-running participant must keep a running card');
+const codexCard=ctx.__liveCards.get('codex');
+assert.ok(codexCard.node.classList.contains('is-blind-done'));
+assert.match(codexCard.label.textContent,/已完成.*独立表态/);
+assert.match(codexCard.label.textContent,/Antigravity/);
+assert.match(stText.textContent,/Codex/);
+assert.match(stText.textContent,/一并公开/);
+
+// 2) Once blind round finishes, waiting card settles cleanly.
+ctx.S.running=[];
+ctx.S.debate.blind_active=false;
+ctx.S.debate.blind_done=[];
+ctx.S.debate.blind_pending=[];
+ctx.drawStatus();
+assert.equal(ctx.__liveCards.has('codex'),false);
+assert.equal(ctx.__liveCards.has('antigravity'),false);
+
+// 3) Opening debate modal exposes blind_first checkbox and passes blind_first:false when unchecked.
+ctx.S.debate=null;
+(async()=>{
+  await debateBtn.onclick();
+  assert.match(modalHtml,/name="blind_first"/);
+  await formObj.onsubmit({preventDefault(){}});
+  assert.equal(posts.length,1);
+  assert.equal(posts[0][1].blind_first,false);
+})().catch(error=>{console.error(error);process.exitCode=1});
+"""
+        result = subprocess.run(['node', '-e', script], cwd=Path(__file__).resolve().parents[1],
+                                capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_sidebar_switches_between_sessions_and_contacts(self):
         script = r"""
 const fs = require('fs'), vm = require('vm'), assert = require('assert/strict');

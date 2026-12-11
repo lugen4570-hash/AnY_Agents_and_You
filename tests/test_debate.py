@@ -222,6 +222,122 @@ class DebateTests(unittest.TestCase):
         self.assertEqual(self.state()["completed_rounds"], 1)
         self.assertEqual(self.state()["status"], "completed")
 
+    def test_blind_round_exposes_blind_done_and_blind_pending_in_state(self):
+        codex_done, release_claude = threading.Event(), threading.Event()
+
+        def caller(ai, prompt, sid, images, mode, room):
+            if "（独立表态）" in prompt:
+                if ai == "codex":
+                    return True, "codex 独立表态", sid or "codex-s", []
+                codex_done.wait(5)
+                release_claude.wait(5)
+                return True, "claude 独立表态", sid or "claude-s", []
+            return True, f"{ai} 总结\n{debate.READY}", sid or f"{ai}-s", []
+
+        with patch.object(support.R, "ai_caller", caller):
+            self.assertEqual(self.start(min_rounds=1, max_rounds=1)[0], 200)
+            try:
+                deadline = threading.Event()
+                seen = None
+                for _ in range(100):
+                    st = self.state()
+                    if st and st.get("blind_active") and st.get("blind_done") == ["codex"]:
+                        seen = st
+                        codex_done.set()
+                        break
+                    deadline.wait(0.05)
+                self.assertIsNotNone(seen, "blind_done should expose codex while waiting for claude")
+                self.assertEqual(seen["blind_pending"], ["claude"])
+            finally:
+                codex_done.set()
+                release_claude.set()
+            self.assertTrue(support.idle(self.room))
+        final = self.state()
+        self.assertFalse(final["blind_active"])
+        self.assertEqual(final["blind_done"], [])
+        self.assertEqual(final["blind_pending"], [])
+
+    def test_blind_round_preserves_completed_reply_when_cancelled_mid_round(self):
+        claude_started, release_claude = threading.Event(), threading.Event()
+
+        def caller(ai, prompt, sid, images, mode, room):
+            if ai == "codex":
+                return True, "codex 已完成的首轮观点", sid or "codex-s", []
+            claude_started.set()
+            release_claude.wait(5)
+            return False, "claude 被你打断了", sid or "claude-s", []
+
+        with patch.object(support.R, "ai_caller", caller):
+            self.assertEqual(self.start(min_rounds=1, max_rounds=2)[0], 200)
+            try:
+                self.assertTrue(claude_started.wait(5))
+                for _ in range(100):
+                    st = self.state()
+                    if st and st.get("blind_done") == ["codex"]:
+                        break
+                    threading.Event().wait(0.05)
+                self.room.stop_ais(["claude"])
+            finally:
+                release_claude.set()
+            self.assertTrue(support.idle(self.room))
+        self.assertEqual(self.state()["status"], "cancelled")
+        codex_msgs = [m["text"] for m in self.room.messages if m["speaker"] == "codex" and m.get("origin") == "debate"]
+        self.assertEqual(codex_msgs, ["codex 已完成的首轮观点"])
+
+    def test_blind_round_aborts_peer_on_failure_and_preserves_completed_reply(self):
+        claude_started, claude_aborted = threading.Event(), threading.Event()
+        orig_interrupt = self.room._interrupt_turns
+
+        def spy_interrupt(running, targets, revoked=False):
+            if "claude" in targets:
+                claude_aborted.set()
+            return orig_interrupt(running, targets, revoked=revoked)
+
+        def caller(ai, prompt, sid, images, mode, room):
+            if ai == "codex":
+                claude_started.wait(5)
+                return False, "codex 接不上原会话", sid or "codex-s", []
+            claude_started.set()
+            claude_aborted.wait(5)
+            return False, "stopped", sid or "claude-s", []
+
+        with patch.object(support.R, "ai_caller", caller), \
+             patch.object(self.room, "_interrupt_turns", side_effect=spy_interrupt):
+            self.assertEqual(self.start(min_rounds=1, max_rounds=2)[0], 200)
+            self.assertTrue(claude_aborted.wait(5), "peer should be aborted immediately when codex fails")
+            self.assertTrue(support.idle(self.room))
+        self.assertEqual(self.state()["status"], "failed")
+        sys_texts = [m["text"] for m in self.room.messages if m["speaker"] == "系统"]
+        self.assertTrue(any("提前中止" in t and "claude" in t for t in sys_texts))
+        self.assertFalse(any("claude 被你打断了" in t for t in sys_texts))
+
+    def test_blind_first_false_runs_sequentially_and_posts_immediately(self):
+        with patch.object(support.R, "ai_caller", self.reply):
+            self.assertEqual(self.start(min_rounds=1, max_rounds=1, blind_first=False)[0], 200)
+            self.assertTrue(support.idle(self.room))
+        self.assertEqual([ai for ai, _, _ in self.calls], ["codex", "claude", "codex"])
+        self.assertIn("codex 的观点", self.calls[1][1])
+        self.assertEqual(self.state()["status"], "completed")
+
+    def test_mention_during_active_debate_notifies_user(self):
+        started, release = threading.Event(), threading.Event()
+
+        def caller(ai, prompt, sid, images, mode, room):
+            started.set()
+            release.wait(5)
+            return True, f"{ai} 观点\n{debate.READY}", sid or f"{ai}-s", []
+
+        with patch.object(support.R, "ai_caller", caller):
+            self.assertEqual(self.start(min_rounds=1, max_rounds=1)[0], 200)
+            try:
+                self.assertTrue(started.wait(5))
+                self.room.handle_message("你", "@codex 怎么不说话")
+                sys_texts = [m["text"] for m in self.room.messages if m["speaker"] == "系统"]
+                self.assertTrue(any("论道进行中" in t and "codex" in t for t in sys_texts))
+            finally:
+                release.set()
+            self.assertTrue(support.idle(self.room))
+
 
 if __name__ == "__main__":
     unittest.main()

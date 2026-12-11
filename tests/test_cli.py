@@ -472,7 +472,8 @@ class CojamCliTest(unittest.TestCase):
                 def debate_reply(ai, prompt, sid, images, mode, meeting):
                     if "【论道最终回答】" in prompt:
                         return True, "终端论道总结", sid or ai, []
-                    release.wait(8)
+                    if ai == "claude" or "（独立表态）" not in prompt:
+                        release.wait(8)
                     return True, "论道观点", sid or ai, []
 
                 with patch.object(room, "ai_caller", debate_reply):
@@ -481,9 +482,10 @@ class CojamCliTest(unittest.TestCase):
                         await pilot.press("enter")
                         await wait_for(pilot, lambda: bool(app.screen.query("#debate-topic")))
                         self.assertEqual(app.screen.query_one("#debate-topic", Input).value, "终端验证议题")
+                        self.assertTrue(app.screen.query_one("#debate-blind").value)
                         app.screen.query_one("#debate-max", Input).value = ""
                         await pilot.click("#debate-start")
-                        await wait_for(pilot, lambda: "论道" in str(app.query_one("#activity", Static).content))
+                        await wait_for(pilot, lambda: "一并公开" in str(app.query_one("#activity", Static).content))
                         app.composer.set_text("/debate-finish")
                         await pilot.press("enter")
                         await wait_for(pilot, lambda: meeting.meta["debate"]["finish_requested"])
@@ -495,11 +497,13 @@ class CojamCliTest(unittest.TestCase):
                     await pilot.press("enter")
                     await wait_for(pilot, lambda: bool(app.screen.query("#debate-topic")))
                     self.assertEqual(app.screen.query_one("#debate-topic", Input).value, "补充终端意见")
+                    app.screen.query_one("#debate-blind").value = False
                     app.screen.query_one("#debate-max", Input).value = "1"
                     await pilot.click("#debate-start")
                     await wait_for(pilot, lambda: any(m.get("origin") == "debate-feedback" for m in meeting.messages))
                     await wait_for(pilot, lambda: meeting.meta["debate"]["status"] == "completed")
                     self.assertEqual(meeting.meta["debate"]["completed_rounds"], 2)
+                    self.assertFalse(meeting.meta["debate"]["blind_first"])
                 app.composer.set_text("未发送的草稿")
                 app.composer.prompt.focus()
                 await pilot.press("tab")

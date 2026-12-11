@@ -55,13 +55,24 @@ function renderLiveAnswer(card,answer){
     card.renderTimer=setTimeout(apply,120-(now-card.lastRenderAt));
   }
 }
+function blindDebateState(running){
+  const d=S&&S.debate;
+  if(!d||!d.blind_active||d.status!=='running')return {active:false,done:[],pending:[]};
+  const done=(d.blind_done||[]).filter(id=>!running.includes(id));
+  const pending=(d.blind_pending||[]).filter(id=>!done.includes(id));
+  return {active:true,done,pending};
+}
 function drawLiveCards(running,live){
-  for(const id of liveCards.keys())if(!running.includes(id))settleAgentProgress(id);
+  const blind=blindDebateState(running);
+  const visible=[...running,...blind.done];
+  for(const id of liveCards.keys())if(!visible.includes(id))settleAgentProgress(id);
   const atBottom=feed.scrollHeight-feed.scrollTop-feed.clientHeight<60;
   for(const id of running){
     let card=liveCards.get(id);
     if(!card){
       card=newAgentProgress(id);card.node.classList.add('is-running');liveCards.set(id,card);feed.appendChild(card.node);feed.appendChild(card.answerNode);
+    }else{
+      card.node.classList.remove('is-blind-done');card.node.classList.add('is-running');
     }
     const entry=live[id]||{};
     const startAt=Date.now()-(Number(entry.secs)||0)*1000;
@@ -76,17 +87,34 @@ function drawLiveCards(running,live){
       card.answerNode.hidden=true;
     }
   }
+  const labelOf=x=>(typeof agentMeta==='function'?(agentMeta(x)||{}).label:null)||x;
+  const waitText=blind.pending.length?blind.pending.map(labelOf).join('、'):'其他成员';
+  for(const id of blind.done){
+    let card=liveCards.get(id);
+    if(!card){
+      card=newAgentProgress(id);liveCards.set(id,card);feed.appendChild(card.node);feed.appendChild(card.answerNode);
+    }
+    card.node.classList.remove('is-running');card.node.classList.add('is-blind-done');
+    card.startAt=0;
+    if(card.answerNode)card.answerNode.hidden=true;
+    card.label.textContent='已完成首轮独立表态，等待 '+waitText+' 完成后一并公开';
+    syncProgressDetail(card);
+  }
   tickAgentProgress();
   if(liveCards.size&&!progressTicker)progressTicker=setInterval(tickAgentProgress,1000);
-  if(atBottom&&running.length)feed.scrollTop=feed.scrollHeight;
+  if(atBottom&&visible.length)feed.scrollTop=feed.scrollHeight;
 }
 function fmtDur(s){return s<60?s+' 秒':s<3600?Math.floor(s/60)+' 分钟':Math.floor(s/3600)+' 小时 '+Math.floor(s%3600/60)+' 分'}
 function drawStatus(){
   const lv=(S&&S.live)||{};
   const running=(S&&S.running)||lastRun.running;
   const rn=running.map(x=>x.startsWith('compact:')?x.slice(8)+' 正在压缩':x==='compact'?'正在压缩':x+' 正在想'+(lv[x]&&lv[x].secs>=60?'（'+fmtDur(lv[x].secs)+'）':''));
+  const blind=blindDebateState(running);
+  const labelOf=x=>(typeof agentMeta==='function'?(agentMeta(x)||{}).label:null)||x;
+  const blindNote=blind.active&&blind.done.length?('已完成首轮独立表态：'+blind.done.map(labelOf).join('、')+'（等待全员完成后一并公开）'):'';
   const stT=document.getElementById('stText');
-  if(rn.length){st.classList.add('on');stT.textContent=rn.join('，')+'…'+(lastRun.queued?' · 排队 '+lastRun.queued+' 条':'')}
+  if(rn.length){st.classList.add('on');stT.textContent=rn.join('，')+'…'+(blindNote?' · '+blindNote:'')+(lastRun.queued?' · 排队 '+lastRun.queued+' 条':'')}
+  else if(blindNote){st.classList.add('on');stT.textContent=blindNote+(lastRun.queued?' · 排队 '+lastRun.queued+' 条':'')}
   else if(lastRun.queued){st.classList.add('on');stT.textContent='队列还有 '+lastRun.queued+' 条'}
   else st.classList.remove('on');
   drawLiveCards(running.filter(id=>!id.startsWith('compact')),lv);
@@ -404,7 +432,7 @@ debateBtn.onclick=async()=>{
   const label=id=>(agentMeta(id)||{}).label||id;
   if(!ids.length){meetAlert('请先邀请能读消息和发言的 Agent。',{title:'无法开始论道'});return;}
   const debateCanBack=typeof hasModalBack==='function'&&hasModalBack();
-  showModal((debateCanBack?'<div class="connection-heading"><button type="button" class="modal-back" id="debateBack">← 返回</button><h3>开始论道</h3></div>':'<h3>开始论道</h3>')+'<form id="debateForm"><label>议题<textarea name="topic" required placeholder="要讨论什么？"></textarea></label><div class="debate-rounds"><label>最少轮数<input name="minimum" type="number" min="0" step="1" value="0" required></label><label>最多轮数<input name="maximum" type="number" min="0" step="1" value="3" placeholder="留空不限"></label></div><p class="hint">第 1 轮各参辩 Agent 并行独立表态（互不可见，避免先入为主）；第 2 轮起互相可见并交叉反驳。无异议的 Agent 可跳过发言（仍计轮数）。最多填 0 时直接总结，留空则不限轮数。</p><fieldset class="debate-agents"><legend>参辩成员</legend>'+ids.map(id=>'<label class="contact-pick"><input type="checkbox" name="participant" value="'+esc(id)+'" checked>'+esc(label(id))+'</label>').join('')+'</fieldset><label>总结由谁负责<select name="moderator" required></select></label><p class="form-error" role="alert"></p><div class="btns"><button type="button" id="debateCancel">取消</button><button class="pri" type="submit">开始论道</button></div></form>');
+  showModal((debateCanBack?'<div class="connection-heading"><button type="button" class="modal-back" id="debateBack">← 返回</button><h3>开始论道</h3></div>':'<h3>开始论道</h3>')+'<form id="debateForm"><label>议题<textarea name="topic" required placeholder="要讨论什么？"></textarea></label><div class="debate-rounds"><label>最少轮数<input name="minimum" type="number" min="0" step="1" value="0" required></label><label>最多轮数<input name="maximum" type="number" min="0" step="1" value="3" placeholder="留空不限"></label></div><label class="contact-pick debate-blind-opt"><input type="checkbox" name="blind_first" checked>首轮独立盲发（互不可见，全员完成后一并公开）</label><p class="hint">开启首轮盲发时，第 1 轮各参辩 Agent 并行独立表态，全员完成后一并公开；取消勾选则按顺序逐位即时发言。第 2 轮起互相可见并交叉反驳。无异议的 Agent 可跳过发言（仍计轮数）。最多填 0 时直接总结，留空则不限轮数。</p><fieldset class="debate-agents"><legend>参辩成员</legend>'+ids.map(id=>'<label class="contact-pick"><input type="checkbox" name="participant" value="'+esc(id)+'" checked>'+esc(label(id))+'</label>').join('')+'</fieldset><label>总结由谁负责<select name="moderator" required></select></label><p class="form-error" role="alert"></p><div class="btns"><button type="button" id="debateCancel">取消</button><button class="pri" type="submit">开始论道</button></div></form>');
   const debateBack=document.getElementById('debateBack');
   if(debateBack&&typeof popModalBack==='function')debateBack.onclick=popModalBack;
   const form=document.getElementById('debateForm'),moderator=form.elements.namedItem('moderator'),submit=form.querySelector('[type=submit]');
@@ -429,7 +457,10 @@ debateBtn.onclick=async()=>{
   form.onsubmit=async e=>{
     e.preventDefault();if(rid!==RID||submit.disabled)return;
     const f=new FormData(form),max=f.get('maximum');submit.disabled=true;
-    const [ok,j]=await post(api('debate/start'),{topic:f.get('topic'),participants:selected(),min_rounds:Number(f.get('minimum')),max_rounds:max===''?null:Number(max),moderator:moderator.value});
+    const blindEl=form.elements.namedItem&&form.elements.namedItem('blind_first');
+    const payload={topic:f.get('topic'),participants:selected(),min_rounds:Number(f.get('minimum')),max_rounds:max===''?null:Number(max),moderator:moderator.value};
+    if(blindEl)payload.blind_first=!!blindEl.checked;
+    const [ok,j]=await post(api('debate/start'),payload);
     submit.disabled=false;
     if(!ok){form.querySelector('.form-error').textContent=j.error||'启动失败';return}
     if(document.getElementById('debateForm')===form)hideModal();
@@ -444,7 +475,7 @@ function openDebateContinue(){
   if(!ids.length){meetAlert('请先邀请能读消息和发言的 Agent。',{title:'无法继续论道'});return;}
   const prevSet=new Set((d.participants||[]).filter(id=>ids.includes(id)));
   const checked=id=>prevSet.size?prevSet.has(id):true;
-  showModal('<h3>继续论道</h3><p class="hint">原议题：'+esc(d.topic)+'（已辩 '+esc(d.completed_rounds)+' 轮）</p><form id="debateContinueForm"><label>你的反馈或新回答<textarea name="feedback" required placeholder="对刚才的结论哪里不满意？写下你的新回答、补充条件或追问方向…"></textarea></label><div class="debate-rounds"><label>再辩最少轮数<input name="minimum" type="number" min="0" step="1" value="1" required></label><label>再辩最多轮数<input name="maximum" type="number" min="0" step="1" value="3" placeholder="留空不限"></label></div><p class="hint">再辩首轮各 Agent 会结合你的反馈独立表态，之后再交叉反驳；无异议可跳过发言（仍计轮数）。</p><fieldset class="debate-agents"><legend>参辩成员</legend>'+ids.map(id=>'<label class="contact-pick"><input type="checkbox" name="participant" value="'+esc(id)+'"'+(checked(id)?' checked':'')+'>'+esc(label(id))+'</label>').join('')+'</fieldset><label>总结由谁负责<select name="moderator" required></select></label><p class="form-error" role="alert"></p><div class="btns"><button type="button" id="debateContinueCancel">取消</button><button class="pri" type="submit">继续论道</button></div></form>');
+  showModal('<h3>继续论道</h3><p class="hint">原议题：'+esc(d.topic)+'（已辩 '+esc(d.completed_rounds)+' 轮）</p><form id="debateContinueForm"><label>你的反馈或新回答<textarea name="feedback" required placeholder="对刚才的结论哪里不满意？写下你的新回答、补充条件或追问方向…"></textarea></label><div class="debate-rounds"><label>再辩最少轮数<input name="minimum" type="number" min="0" step="1" value="1" required></label><label>再辩最多轮数<input name="maximum" type="number" min="0" step="1" value="3" placeholder="留空不限"></label></div><label class="contact-pick debate-blind-opt"><input type="checkbox" name="blind_first" checked>再辩首轮独立盲发（全员完成后一并公开）</label><p class="hint">开启盲发时，再辩首轮各 Agent 结合你的反馈并行独立表态，全员完成后一并公开；取消勾选则逐位即时发言。</p><fieldset class="debate-agents"><legend>参辩成员</legend>'+ids.map(id=>'<label class="contact-pick"><input type="checkbox" name="participant" value="'+esc(id)+'"'+(checked(id)?' checked':'')+'>'+esc(label(id))+'</label>').join('')+'</fieldset><label>总结由谁负责<select name="moderator" required></select></label><p class="form-error" role="alert"></p><div class="btns"><button type="button" id="debateContinueCancel">取消</button><button class="pri" type="submit">继续论道</button></div></form>');
   const form=document.getElementById('debateContinueForm'),moderator=form.elements.namedItem('moderator'),submit=form.querySelector('[type=submit]');
   const selected=()=>[...form.querySelectorAll('input[name=participant]:checked')].map(i=>i.value);
   const sync=(prefer='')=>{
@@ -458,7 +489,10 @@ function openDebateContinue(){
   form.onsubmit=async e=>{
     e.preventDefault();if(rid!==RID||submit.disabled)return;
     const f=new FormData(form),max=f.get('maximum');submit.disabled=true;
-    const [ok,j]=await post(api('debate/continue'),{feedback:f.get('feedback'),participants:selected(),min_rounds:Number(f.get('minimum')),max_rounds:max===''?null:Number(max),moderator:moderator.value});
+    const blindEl=form.elements.namedItem&&form.elements.namedItem('blind_first');
+    const payload={feedback:f.get('feedback'),participants:selected(),min_rounds:Number(f.get('minimum')),max_rounds:max===''?null:Number(max),moderator:moderator.value};
+    if(blindEl)payload.blind_first=!!blindEl.checked;
+    const [ok,j]=await post(api('debate/continue'),payload);
     submit.disabled=false;
     if(!ok){form.querySelector('.form-error').textContent=j.error||'继续论道失败';return}
     if(document.getElementById('debateContinueForm')===form)hideModal();

@@ -1848,6 +1848,8 @@ class Room:
             if speaker == "你":
                 self.state["chain"] = 0
             if self.state.get("debate_active"):
+                if human and targets:
+                    self.system_note("论道进行中，已记录你的发言，暂不单独唤起 %s。" % "、".join(targets))
                 return True  # 论道期间的发言仍进记录，调度权留给主持流程
             if not allow_dispatch:
                 if targets:
@@ -2174,6 +2176,11 @@ class Room:
                 with self.lock:
                     was_stopped = ai in self.state["stopped"]
                     self.state["stopped"].discard(ai)
+                    was_blind_aborted = ai in self.state.get("blind_aborted", ())
+                    if "blind_aborted" in self.state:
+                        self.state["blind_aborted"].discard(ai)
+                if was_blind_aborted and not ok:
+                    return
                 if was_stopped and not ok:
                     ok, out = False, "%s 被你打断了" % ai
                 if ok:
@@ -2190,7 +2197,7 @@ class Room:
                         if not debate_prompt:
                             self.state["chain"] += 1
                     if debate_prompt:
-                        if was_stopped or self.state.get("debate_cancelled") or not out.strip():
+                        if (was_stopped and not was_blind_aborted) or (not debate_defer and self.state.get("debate_cancelled")) or not out.strip():
                             return
                         progress = self.live.get(ai, {}).get("details")
                         if debate_summary:
@@ -2235,6 +2242,8 @@ class Room:
                     self.turn_sources.pop(ai, None)
                     self.turn_dispatch.pop(ai, None)
                     self.state["stopped"].discard(ai)
+                    if "blind_aborted" in self.state:
+                        self.state["blind_aborted"].discard(ai)
                     self.live.pop(ai, None)
                     self.turn_ready.notify_all()
                 guard.release_turn((self.id, ai))
@@ -2517,6 +2526,24 @@ class Room:
             msg = "你按了停（%s）：排着的都清掉了。" % who
         self.add_message("系统", msg)
         return msg
+
+    def abort_blind_peers(self, others, failed_ai):
+        """盲发首轮有成员失败时，提前中止仍在跑的其余参辩成员，避免空等。"""
+        with self.lock:
+            done = set(self.state.get("debate_blind_done") or ())
+            targets = [a for a in others if a in self.ais and a not in done]
+            if not targets:
+                return []
+            for a in targets:
+                self.state["epoch"][a] = self.state["epoch"].get(a, 0) + 1
+            running = [a for a in self.state["running"] if a in targets]
+            self.state.setdefault("blind_aborted", set()).update(running)
+            self.state["stopped"].update(running)
+        detached_jobs.cancel_jobs(self, targets)
+        self._interrupt_turns(running, targets)
+        if running:
+            self.system_note("%s 本轮未完成，已提前中止其余参辩成员（%s）以避免空等" % (failed_ai, "、".join(running)))
+        return running
 
     # ---------- 交给终端 ----------
     def set_handoff(self, ai, on):

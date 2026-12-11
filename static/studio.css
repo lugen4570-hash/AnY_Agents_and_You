@@ -260,10 +260,13 @@ header{position:relative}
 .progress-who{display:inline-flex;align-items:center;gap:6px;font-weight:600;color:var(--fg)}
 .progress-dot{width:7px;height:7px;border-radius:50%;background:var(--c,var(--btn))}
 .agent-progress.is-done .progress-who{display:none}
+.agent-progress.is-blind-done .progress-label{color:var(--accent)}
 .progress-label{font-size:13px;color:inherit;font-variant-numeric:tabular-nums}
 .progress-text{white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto;margin:6px 0 0 20px;padding:10px 12px;border-radius:9px;border:1px solid var(--line);background:var(--bar)}
 .progress-text:empty{display:none}
 .debate-rounds{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.debate-blind-opt{display:flex!important;gap:8px;align-items:center;margin:8px 0}
+.debate-blind-opt input[type=checkbox]{width:auto!important;margin:0}
 .debate-agents{border:1px solid var(--line);border-radius:10px;margin:10px 0;padding:8px 12px}
 .debate-agents label{display:flex!important;gap:8px;align-items:center}
 .debate-agents input[type=checkbox]{width:auto!important;margin:0}

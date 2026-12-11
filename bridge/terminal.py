@@ -20,7 +20,7 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, HorizontalScroll, Vertical, VerticalScroll
 from textual.screen import ModalScreen
-from textual.widgets import Button, Input, Label, OptionList, RichLog, Select, SelectionList, Static
+from textual.widgets import Button, Checkbox, Input, Label, OptionList, RichLog, Select, SelectionList, Static
 from textual.widgets.option_list import Option
 
 from . import cli_updater
@@ -575,6 +575,11 @@ class DebateForm(ModalScreen):
                 with Vertical():
                     yield Label("最多轮数 · 留空不限")
                     yield Input("3", type="integer", id="debate-max")
+            yield Checkbox(
+                "再辩首轮独立盲发（全员完成后一并公开）" if resume else "首轮独立盲发（全员完成后一并公开）",
+                value=True,
+                id="debate-blind",
+            )
             yield Label("参辩成员 · 空格切换")
             included = set(self.previous["participants"] if resume else self.members)
             moderator = (self.previous or {}).get("moderator")
@@ -616,6 +621,7 @@ class DebateForm(ModalScreen):
             return
         self.dismiss({"feedback" if self.previous is not None else "topic": topic,
                       "min_rounds": minimum, "max_rounds": maximum,
+                      "blind_first": self.query_one("#debate-blind", Checkbox).value,
                       "moderator": moderator, "participants": selected})
 
     @on(Button.Pressed, "#debate-cancel")
@@ -1404,12 +1410,18 @@ class AnYTerminal(App):
         # 6. 论道
         debate = state.get("debate") or {}
         debate_state = debate.get("status") or ""
+        blind_done = [a for a in (debate.get("blind_done") or ()) if a not in running] if debate_state == "running" and debate.get("blind_active") else []
+        blind_pending = [a for a in (debate.get("blind_pending") or ()) if a not in blind_done] if debate_state == "running" and debate.get("blind_active") else []
         if debate.get("topic"):
             phase = {"running": "进行中", "summarizing": "总结中", "completed": "已完成", "interrupted": "已中断",
                      "cancelled": "已取消", "failed": "未完成"}.get(debate_state, "")
             append_details_header(details, "论道", GOLD, right_note=phase)
             _append_wrapped_row(details, "  ▌ ", f"bold {GOLD}", debate["topic"], f"bold {PAPER}", cont_indent="  ▌ ", total_width=wrap_w)
             details.append(f"\n  已完成 {debate.get('completed_rounds', 0)} 轮", style=GOLD)
+            if blind_done:
+                done_names = "、".join(names.get(a, a) for a in blind_done)
+                wait_names = "、".join(names.get(a, a) for a in blind_pending) or "其他成员"
+                details.append(f"\n  已完成独立表态：{done_names}（等 {wait_names} 完成后一并公开）", style=MINT)
 
         # 6.5 工作区与 Git 状态
         git_info = state.get("git")
@@ -1462,7 +1474,12 @@ class AnYTerminal(App):
             stage = "总结中" if debate_state == "summarizing" else f"第 {debate.get('completed_rounds', 0) + 1} 轮"
             speaker = debate.get("speaker") or ""
             finish = " · 已请求收尾" if debate.get("finish_requested") and debate_state == "running" else ""
-            live.insert(0, f"论道 · {stage}" + (" · " + names.get(speaker, speaker) if speaker else "") + finish)
+            if debate_state == "running" and debate.get("blind_active") and blind_done:
+                done_names = "、".join(names.get(a, a) for a in blind_done)
+                wait_names = "、".join(names.get(a, a) for a in blind_pending) or "其他成员"
+                live.insert(0, f"论道 · {stage}（独立表态） · 已完成 {done_names}，等 {wait_names} 完成后一并公开{finish}")
+            else:
+                live.insert(0, f"论道 · {stage}" + (" · " + names.get(speaker, speaker) if speaker else "") + finish)
         if not live and state.get("running"):
             live.append("工作中 · " + "、".join(
                 f"{names.get(member, member)} {elapsed_text(state.get('live', {}).get(member, {}).get('secs'))}"

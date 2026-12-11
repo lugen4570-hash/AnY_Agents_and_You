@@ -24,8 +24,16 @@ def snapshot(room):
     if not value:
         return None
     value = dict(value)
-    if not room.state.get("debate_active") and value["status"] in ("running", "summarizing"):
+    active = bool(room.state.get("debate_active"))
+    if not active and value["status"] in ("running", "summarizing"):
         value.update(status="interrupted", speaker=None)
+    if active and "debate_blind_posts" in room.state:
+        done = list(room.state.get("debate_blind_done") or ())
+        done_set = set(done)
+        pending = [ai for ai in value.get("participants", []) if ai not in done_set]
+        value.update(blind_active=True, blind_done=done, blind_pending=pending)
+    else:
+        value.update(blind_active=False, blind_done=[], blind_pending=[])
     return value
 
 
@@ -149,6 +157,24 @@ def _blind_turn_prompt(state, rounds):
             % (rounds + 1, state["topic"], PASS, READY))
 
 
+def _publish_blind_results(room, participants, results, posts, rounds):
+    """Publish every completed blind-round reply so finished work is never silently dropped."""
+    ready = True
+    for ai in participants:
+        res = results.get(ai)
+        if res is None:
+            continue
+        if res["skipped"]:
+            room.system_note("%s 第 %d 轮无异议，跳过发言" % (ai, rounds + 1))
+        else:
+            for text, attachments in posts.get(ai, ()):
+                room.post_progress(ai, text, attachments)
+            room.add_message(ai, res["text"], to_user=False, origin="debate", progress=res.get("progress"),
+                             duration=res.get("duration"))
+        ready = ready and (res["ready"] or res["skipped"])
+    return ready
+
+
 def run(room):
     state = room.meta["debate"]
     device = state.get("device", "")
@@ -172,11 +198,20 @@ def run(room):
                     participants = list(state["participants"])
                     tags = [(ai, room.job_tag(ai)) for ai in participants]
                     room.state["debate_blind_posts"] = {ai: [] for ai in participants}
+                    room.state["debate_blind_done"] = []
                     state["speaker"] = "、".join(participants)
                     room.save_meta()
                 turn = _blind_turn_prompt(state, rounds)
                 results, errors = {}, []
                 results_lock = threading.Lock()
+                blind_failed = threading.Event()
+
+                def _abort_others(failed_ai):
+                    if room.closed or room.state.get("debate_cancelled") or blind_failed.is_set():
+                        return
+                    blind_failed.set()
+                    others = [p for p in participants if p != failed_ai]
+                    room.abort_blind_peers(others, failed_ai)
 
                 def _worker(ai, tag):
                     try:
@@ -184,9 +219,17 @@ def run(room):
                     except Exception as exc:
                         with results_lock:
                             errors.append(exc)
+                        _abort_others(ai)
                         return
                     with results_lock:
                         results[ai] = res
+                    if res is None:
+                        _abort_others(ai)
+                    else:
+                        with room.lock:
+                            done = room.state.get("debate_blind_done")
+                            if isinstance(done, list) and ai not in done:
+                                done.append(ai)
 
                 threads = [threading.Thread(target=_worker, args=(ai, tag), daemon=True,
                                             name=f"debate-blind-{room.id}-{ai}") for ai, tag in tags]
@@ -194,22 +237,15 @@ def run(room):
                     t.start()
                 for t in threads:
                     t.join()
-                if errors:
-                    raise errors[0]
                 with room.lock:
-                    posts = room.state.pop("debate_blind_posts")
-                    if room.closed or room.state["debate_cancelled"] or any(results.get(ai) is None for ai in participants):
+                    posts = room.state.pop("debate_blind_posts", {})
+                    room.state.pop("debate_blind_done", None)
+                    if not room.closed:
+                        ready = _publish_blind_results(room, participants, results, posts, rounds)
+                    if room.closed or room.state["debate_cancelled"] or errors or any(results.get(ai) is None for ai in participants):
+                        if errors:
+                            raise errors[0]
                         return
-                    for ai in participants:
-                        res = results[ai]
-                        if res["skipped"]:
-                            room.system_note("%s 第 %d 轮无异议，跳过发言" % (ai, rounds + 1))
-                        else:
-                            for text, attachments in posts[ai]:
-                                room.post_progress(ai, text, attachments)
-                            room.add_message(ai, res["text"], to_user=False, origin="debate", progress=res.get("progress"),
-                                             duration=res.get("duration"))
-                        ready = ready and (res["ready"] or res["skipped"])
             else:
                 for ai in state["participants"]:
                     with room.lock:
@@ -252,6 +288,8 @@ def run(room):
     finally:
         with room.lock:
             room.state.pop("debate_blind_posts", None)
+            room.state.pop("debate_blind_done", None)
+            room.state.pop("blind_aborted", None)
             if room.state["debate_cancelled"]:
                 status = "cancelled"
             state.update(status=status, speaker=None)
