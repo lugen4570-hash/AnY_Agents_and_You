@@ -1,5 +1,41 @@
 # AnY 交接摘要
 
+## AnY 2.8.69（Windows + 热更业务包）/ CLI 2.8.60 · 全 Harness 退出保活与独立进程修复（2026-12-11）
+
+- **范围与源码提交**：
+  - `957847f`：实现所有 Harness 关闭 AnY 后保持后台继续工作（同时保留主动「停止」与消息「撤回」打断），修复独立进程与上下文相关疏漏：
+    - `bridge/web.py`（`_stop_runtime`）：`ROUNDTABLE_KEEP_DETACHED_ON_EXIT` 默认保留独立后台任务（`!= "0"`），退出 AnY 时只执行 `detached_jobs.begin_shutdown()` 脱离观察，不再调用 `room.stop_ais()` 或 `detached_jobs.cancel_jobs(room)`。
+    - `bridge/detached_jobs.py`、`bridge/acp.py`、`bridge/agents.py`：将 `DETACH_DRIVERS` 扩充至 `{"cli", "codex", "claude", "acp", "http", "bridge"}`；`spawn_job` 向下游子进程透传当前 `ROUNDTABLE_LOG_DIR`、权限快照、执行端绑定、预计算 Claude 插件列表及 `session_named` 标记；补回 `_DetachedRoomProxy` 的生图外发白名单（`allow_send_paths`）、`answer_delta` / `tool` / `live` 流式转发与 `.pop()` 语义、ACP `configOptions`/配置接受状态回写，以及 `_reattach_watcher` 收尾时的 `turn_ready.notify_all()` 与 `guard.guard.release_turn((room.id, ai))`。
+    - `bridge/common.py`、`bridge/presets/cursor.json`、`bridge/room.py`：`mentions()` 过滤 Markdown 围栏/行内代码块及邮箱、`-`/`/`/`. ` 连接词；`cursor.json` 从 `"full"` 改为 `"delta"`（`grok.json` 保持 `"full"`）；`build_prompt` 在 `rebuilding` 与无 `session_id` 回退分支补齐 `[-MAX_CONTEXT:]`。
+    - `desktop_shell/main.py`、`desktop_tauri/src-tauri/src/backend.rs`、`desktop_electron/main.cjs`：同步更新关闭确认提示文案（明确关闭窗口不会中断后台 AI）。
+    - 本地按单文件独立进程全部通过：`test_detached_jobs`（7 项）、`test_server_runtime`（7 项）、`test_harness_bridge`（16 项）、`test_acp`（15 项）、`test_rt`（13 项）、`test_desktop_shell`（37 项），以及 Tauri `cargo test`（8 项）。
+  - `441ad41`：递增发布版本至 `AnY 2.8.69` / `CLI 2.8.60`（`RUNTIME_ABI = 1`、`API_REVISION = 3`），同步 `bridge/version.py`、`pyproject.toml`、`desktop_electron/package.json`、`desktop_electron/package-lock.json`、`desktop_tauri/src-tauri/tauri.conf.json`、`packaging/any-desktop.iss`、`packaging/any.iss` 与 `website/cli-release.json`。
+  - `6224e8b`：对齐 `tests/test_owner_lifecycle.py`（退出默认保留后台 worker）与清理 `tests/test_detached_jobs.py` 中的插件预热缓存（`test_owner_lifecycle` 12 项与 `test_detached_jobs` 7 项本地复验通过）。
+  - `f66b814`：在 `.github/workflows/build-macos.yml`、`.github/workflows/publish-macos-electron.yml` 与 `.github/workflows/release-cli.yml` 中将 `macos-26` 切换为 `macos-15`。
+  - `66f2a48`：同步 `website/update.json` 与官网页面（Windows `2.8.69`、热更业务包 `2.8.69`、CLI `2.8.60`、静态资源 `?v=2.8.69`；`macos_version` 暂保持已验证的 `2.8.68`）。
+- **已验证并发布的跨平台渠道与 GitHub Release**：
+  - **Windows（完整通过并发布 [v2.8.69-unsigned-windows](https://github.com/lugen4570-hash/AnY_Agents_and_You/releases/tag/v2.8.69-unsigned-windows)）**：
+    - [Windows 构建 `48787630682`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48787630682) 通过静态检查、`tests/run_all.py` 全量回归、CLI 独立托管 Python 烟测、Electron 窗口/恢复/安装保留数据及 MSIX 构建校验；[Windows 发布 `48789197801`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48789197801) 通过 `v2.8.68-unsigned-windows -> 2.8.69` 真实升级测试并发布正式产物（未代码签名）：
+      - `AnY-Setup-2.8.69.exe`：`156921688` 字节，SHA-256 `2016d4be3b0a7ac9f050c8ecf8076b1956545b452d2945a4c332dd3e6714b463`
+      - `AnY-Desktop-2.8.69-win64.zip`：`175070525` 字节，SHA-256 `252fb55b5270d21104222e2284b34e20ac3b4e5178a0682e583719791acab53a`
+      - `AnY-Portable-2.8.69.exe`：`15725116` 字节，SHA-256 `1e27daaa21fc5a32113cda49f4dde6fa22f3c1eeb1b759ed748602909120b3a5`
+      - `AnY-2.8.69-win64.zip`：`15475733` 字节，SHA-256 `92002d394cad38d63e4483476218a945584193fae97a1c7676fa44fae8175176`
+      - `AnY-Member-2.8.69.zip`：`405603` 字节，SHA-256 `8b76ea9e57a0ec4134cbc4da13a1730c195cf14399204b4dc955f8642700b900`
+      - `AnY-App-2.8.69.zip`：`1157466` 字节，SHA-256 `2c0952749bc39977a390fddafe48a1ba7c5274c3d58b64ecfe3000c5e0501bf8`
+  - **轻量热更业务包（[v2.8.69-bundle](https://github.com/lugen4570-hash/AnY_Agents_and_You/releases/tag/v2.8.69-bundle)）**：[Bundle 发布 `48787629234`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48787629234) 通过静态检查与 `tests/run_all.py` 全量测试，发布 `AnY-App-2.8.69.zip`（`1157466` 字节，SHA-256 `2c0952749bc39977a390fddafe48a1ba7c5274c3d58b64ecfe3000c5e0501bf8`）。
+  - **CLI（`cli-v2.8.60`，部分平台通过）**：[CLI CI `48793105271`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48793105271)（基于 `f66b814`）中 `verify (ubuntu-latest)`（含 Docker 隔离测试）、`verify (windows-latest)` 与 `verify (macos-15-intel)` 三端通过；线上已发布 `cli/current.json` 指向 `f66b814c6fc61f97106a0ecfe38e70fb20f33d72`。
+  - **macOS Intel（x86_64）Electron 构建验证通过**：[macOS 构建 `48787638588`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48787638588) 与 [`48793113778`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48793113778) 中的 `build (macos-15-intel, x86_64)` 均构建、DMG 校验与 Electron 窗口烟测通过。
+- **阻塞与未完成渠道（如实记录）**：
+  - **macOS Apple Silicon（`arm64`）桌面安装包（`v2.8.69-macos-electron`）与 CLI Apple Silicon CI**：因 GitHub Actions 托管 macOS arm64 Runner 容量不足，`macos-26` 与 `macos-15` 连续 3 次在排队 15 分钟后被平台自动取消（未进入 `Set up job`，GitHub API 提示 `Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times / The job was not acquired by Runner of type hosted even after multiple attempts`，涉及 `48787638588`、`48787629257`、`48793113778`、`48793105271`）。
+  - **影响**：本轮未发布 `v2.8.69-macos-electron` Release；官网 `macos_version` 暂保持已验证的 `2.8.68` DMG，但 `macos-update-arm64.json` / `macos-update-x86_64.json` 已随本次更新下发 `bundle = 2.8.69`（`AnY-App-2.8.69.zip`），macOS 2.8.68 客户端可通过热更同步全部 `2.8.69` 后端修复，仅 `desktop_electron/main.cjs` 关闭提示文案需待 `v2.8.69-macos-electron` 补发；CLI 已完成 Linux / Windows / macOS Intel 验证，尚缺 Apple Silicon runner 实测。
+  - **后续补发命令**：待 GitHub Actions macOS arm64 Runner 容量恢复后执行 `gh run rerun 48793113778 --failed` 与 `gh run rerun 48793105271 --failed`，通过后触发 `publish-macos-electron.yml`（`build_run=48793113778`, `source_tag=v2.8.69-macos-electron`），再同步 `website/update.json` 与 HTML 页面 `macos_version` 至 `2.8.69`。
+- **官网同步与线上复核**：[Pages 部署与校验 `48796038982`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48796038982) 通过 `build`、`deploy`、`Verify the live macOS manifests and downloads` 与 `Verify the live Windows packages and CLI archive`；本机直连 `https://lugen4570-hash.github.io/AnY_Agents_and_You/` 实测全部一致：
+  - `update.json`：`200`，`version = 2.8.69`（`156921688`）、`portable = 2.8.69`（`15725116`）、`macos_version = 2.8.68`、`bundle = 2.8.69`（`api_revision = 3`、`runtime_abi = 1`、`1157466` 字节，SHA-256 `2c0952749bc39977a390fddafe48a1ba7c5274c3d58b64ecfe3000c5e0501bf8`）。
+  - `macos-update-arm64.json` 与 `macos-update-x86_64.json`：均为 `200`，`version = 2.8.68`、`bundle = 2.8.69`，SHA-256 与 Release 一致。
+  - 下载线上 `downloads/AnY-App-2.8.69.zip` 校验 `1157466` 字节与 SHA-256 通过，确认包内含 `VERSION = "2.8.69"`、`ROUNDTABLE_KEEP_DETACHED_ON_EXIT", "1"` 与 `"acp"`。
+  - `cli/current.json`：`200`，`version = 2.8.60`、`commit = f66b814c6fc61f97106a0ecfe38e70fb20f33d72`；下载 `cli/any-cli-f66b814c6fc61f97106a0ecfe38e70fb20f33d72.tar.gz`（`720300` 字节，SHA-256 `f97c3d4e6ee1d295367755a0a577df306353b0b2bf791f9fad759e5e81cd3cf8`）并验证内含 `CLI_VERSION = "2.8.60"`。
+  - `HEAD` 确认 `downloads/AnY-Setup-2.8.69.exe`（`156921688`）、`downloads/AnY-Portable-2.8.69.exe`（`15725116`）、`downloads/AnY-macOS-arm64.dmg`（`135869340`）、`downloads/AnY-macOS-x86_64.dmg`（`144022517`）、`downloads/AnY-macOS-Python.zip`（`2354871`）、`downloads/AnY-MCP.zip`（`24830`）及 `/index.html`、`/download.html`、`/support.html`、`/cli.html` 均为 `200`。
+
 ## AnY 2.8.68 全平台安装包与业务热更包 / CLI 2.8.59 · 论道有效讨论轮数与顶部可折叠状态栏（2026-12-11）
 
 - **范围与源码提交**：
