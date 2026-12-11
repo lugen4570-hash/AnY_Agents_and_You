@@ -1,5 +1,41 @@
 # AnY 交接摘要
 
+## AnY 2.8.68 全平台安装包与业务热更包 / CLI 2.8.59 · 论道有效讨论轮数与顶部可折叠状态栏（2026-12-11）
+
+- **范围与源码提交**：
+  - `01c1757`：补充论道首轮盲等根因说明、修复与 `debate` 会话行为对齐。
+  - `cc42b50`：实现**论道有效讨论轮数**与**顶部可折叠论道状态栏**（网页端、桌面端与 CLI `bridge/terminal.py` 同步）：
+    - `bridge/debate.py`：新增 `min_effective_rounds` 可选参数（支持留空不限制），仅当至少 1 位 Agent 做出实质发言时计入 1 轮有效讨论；未达到最少有效轮数前提示词明确禁止 `【跳过】` / `【可总结】` 并要求无异议时从薄弱或边界角度补充；若仍全部跳过则单次自动追问（`_PROBE_FOLLOWUP`）并推进有效计数。
+    - `index.html`、`static/app-chat.js`、`static/app-meeting.js`、`static/harness-ui.css`、`static/studio.css`、`bridge/terminal.py`：将原内嵌在聊天消息流中的大卡片改为聊天区顶部紧凑可折叠状态栏 `#debateBar` / CLI `#debate-bar`（包含进度、最少有效轮数输入、「展开主题与规则」折叠区、「继续论道 / 结束论道」按钮），消息流仅保留紧凑状态事件。
+    - 补充/更新 `tests/test_debate.py`（16 项通过）、`tests/test_meeting_navigation.py`（10 项通过）、`tests/test_cli.py`（18 项通过）及相关前端测试。
+  - `fc14e28`：统一递增发布版本至 `AnY 2.8.68` / `CLI 2.8.59`（`RUNTIME_ABI = 1`、`API_REVISION = 3`），同步 `bridge/version.py`、`pyproject.toml`、`desktop_electron/package.json`、`desktop_electron/package-lock.json`、`desktop_tauri/src-tauri/tauri.conf.json`、`packaging/any-desktop.iss`、`packaging/any.iss` 与 `website/cli-release.json`。
+  - `a0bbdc8` & `989a84e`：修复 Windows CI 缺少 `textual`/`rich` 依赖且避免 `-e .` 生成未忽略 `.egg-info` 导致 `source_dirty: true` 的问题（`.github/workflows/release-windows.yml`）；修复 `macos-26` arm64 Electron 窗口首调 `/api/server/runtime` 的页面加载竞态并输出详细异常信息（`desktop_electron/tests/install-macos.cjs`）。
+  - `c1c6ddf`：同步 `website/update.json` 与官网各 HTML 页面下载链接、版本号及静态资源缓存参数 `?v=2.8.68`。
+- **跨平台构建、验证与 GitHub Release 状态（全平台齐全）**：
+  - **Windows（完整通过并发布 [v2.8.68-unsigned-windows](https://github.com/lugen4570-hash/AnY_Agents_and_You/releases/tag/v2.8.68-unsigned-windows)）**：
+    - [Windows 构建 `48750077053`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48750077053) / [最终干净构建 `48753179858`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48753179858) 通过静态检查、`tests/run_all.py` 全量回归、CLI 独立托管 Python 烟测、Electron 窗口/恢复/安装保留数据及 MSIX 构建校验（`source_dirty: false`）；[Windows 发布 `48754778659`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48754778659) 通过 `v2.8.65-unsigned-windows -> 2.8.68` 真实升级测试并发布正式安装包（未代码签名）：
+      - `AnY-Setup-2.8.68.exe`：`156915366` 字节，SHA-256 `c7dc8578d32b6fd39eef9ec03ffb22ed4bfe70f4bfd8a7ce9e87ce1c6642f664`
+      - `AnY-Desktop-2.8.68-win64.zip`：`175064187` 字节，SHA-256 `178c8b714f345ca9149d3a1aa190219fb251a9aaafd0cd6b73748b97e553b543`
+      - `AnY-Portable-2.8.68.exe`：`15718947` 字节，SHA-256 `e83581593fae2ea26cdf36ef7c6655dc21b579bc2bacc8ac694ed6de73ab81fe`
+      - `AnY-2.8.68-win64.zip`：`15468937` 字节，SHA-256 `5850452777b5153d9deb543ea8dd6404bfe49f6feabcdbd0b2ce8bc6a0430d33`
+      - `AnY-Member-2.8.68.zip`：`403779` 字节，SHA-256 `3fe49fe5ddcd09f2ebc7b021aa3abb6b93006f0ba58d60e1a80f5d049d590cf8`
+      - `AnY-App-2.8.68.zip`：`1153817` 字节，SHA-256 `0ca8606df5902e2466baee104b26f2b6a8d7c68f5e924b82319c274fc67206b8`
+  - **macOS 双架构 Electron（Apple Silicon + Intel + Python 源码包，完整通过并发布 [v2.8.68-macos-electron](https://github.com/lugen4570-hash/AnY_Agents_and_You/releases/tag/v2.8.68-macos-electron)）**：
+    - [macOS 构建 `48750083453`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48750083453) 同时通过 `macos-26 (arm64)` 与 `macos-15-intel (x86_64)` DMG 校验、安装与 Electron 窗口/账号/CLI 一致性烟测；[macOS 发布 `48751721428`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48751721428) 发布全部双架构与源码包附件（ad-hoc 签名，未经 Apple 公证）：
+      - `AnY-2.8.68-macOS-arm64.dmg`：`135869340` 字节，SHA-256 `9a599aca3aef089fa3ea5636bd506b444e1eab6f08af24b1fca6945737b4b326`
+      - `AnY-2.8.68-macOS-arm64.zip`：`131180567` 字节，SHA-256 `86c5de17bee677d1711e7a819b71b46bed05845a942f3718f8d4ba6550974cfd`
+      - `AnY-2.8.68-macOS-x86_64.dmg`：`144022517` 字节，SHA-256 `44966f248cb6dd1f1d8642f2e75a8c8b59d281d1957cdb34ae81431b584c6bab`
+      - `AnY-2.8.68-macOS-x86_64.zip`：`139335578` 字节，SHA-256 `ae838b079065de3b0fa7f4ee0b1f43d6a2a49c1041a499847dcfabc2db2c5496`
+      - `AnY-2.8.68-macOS-Python.zip`：`2354871` 字节，SHA-256 `765cb559e64dbd9e6f6ec5b895a8ac34b6f72a346d442052336a22ebc896beae`
+  - **轻量热更业务包（[v2.8.68-bundle](https://github.com/lugen4570-hash/AnY_Agents_and_You/releases/tag/v2.8.68-bundle)）**：[Bundle 发布 `48748628885`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48748628885) 通过全部检查并发布 `AnY-App-2.8.68.zip`（`1153817` 字节，SHA-256 `0ca8606df5902e2466baee104b26f2b6a8d7c68f5e924b82319c274fc67206b8`）。
+  - **CLI（`cli-v2.8.59` 四端全部通过）**：[CLI CI `48748629188`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48748629188) 在 `ubuntu-latest`（含 Docker 隔离干活）、`windows-latest`、`macos-26`（Apple Silicon）与 `macos-15-intel` 四端全部通过。
+- **官网同步与线上复核**：[Pages 部署与校验 `48755416882`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48755416882) 通过 `build`、`deploy`、`Verify the live macOS manifests and downloads` 与 `Verify the live Windows packages and CLI archive`；本机直连 `https://lugen4570-hash.github.io/AnY_Agents_and_You/` 实测全部一致：
+  - `update.json`：`200`，`version = 2.8.68`（`156915366`）、`portable = 2.8.68`（`15718947`）、`macos_version = 2.8.68`、`bundle = 2.8.68`（`api_revision = 3`、`runtime_abi = 1`、`1153817` 字节，SHA-256 `0ca8606df5902e2466baee104b26f2b6a8d7c68f5e924b82319c274fc67206b8`）。
+  - `macos-update-arm64.json` 与 `macos-update-x86_64.json`：均为 `200`，`version = 2.8.68`、`bundle = 2.8.68`，大小与 SHA-256 与 Release 完全一致。
+  - 下载线上 `downloads/AnY-App-2.8.68.zip` 校验 `1153817` 字节与 SHA-256 通过，确认包内 `bridge/debate.py` 含 `min_effective_rounds` 且 `index.html` 含 `debateBar`。
+  - `cli/current.json`：`200`，`version = 2.8.59`、`commit = fc14e284ccb67e33d7db02485e8dd00d8cb45276`；下载 `cli/any-cli-fc14e284ccb67e33d7db02485e8dd00d8cb45276.tar.gz`（`718653` 字节，SHA-256 `7a3a1452aa0838783f028ce806bb1056577527901f2f9c82b9f15179beac0218`）并验证内含 `CLI_VERSION = "2.8.59"`。
+  - `HEAD` 确认 `downloads/AnY-Setup-2.8.68.exe`（`156915366`）、`downloads/AnY-Portable-2.8.68.exe`（`15718947`）、`downloads/AnY-macOS-arm64.dmg`（`135869340`）、`downloads/AnY-macOS-x86_64.dmg`（`144022517`）、`downloads/AnY-macOS-Python.zip`（`2354871`）、`downloads/AnY-MCP.zip`（`24830`）及 `/index.html`、`/download.html`、`/support.html`、`/cli.html` 均为 `200`。
+
 ## AnY 2.8.67 业务热更包 / CLI 2.8.58 · 远程接入三档收拢与去除通用 Tailscale 文案（2026-12-11）
 
 - **范围与源码提交**：
