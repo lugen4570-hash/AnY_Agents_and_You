@@ -146,10 +146,8 @@ class LifecycleHeadless(unittest.TestCase):
                 self.assertTrue(worker_pid>0 and detached_jobs.pid_alive(worker_pid),'detached worker did not start')
                 post('/api/ui/session',{'tab':'t'*32,'instance':'i'*32,'action':'close'})
                 self.assertEqual(proc.wait(timeout=8),0)
-                deadline=time.monotonic()+5
-                while detached_jobs.pid_alive(worker_pid) and time.monotonic()<deadline:
-                    time.sleep(.05)
-                self.assertFalse(detached_jobs.pid_alive(worker_pid),'AnY left child detached worker alive')
+                time.sleep(0.5)
+                self.assertTrue(detached_jobs.pid_alive(worker_pid),'AnY should keep detached worker alive on exit')
             finally:
                 if proc.poll() is None:
                     proc.terminate();proc.wait(timeout=5)

@@ -433,6 +433,8 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as wd, \
     dummy_proc = type('Proc', (), {'pid': 43210})()
     with patch.object(agents, 'claude_plugins', return_value=[{'id': 'p1@m', 'enabled': True, 'hooks': False, 'synced': False}]) as cp_mock, \
          patch.object(detached_jobs.subprocess, 'Popen', return_value=dummy_proc):
+        with agents._disc_lock:
+            agents._disc_cache.pop(('cplug', r.workdir()), None)
         jp4 = detached_jobs.spawn_job(r, 'claude', 'hi', 'c-sid-1', [], 'discuss', upto=-1, ver=0, pre_tree=None, t0=time.time())
         assert cp_mock.call_count == 1
         d4 = read_json(jp4)
