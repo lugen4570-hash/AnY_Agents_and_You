@@ -59,16 +59,47 @@ async function json(url) {
 async function renderer(url) {
   const socket = new WebSocket(url);
   await once(socket, 'open', { signal: AbortSignal.timeout(5000) });
+  let nextId = 1;
+  const pending = new Map();
+  socket.addEventListener('message', event => {
+    let payload;
+    try {
+      payload = JSON.parse(event.data);
+    } catch {
+      return;
+    }
+    if (payload.id && pending.has(payload.id)) {
+      const { resolve } = pending.get(payload.id);
+      pending.delete(payload.id);
+      resolve(payload);
+    }
+  });
   return {
     close: () => socket.close(),
     evaluate: async expression => {
-      const reply = once(socket, 'message', { signal: AbortSignal.timeout(8000) });
+      const id = nextId++;
+      const timeout = AbortSignal.timeout(8000);
+      const reply = new Promise((resolve, reject) => {
+        const onAbort = () => {
+          pending.delete(id);
+          reject(timeout.reason || new Error('Electron renderer evaluation timed out'));
+        };
+        timeout.addEventListener('abort', onAbort, { once: true });
+        pending.set(id, {
+          resolve: payload => {
+            timeout.removeEventListener('abort', onAbort);
+            resolve(payload);
+          },
+        });
+      });
       socket.send(JSON.stringify({
-        id: 1, method: 'Runtime.evaluate', params: { expression, awaitPromise: true, returnByValue: true },
+        id, method: 'Runtime.evaluate', params: { expression, awaitPromise: true, returnByValue: true },
       }));
-      const [data] = await reply;
-      const { error, result } = JSON.parse(data);
-      assert.ok(!error && !result?.exceptionDetails, 'Electron renderer evaluation failed');
+      const { error, result } = await reply;
+      assert.ok(
+        !error && !result?.exceptionDetails,
+        'Electron renderer evaluation failed: ' + JSON.stringify({ error, exceptionDetails: result?.exceptionDetails }),
+      );
       return result.result.value;
     },
   };
@@ -114,7 +145,18 @@ async function startInstalledApp(name, cloudUrl) {
     });
     window = await renderer(remote);
     const evaluate = window.evaluate;
-    const runtime = await evaluate('fetch("/api/server/runtime").then(r => r.json())');
+    let lastEvalError = null;
+    const runtime = await waitFor('the Electron renderer to load runtime info', async () => {
+      try {
+        return await evaluate('document.readyState === "complete" && fetch("/api/server/runtime").then(r => r.ok ? r.json() : null)');
+      } catch (err) {
+        lastEvalError = err;
+        return null;
+      }
+    }).catch(err => {
+      if (lastEvalError) console.error('Last renderer wait error:', lastEvalError);
+      throw err;
+    });
     assert.equal(fs.realpathSync(runtime.data), fs.realpathSync(data));
     assert.equal(fs.realpathSync(runtime.install), fs.realpathSync(path.join(bundle, 'Contents/Resources/core/AnYCore')));
     const { projects, rooms } = await evaluate('fetch("/api/rooms").then(r => r.json())');
