@@ -138,6 +138,37 @@ header{background:var(--bg);backdrop-filter:none;-webkit-backdrop-filter:none;bo
 .msg.me{border-radius:11px 11px 3px 11px;padding:10px 15px 12px;background:var(--me);border:1px solid var(--me-line);color:var(--me-fg);box-shadow:0 2px 10px color-mix(in srgb,var(--accent) 8%,transparent)}
 .msg.me .who{margin-bottom:4px;color:var(--me-mut)}.msg.me .who .nm{display:inline;font-size:10.5px;font-weight:600;color:var(--me-mut)}.msg.me .who .rp{color:inherit}.msg.me a{color:var(--me-fg)}
 .msg.sys{font-size:11.5px;max-width:90%;padding:4px 13px;background:var(--soft);border:1px solid var(--line);border-radius:999px;color:var(--mut)}
+.msg.sys.is-multiline{border-radius:12px;text-align:left;padding:8px 14px;width:min(100%,640px)}
+.msg.sys.debate-event{border-radius:999px;padding:4px 12px}
+.msg.sys.debate-event .body{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:center}
+.debate-event-label{font-weight:650;color:var(--fg)}
+.debate-event-snippet{color:var(--mut)}
+.debate-event-open{border:1px solid var(--line);background:var(--bar);color:var(--accent);border-radius:999px;padding:1px 9px;font-size:11px;cursor:pointer}
+.debate-event-open:hover{background:var(--hover);border-color:var(--accent)}
+.top-banners{display:flex;flex-direction:column;min-width:0}
+.debate-bar{background:color-mix(in srgb,var(--soft) 72%,var(--bar));border-bottom:1px solid var(--line);padding:7px 16px;font-size:12.5px}
+.debate-bar[hidden]{display:none}
+.debate-bar-head{display:flex;align-items:center;gap:10px;min-width:0}
+.debate-bar-summary{flex:1;min-width:0;display:flex;align-items:center;gap:8px;padding:2px 4px;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;border-radius:7px}
+.debate-bar-summary:hover{background:color-mix(in srgb,var(--hover) 70%,transparent)}
+.debate-bar-badge{flex:none;display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:650;border:1px solid var(--line);background:var(--bar);color:var(--mut)}
+.debate-bar-badge.is-running{color:var(--gold);border-color:color-mix(in srgb,var(--gold) 45%,var(--line));background:color-mix(in srgb,var(--gold) 10%,var(--bar))}
+.debate-bar-badge.is-done{color:var(--success);border-color:color-mix(in srgb,var(--success) 40%,var(--line))}
+.debate-bar-badge.is-warn{color:var(--danger);border-color:color-mix(in srgb,var(--danger) 40%,var(--line))}
+.debate-bar-rounds{flex:none;font-size:11.5px;color:var(--mut);font-variant-numeric:tabular-nums;white-space:nowrap}
+.debate-bar-topic{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--fg);font-weight:500}
+.debate-bar-actions{flex:none;display:flex;align-items:center;gap:6px}
+.debate-bar-act,.debate-bar-toggle{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line);background:var(--bar);color:var(--fg);border-radius:7px;padding:4px 10px;font-size:11.5px;cursor:pointer;white-space:nowrap}
+.debate-bar-act.pri{background:var(--btn);border-color:var(--btn);color:var(--btn-fg);font-weight:600}
+.debate-bar-act:hover:not(:disabled),.debate-bar-toggle:hover{background:var(--hover);border-color:var(--border-strong)}
+.debate-bar-act.pri:hover:not(:disabled){opacity:.9}
+.debate-bar-chevron{width:13px;height:13px;transition:transform .16s ease}
+.debate-bar.is-open .debate-bar-chevron{transform:rotate(180deg)}
+.debate-bar-body{margin-top:8px;padding-top:8px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:8px}
+.debate-bar-body[hidden]{display:none}
+.debate-bar-meta{font-size:11.5px;color:var(--mut);line-height:1.5;overflow-wrap:anywhere}
+.debate-bar-topic-full{max-height:220px;overflow-y:auto;padding:10px 12px;border-radius:9px;border:1px solid var(--line);background:var(--bar);color:var(--fg);white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65;text-align:left}
+.debate-bar-feedback{padding:8px 12px;border-radius:8px;background:color-mix(in srgb,var(--accent) 6%,var(--bar));border:1px solid var(--line);font-size:12px;color:var(--fg);white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55}
 .msg.touser{padding-left:52px}.msg.touser::before{left:12px;top:12px}.msg .who .rp{font-size:10px}
 footer{background:var(--bg)}
 .quick{gap:7px;margin-bottom:10px;flex-wrap:wrap}.quick button{font-size:10.5px;letter-spacing:.01em;border:1px solid var(--line);border-radius:8px;background:var(--bar);padding:3px 9px;color:var(--mut)}
@@ -265,6 +296,8 @@ header{position:relative}
 .progress-text{white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto;margin:6px 0 0 20px;padding:10px 12px;border-radius:9px;border:1px solid var(--line);background:var(--bar)}
 .progress-text:empty{display:none}
 .debate-rounds{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.debate-rounds.has-effective{grid-template-columns:repeat(3,minmax(0,1fr))}
+@media(max-width:560px){.debate-rounds.has-effective{grid-template-columns:1fr}.debate-bar{padding:7px 12px}.debate-bar-rounds{display:none}}
 .debate-blind-opt{display:flex!important;gap:8px;align-items:center;margin:8px 0}
 .debate-blind-opt input[type=checkbox]{width:auto!important;margin:0}
 .debate-agents{border:1px solid var(--line);border-radius:10px;margin:10px 0;padding:8px 12px}

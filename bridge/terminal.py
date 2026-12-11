@@ -123,6 +123,12 @@ def transcript_entry(message, agents, colors, members):
     time_str = plain(message.get("time") or "")
     if speaker == "系统":
         text = plain(message.get("text") or "系统通知")
+        if text.startswith(("开始论道：", "继续论道：")):
+            lead = "继续了论道" if text.startswith("继续论道：") else "开始了论道"
+            first_line = (text.split("：", 1)[1].strip().splitlines() or [""])[0].strip()
+            snippet = (first_line[:24] + "…") if len(first_line) > 24 else first_line
+            summary = f"{lead} · {snippet}" if snippet else f"{lead}（议题见上方论道栏）"
+            return Padding(Rule(f" ─ 系统 · {summary} ", style=f"dim {MUTED_TEXT}", characters="─"), (0, 2, 1, 2))
         if message.get("approval"):
             body_items = _message_body_items(message, markdown=False)
             body_items.append(Text("→ 输入 /approve 批准（F7）或 /reject 拒绝（F8）", style=f"bold {CORAL}"))
@@ -573,6 +579,9 @@ class DebateForm(ModalScreen):
                     yield Label("最少轮数")
                     yield Input("1" if resume else "0", type="integer", id="debate-min")
                 with Vertical():
+                    yield Label("最少有效轮")
+                    yield Input("", placeholder="留空不需要", type="integer", id="debate-min-effective")
+                with Vertical():
                     yield Label("最多轮数 · 留空不限")
                     yield Input("3", type="integer", id="debate-max")
             yield Checkbox(
@@ -605,22 +614,26 @@ class DebateForm(ModalScreen):
     @on(Button.Pressed, "#debate-start")
     def submit_debate(self):
         topic = self.query_one("#debate-topic", Input).value.strip()
+        min_eff_raw = self.query_one("#debate-min-effective", Input).value.strip()
         ceiling = self.query_one("#debate-max", Input).value.strip()
         selected = self.query_one("#debate-members", SelectionList).selected
         moderator = self.query_one("#debate-moderator", Select).value
         try:
             minimum = int(self.query_one("#debate-min", Input).value.strip())
+            min_effective = int(min_eff_raw) if min_eff_raw else None
             maximum = int(ceiling) if ceiling else None
             if minimum < 0 or (maximum is not None and maximum < minimum):
                 raise ValueError
+            if min_effective is not None and (min_effective < 0 or (maximum is not None and min_effective > maximum)):
+                raise ValueError
         except ValueError:
-            self.notify("轮数须为非负整数，上限须大于等于下限或留空。", severity="warning")
+            self.notify("轮数须为非负整数，最少/最少有效轮数不能大于最多轮数。", severity="warning")
             return
         if not topic or len(selected) < (1 if maximum == 0 else 2) or moderator not in selected:
             self.notify("请填写议题，选择参辩成员和总结人。论道至少需要两位，直接总结时需要一位。", severity="warning")
             return
         self.dismiss({"feedback" if self.previous is not None else "topic": topic,
-                      "min_rounds": minimum, "max_rounds": maximum,
+                      "min_rounds": minimum, "min_effective_rounds": min_effective, "max_rounds": maximum,
                       "blind_first": self.query_one("#debate-blind", Checkbox).value,
                       "moderator": moderator, "participants": selected})
 
@@ -689,6 +702,11 @@ class AnYTerminal(App):
     #roster-bar { height: 1; padding: 0 1; background: $background; }
     #roster-scroll { width: 1fr; height: 1; overflow-x: auto; scrollbar-size-horizontal: 0; }
     #roster { width: auto; height: 1; }
+    #debate-bar { display: none; height: auto; padding: 0 1; background: $surface; border-bottom: solid $panel; }
+    #debate-bar-head { height: 1; }
+    #debate-bar-summary { width: 1fr; height: 1; text-overflow: ellipsis; color: $text; }
+    #debate-bar-body { display: none; height: auto; max-height: 8; overflow-y: auto; padding: 0 1 1 1; color: $text-muted; }
+    #debate-bar.expanded #debate-bar-body { display: block; }
     .link-button { width: auto; min-width: 0; height: 1; padding: 0 1; }
     #status, #activity { padding: 0 2; height: auto; color: $text-muted; }
     #status { max-height: 1; text-overflow: ellipsis; background: $background; color: $text-muted; }
@@ -765,6 +783,7 @@ class AnYTerminal(App):
         self._trimmed_notice_shown = False
         self.splash_active = False
         self.updating_cli = False
+        self._debate_bar_open: dict[str, bool] = {}
 
     @property
     def composer(self):
@@ -799,6 +818,11 @@ class AnYTerminal(App):
                     with HorizontalScroll(id="roster-scroll"):
                         yield Static("你", id="roster", markup=False)
                     yield Button("看板 Tab", id="show-members", compact=True, classes="link-button")
+                with Vertical(id="debate-bar"):
+                    with Horizontal(id="debate-bar-head"):
+                        yield Static("", id="debate-bar-summary", markup=False)
+                        yield Button("展开 ▾", id="debate-bar-toggle", compact=True, classes="link-button")
+                    yield Static("", id="debate-bar-body", markup=False)
                 yield RichLog(id="transcript", wrap=True, auto_scroll=False, max_lines=4000, min_width=10)
                 yield Static(id="live-preview", markup=False)
                 with Horizontal(id="approval-bar"):
@@ -1417,7 +1441,16 @@ class AnYTerminal(App):
                      "cancelled": "已取消", "failed": "未完成"}.get(debate_state, "")
             append_details_header(details, "论道", GOLD, right_note=phase)
             _append_wrapped_row(details, "  ▌ ", f"bold {GOLD}", debate["topic"], f"bold {PAPER}", cont_indent="  ▌ ", total_width=wrap_w)
-            details.append(f"\n  已完成 {debate.get('completed_rounds', 0)} 轮", style=GOLD)
+            done_r = int(debate.get("completed_rounds") or 0)
+            eff_r = int(debate.get("effective_rounds") or 0)
+            min_eff_r = debate.get("min_effective_rounds")
+            if min_eff_r is not None:
+                round_label = f"\n  已完成 {done_r} 轮 · 有效 {eff_r}/{min_eff_r} 轮"
+            elif eff_r > 0 and eff_r != done_r:
+                round_label = f"\n  已完成 {done_r} 轮 · 有效 {eff_r} 轮"
+            else:
+                round_label = f"\n  已完成 {done_r} 轮"
+            details.append(round_label, style=GOLD)
             if blind_done:
                 done_names = "、".join(names.get(a, a) for a in blind_done)
                 wait_names = "、".join(names.get(a, a) for a in blind_pending) or "其他成员"
@@ -1462,6 +1495,7 @@ class AnYTerminal(App):
             details.append("\n  用 /agents 查看并邀请联系人", style=f"dim {MUTED_TEXT}")
 
         self.query_one("#details", Static).update(details)
+        self._sync_debate_bar(debate, names)
         self._sync_approval_bar()
         live = [f"{names.get(member, member)} · 工作中 {elapsed_text(entry.get('secs'))} · {entry['text']}"
                 for member, entry in state.get("live", {}).items() if entry.get("text")]
@@ -1494,6 +1528,72 @@ class AnYTerminal(App):
             leading=bool(pending_approvals or running or state.get("queued")),
         )
         self.composer.refresh_completion()
+
+    def _sync_debate_bar(self, debate, names):
+        with suppress(Exception):
+            bar = self.query_one("#debate-bar")
+            summary = self.query_one("#debate-bar-summary", Static)
+            toggle = self.query_one("#debate-bar-toggle", Button)
+            body = self.query_one("#debate-bar-body", Static)
+            topic = (debate or {}).get("topic") or ""
+            if not self.room or not topic:
+                bar.display = False
+                bar.remove_class("expanded")
+                summary.update("")
+                body.update("")
+                return
+            bar.display = True
+            opened = bool(self._debate_bar_open.get(self.room, False))
+            bar.set_class(opened, "expanded")
+            toggle.label = "收起 ▴" if opened else "展开 ▾"
+            st = (debate.get("status") or "").strip()
+            phase = {"running": "论道中", "summarizing": "总结中", "completed": "已总结",
+                     "interrupted": "已中断", "cancelled": "已取消", "failed": "未完成"}.get(st, "论道")
+            done_r = int(debate.get("completed_rounds") or 0)
+            eff_r = int(debate.get("effective_rounds") or 0)
+            min_eff = debate.get("min_effective_rounds")
+            max_r = debate.get("max_rounds")
+            round_head = f"第 {done_r + 1}" + (f"/{max_r}" if max_r is not None else "") + " 轮" if st == "running" else f"已完成 {done_r}" + (f"/{max_r}" if max_r is not None else "") + " 轮"
+            eff_note = f" · 有效 {eff_r}/{min_eff}" if min_eff is not None else (f" · 有效 {eff_r}" if eff_r and eff_r != done_r else "")
+            first_line = (plain(topic).strip().splitlines() or [""])[0].strip()
+            head_text = Text()
+            head_text.append(f"[{phase}] ", style=f"bold {GOLD}" if st in ("running", "summarizing") else f"bold {SILVER}")
+            head_text.append(f"{round_head}{eff_note}  ", style=GOLD if min_eff is not None else f"dim {MUTED_TEXT}")
+            head_text.append(first_line, style=PAPER)
+            summary.update(head_text)
+            if opened:
+                meta = []
+                parts = debate.get("participants") or []
+                if parts:
+                    meta.append("参辩：" + "、".join(plain(names.get(a, a)) for a in parts))
+                mod = debate.get("moderator")
+                if mod:
+                    meta.append("总结：" + plain(names.get(mod, mod)))
+                meta.append(f"最少 {int(debate.get('min_rounds') or 0)} 轮")
+                if min_eff is not None:
+                    meta.append(f"最少有效 {int(min_eff)} 轮")
+                if max_r is not None:
+                    meta.append(f"最多 {int(max_r)} 轮")
+                meta.append("首轮盲发：" + ("关" if debate.get("blind_first") is False else "开"))
+                body_text = Text()
+                body_text.append("  " + " · ".join(meta) + "\n", style=f"dim {MUTED_TEXT}")
+                body_text.append(plain(topic), style=PAPER)
+                fb = (debate.get("feedback") or "").strip()
+                if fb:
+                    body_text.append("\n  补充反馈：" + plain(fb), style=MINT)
+                body.update(body_text)
+            else:
+                body.update("")
+
+    @on(Button.Pressed, "#debate-bar-toggle")
+    def toggle_debate_bar(self):
+        if not self.room:
+            return
+        self._debate_bar_open[self.room] = not self._debate_bar_open.get(self.room, False)
+        debate = (self.state or {}).get("debate") or {}
+        names = {a["id"]: a["label"] for a in (self.state or {}).get("agents", [])}
+        self._sync_debate_bar(debate, names)
+        self.focus_main()
 
     def _sync_approval_bar(self):
         with suppress(Exception):

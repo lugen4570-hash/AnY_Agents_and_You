@@ -117,7 +117,22 @@ function add(m,existing){
   const q=m.reply_to?'<div class="qt" data-to="'+m.reply_to.id+'">'+esc(m.reply_to.speaker)+'：'+(m.reply_to.part?'“'+esc(m.reply_to.text)+'”':esc(m.reply_to.text))+'</div>':'';
   d.dataset.id=m.id;msgById[m.id]=m;
   const md=cls==='ai'||cls==='human'||cls==='me';
-  d.innerHTML=who+q+(m.text?'<div class="body'+(md?' md':'')+'">'+render(m.text,md)+'</div>':'')+attHtml(m.attachments)+(m.step!=null?'<button type="button" class="undo" data-step="'+m.step+'">撤回这一步</button>':'');
+  const rawText=m.text||'';
+  const debateMatch=cls==='sys'?rawText.match(/^(开始论道：|继续论道：)([\s\S]*)$/):null;
+  if(debateMatch){
+    const lead=debateMatch[1]==='继续论道：'?'继续了论道':'开始了论道';
+    const firstLine=(debateMatch[2].trim().split(/\r?\n/)[0]||'').trim();
+    const snippet=firstLine.length>42?firstLine.slice(0,42)+'…':firstLine;
+    d.classList.add('debate-event');
+    d.innerHTML='<div class="body"><span class="debate-event-label">'+esc(lead)+'</span>'
+      +(snippet?'<span class="debate-event-snippet">'+esc(snippet)+'</span>':'')
+      +'<button type="button" class="debate-event-open">展开议题</button></div>';
+    const openBtn=d.querySelector('.debate-event-open');
+    if(openBtn)openBtn.onclick=()=>{if(typeof setDebateBarOpen==='function')setDebateBarOpen(true);};
+  }else{
+    if(cls==='sys'&&(rawText.length>90||rawText.includes('\n')))d.classList.add('is-multiline');
+    d.innerHTML=who+q+(rawText?'<div class="body'+(md?' md':'')+'">'+render(rawText,md)+'</div>':'')+attHtml(m.attachments)+(m.step!=null?'<button type="button" class="undo" data-step="'+m.step+'">撤回这一步</button>':'');
+  }
   if(typeof attachAgentProgress==='function')attachAgentProgress(m,d);
   if(typeof attachRoomFeedback==='function')attachRoomFeedback(m,d);
   if(!existing)feed.appendChild(d);

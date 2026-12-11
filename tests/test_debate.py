@@ -338,6 +338,88 @@ class DebateTests(unittest.TestCase):
                 release.set()
             self.assertTrue(support.idle(self.room))
 
+    def test_min_effective_rounds_forbids_skip_and_probes_once(self):
+        prompts_seen = []
+        counts = {"codex": 0, "claude": 0}
+
+        def caller(ai, prompt, sid, images, mode, room):
+            with self.calls_lock:
+                prompts_seen.append((ai, prompt))
+                counts[ai] += 1
+                n = counts[ai]
+            if "【论道最终回答】" in prompt:
+                return True, "最终总结", sid or f"{ai}-s", []
+            if ai == "codex" and n == 2:
+                return True, debate.PASS, sid or "codex-s", []
+            if "暂不允许跳过" in prompt:
+                return True, "codex 挑出一条边界反例", sid or "codex-s", []
+            if n >= 3:
+                return True, debate.READY, sid or f"{ai}-s", []
+            return True, f"{ai} 第{n}轮实质分析", sid or f"{ai}-s", []
+
+        with patch.object(support.R, "ai_caller", caller):
+            self.assertEqual(self.start(min_rounds=1, max_rounds=4, min_effective_rounds=2)[0], 200)
+            self.assertTrue(support.idle(self.room))
+
+        st = self.state()
+        self.assertEqual(st["effective_rounds"], 2)
+        self.assertEqual(st["completed_rounds"], 3)
+        self.assertEqual(st["status"], "completed")
+        r1_r2_prompts = [p for _, p in prompts_seen if "第 1 轮" in p or "第 2 轮" in p]
+        self.assertTrue(r1_r2_prompts)
+        self.assertTrue(all(debate.PASS not in p and debate.READY not in p for p in r1_r2_prompts))
+        self.assertTrue(any("最刁钻的边界条件" in p for _, p in prompts_seen))
+        r3_prompts = [p for _, p in prompts_seen if "【论道第 3 轮】" in p]
+        self.assertTrue(r3_prompts and all(debate.PASS in p for p in r3_prompts))
+        self.assertTrue(any("codex 挑出一条边界反例" == m["text"] for m in self.room.messages))
+
+    def test_all_skip_after_probe_does_not_count_effective_round_and_respects_max(self):
+        counts = {"codex": 0, "claude": 0}
+
+        def caller(ai, prompt, sid, images, mode, room):
+            if "【论道最终回答】" in prompt:
+                return True, "上限总结", sid or f"{ai}-s", []
+            counts[ai] += 1
+            if counts[ai] == 1:
+                return True, f"{ai} 首轮表态", sid or f"{ai}-s", []
+            return True, debate.PASS, sid or f"{ai}-s", []
+
+        with patch.object(support.R, "ai_caller", caller):
+            self.assertEqual(self.start(min_rounds=1, max_rounds=2, min_effective_rounds=2)[0], 200)
+            self.assertTrue(support.idle(self.room))
+
+        st = self.state()
+        self.assertEqual(st["completed_rounds"], 2)
+        self.assertEqual(st["effective_rounds"], 1)
+        self.assertEqual(st["status"], "completed")
+        self.assertTrue(any("未计入有效讨论轮数" in m["text"] for m in self.room.messages if m["speaker"] == "系统"))
+
+    def test_min_effective_rounds_validation_blind_probe_and_continue(self):
+        self.assertEqual(self.start(min_rounds=1, max_rounds=1, min_effective_rounds=2)[0], 409)
+        self.assertEqual(self.start(min_rounds=0, max_rounds=2, min_effective_rounds=-1)[0], 409)
+        counts = {"codex": 0, "claude": 0}
+
+        def caller(ai, prompt, sid, images, mode, room):
+            if "【论道最终回答】" in prompt:
+                return True, "总结", sid or f"{ai}-s", []
+            counts[ai] += 1
+            if ai == "codex" and counts[ai] == 1:
+                return True, debate.PASS, sid or "codex-s", []
+            if "暂不允许跳过" in prompt:
+                return True, f"{ai} 盲发补刺", sid or f"{ai}-s", []
+            return True, f"{ai} 实质发言", sid or f"{ai}-s", []
+
+        with patch.object(support.R, "ai_caller", caller):
+            self.assertEqual(self.start(min_rounds=1, max_rounds=1, min_effective_rounds=1)[0], 200)
+            self.assertTrue(support.idle(self.room))
+            self.assertEqual(self.state()["effective_rounds"], 1)
+            self.assertTrue(any(m["text"] == "codex 盲发补刺" for m in self.room.messages))
+            status, payload = self.cont(feedback="继续追问", min_rounds=1, max_rounds=1, min_effective_rounds=1)
+            self.assertEqual(status, 200)
+            self.assertEqual(payload["debate"]["min_effective_rounds"], 2)
+            self.assertTrue(support.idle(self.room))
+        self.assertEqual(self.state()["effective_rounds"], 2)
+
 
 if __name__ == "__main__":
     unittest.main()

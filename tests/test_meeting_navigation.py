@@ -388,6 +388,130 @@ ctx.S.debate=null;
                                 capture_output=True, text=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_collapsible_debate_bar_effective_rounds_and_compact_feed_event(self):
+        script = r"""
+const fs=require('fs'),vm=require('vm'),assert=require('assert/strict');
+const indexHtml=fs.readFileSync('index.html','utf8');
+assert.match(indexHtml,/id="debateBar"/);
+const harnessCss=fs.readFileSync('static/harness-ui.css','utf8');
+assert.match(harnessCss,/#mainCard\s*>\s*#topBanners/);
+const chatJs=fs.readFileSync('static/app-chat.js','utf8');
+const addPart=chatJs.slice(chatJs.indexOf('function add('),chatJs.indexOf('function roomShareRecipients('));
+const meetingJs=fs.readFileSync('static/app-meeting.js','utf8');
+const debatePart=meetingJs.slice(meetingJs.indexOf('const debateBtn='),meetingJs.indexOf('function syncUndo('));
+
+function makeNode(tag){
+  const el={
+    tagName:tag,id:'',className:'',textContent:'',title:'',hidden:false,disabled:false,
+    parentElement:null,children:[],dataset:{},style:{setProperty(){},removeProperty(){}},
+    _html:'',_classes:new Set(),
+    classList:{
+      add(...ks){ks.forEach(k=>el._classes.add(k))},
+      remove(...ks){ks.forEach(k=>el._classes.delete(k))},
+      toggle(k,v){if(v===undefined)v=!el._classes.has(k);if(v)el._classes.add(k);else el._classes.delete(k);return v},
+      contains(k){return el._classes.has(k)},
+    },
+    set innerHTML(v){el._html=v},
+    get innerHTML(){return el._html},
+    appendChild(c){c.parentElement=el;el.children.push(c);return c},
+    remove(){if(el.parentElement){el.parentElement.children=el.parentElement.children.filter(x=>x!==el);el.parentElement=null}},
+    querySelector(sel){
+      if(sel==='.debate-event-open')return el._openBtn||(el._openBtn=makeNode('button'));
+      if(sel==='.debate-bar-summary')return el._sumBtn||(el._sumBtn=makeNode('button'));
+      if(sel==='#debateBarToggle')return el._togBtn||(el._togBtn=makeNode('button'));
+      if(sel==='#debateBarFinish')return el._finBtn||(el._finBtn=makeNode('button'));
+      if(sel==='#debateBarContinue')return el._contBtn||(el._contBtn=makeNode('button'));
+      if(sel==='.debate-bar-topic-full')return el._fullTopic||(el._fullTopic=makeNode('div'));
+      return null;
+    },
+    querySelectorAll:()=>[],
+    focus(){},
+  };
+  return el;
+}
+
+const feed=makeNode('div'), debateBar=makeNode('section'), debateBtn=makeNode('button');
+const nodes={debateBar,debateBtn};
+const minEffInput={value:''}, blindInput={checked:true};
+const formObj={
+  elements:{namedItem:name=>({moderator:{value:'codex',innerHTML:''},topic:{focus(){}},minimum:{value:'0'},maximum:{value:'3'},min_effective_rounds:minEffInput,blind_first:blindInput}[name])},
+  querySelector:()=>({disabled:false,textContent:''}),
+  querySelectorAll:()=>[{value:'codex'},{value:'antigravity'}],
+  onchange:null,onsubmit:null,
+};
+let modalHtml='', posts=[];
+const ctx=vm.createContext({
+  RID:'room1',
+  S:{
+    meeting:'room1',archived:false,
+    participants:['codex','antigravity'],
+    permissions:{codex:{read:true,post:true},antigravity:{read:true,post:true}},
+    ais:{codex:{},antigravity:{}},
+    debate:{
+      topic:'第一行长议题\n第二行详细研究问题'.repeat(5),
+      status:'running',completed_rounds:1,effective_rounds:1,
+      min_rounds:1,min_effective_rounds:2,max_rounds:4,blind_first:true,
+      participants:['codex','antigravity'],moderator:'codex',feedback:'',
+    },
+  },
+  lastRun:{running:[],queued:0},
+  msgById:{},
+  feed,
+  esc:String,
+  render:t=>t,
+  attHtml:()=>'',
+  isAgent:()=>false,
+  agentMeta:id=>({codex:{label:'Codex',kind:'agent'},antigravity:{label:'Antigravity',kind:'agent'}}[id]||null),
+  agentColor:()=>'#34a853',
+  agentLetter:()=>'C',
+  canShareRoomResult:()=>false,
+  api:p=>'/api/r/room1/'+p,
+  poll(){},hideModal(){},showModal(h){modalHtml=h},
+  fetch:()=>Promise.resolve({json:()=>Promise.resolve({})}),
+  window:{__debateDefs:1},
+  FormData:function(){return {get:k=>({topic:'新议题',minimum:'1',maximum:'4'}[k]??'')}},
+  document:{
+    createElement:makeNode,
+    getElementById:id=>id==='debateForm'?formObj:(nodes[id]||(nodes[id]=makeNode('button'))),
+  },
+  async post(url,body){posts.push([url,JSON.parse(JSON.stringify(body))]);return [true,{debate:{topic:'新议题',status:'running',completed_rounds:0,effective_rounds:0}}]},
+});
+vm.runInContext(debatePart+'\n'+addPart,ctx);
+
+// 1) Collapsible bar starts collapsed, displays effective rounds badge, and toggles open/closed.
+ctx.drawDebate();
+assert.equal(debateBar.hidden,false);
+assert.equal(debateBar.classList.contains('is-open'),false);
+assert.match(debateBar.innerHTML,/有效 1\/2 轮/);
+assert.match(debateBar.innerHTML,/hidden>[\s\S]*debate-bar-meta/);
+
+// 2) Long "开始论道：..." message in feed renders compactly without dumping full topic, and opens debateBar on click.
+ctx.add({id:0,speaker:'系统',text:'开始论道：'+ctx.S.debate.topic,time:'14:00:00'});
+const added=feed.children[0];
+assert.ok(added.classList.contains('debate-event'));
+assert.doesNotMatch(added.innerHTML,/第二行详细研究问题/);
+added.querySelector('.debate-event-open').onclick();
+assert.equal(debateBar.classList.contains('is-open'),true);
+assert.doesNotMatch(debateBar.innerHTML,/debate-bar-body" hidden/);
+
+// 3) debateForm leaves min_effective_rounds null when blank, and sends integer when filled.
+ctx.S.debate=null;
+(async()=>{
+  await debateBtn.onclick();
+  assert.match(modalHtml,/name="min_effective_rounds"/);
+  assert.match(modalHtml,/留空不需要/);
+  minEffInput.value='';
+  await formObj.onsubmit({preventDefault(){}});
+  assert.equal(posts[0][1].min_effective_rounds,null);
+  minEffInput.value='2';
+  await formObj.onsubmit({preventDefault(){}});
+  assert.equal(posts[1][1].min_effective_rounds,2);
+})().catch(error=>{console.error(error);process.exitCode=1});
+"""
+        result = subprocess.run(['node', '-e', script], cwd=Path(__file__).resolve().parents[1],
+                                capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_sidebar_switches_between_sessions_and_contacts(self):
         script = r"""
 const fs = require('fs'), vm = require('vm'), assert = require('assert/strict');
