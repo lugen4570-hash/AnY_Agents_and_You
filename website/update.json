@@ -1,28 +1,28 @@
 {
   "app": "AnY",
-  "version": "2.8.65",
-  "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-Setup-2.8.65.exe",
-  "sha256": "729bac9355b0fe3d7fc13fc25040148774bfec8f891fb5ffc0edf798ac4b637e",
-  "size": 156832096,
-  "notes": "新增轻量增量热更新通道（AnY-App 业务包随运行时 ABI 自动校验、异常自动回滚，后续常规升级免重下完整安装包）；修复弹窗内单选框与复选框宽度拉伸问题，并同步桌面端、CLI 与远程接入能力。Windows 安装包未签名。",
-  "windows_release": "v2.8.65-unsigned-windows",
+  "version": "2.8.68",
+  "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-Setup-2.8.68.exe",
+  "sha256": "c7dc8578d32b6fd39eef9ec03ffb22ed4bfe70f4bfd8a7ce9e87ce1c6642f664",
+  "size": 156915366,
+  "notes": "新增论道有效讨论轮数（min_effective_rounds，未达轮数禁止跳过/结束并自动深挖追问）与可折叠顶部论道进度条；同步更新 Windows、macOS、CLI（2.8.59）与热更业务包。Windows 安装包未签名。",
+  "windows_release": "v2.8.68-unsigned-windows",
   "companion_version": "2.8.50",
-  "macos_version": "2.8.66",
-  "macos_release": "v2.8.66-macos-electron",
+  "macos_version": "2.8.68",
+  "macos_release": "v2.8.68-macos-electron",
   "runtime_abi": 1,
   "portable": {
-    "version": "2.8.65",
-    "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-Portable-2.8.65.exe",
-    "sha256": "d4bab1b057ad0e659bd61381c3fbb5dedc1e85721695121ad19d011de1b30cc4",
-    "size": 15672567
+    "version": "2.8.68",
+    "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-Portable-2.8.68.exe",
+    "sha256": "e83581593fae2ea26cdf36ef7c6655dc21b579bc2bacc8ac694ed6de73ab81fe",
+    "size": 15718947
   },
   "bundle": {
-    "version": "2.8.67",
+    "version": "2.8.68",
     "api_revision": 3,
     "runtime_abi": 1,
-    "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-App-2.8.67.zip",
-    "sha256": "a6accd6caa8696d01c9fa25e6c12ba5d36a797eaa43ffc7a10d712f1c96398cd",
-    "size": 1145113,
-    "notes": "将「设置 → 网络与访问」收拢为「仅本机 / 私有网络与自建部署（自动直连或自定义域名反代） / AnY 加密云中继」三档结构，并去除通用提示中的第三方工具绑定；同步引导中心与连接向导文案。"
+    "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-App-2.8.68.zip",
+    "sha256": "0ca8606df5902e2466baee104b26f2b6a8d7c68f5e924b82319c274fc67206b8",
+    "size": 1153817,
+    "notes": "论道新增「至少有效轮数」与自动追问机制（未达目标轮数禁止跳过/结束），并将论道进度条与「继续论道」收拢到顶部可折叠状态栏；同步更新网页端、桌面端与 CLI（2.8.59）。"
   }
 }
