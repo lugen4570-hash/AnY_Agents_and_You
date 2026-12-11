@@ -1637,7 +1637,7 @@ body.no-room .greet-first{display:inline}
 #greetNew{margin-top:16px;border:0;background:var(--btn);color:var(--btn-fg);border-radius:10px;padding:9px 18px;font-size:13px;font-weight:600}
 #greetNew[hidden]{display:none}
 .greet-guide{display:flex;flex-direction:column;align-items:center;gap:10px;margin:10px 0 18px;max-width:640px;width:100%}
-body.no-room .greet-guide,.greet-guide[hidden]{display:none}
+body.no-room .greet-guide,.greet-guide[hidden],.greet-guide:empty{display:none}
 .greet-guide-tip{font-size:13px;color:var(--mut)}
 .greet-guide-actions,.greet-guide-starters{display:flex;flex-wrap:wrap;justify-content:center;gap:8px}
 .greet-guide button{border:1px solid var(--line);background:var(--bar);color:var(--fg);border-radius:999px;padding:6px 13px;font-size:12.5px;font-weight:500;cursor:pointer}

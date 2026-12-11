@@ -424,6 +424,7 @@ assert.match(indexHtml, /id="greetGuide"/, '#greetGuide must exist inside #greet
 const harnessSrc = require('fs').readFileSync('static/harness-ui.js', 'utf8');
 assert.ok(!/syncEmptyRoomOnboarding\s*\(\)/.test(harnessSrc), 'empty rooms must not auto-render onboarding');
 assert.match(harnessSrc, /function syncEmptyGreetGuide\(/);
+assert.doesNotMatch(harnessSrc, /data-greet-starter|data-greet-action="tutorial"|data-greet-action="send-test"/);
 assert.match(harnessSrc, /updateApprovalCountdowns/);
 assert.doesNotMatch(harnessSrc, /window\.confirm\(/);
 assert.match(harnessSrc, /\['tutorial',\s*t\('settings\.tutorial'\)\]/);  // 使用教学为设置内独立常驻标签页

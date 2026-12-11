@@ -2933,40 +2933,25 @@
     if (!hasRoom) {
       greetGuideSig = '';
       guide.innerHTML = '';
+      guide.hidden = true;
       return;
     }
     const model = buildOnboardingState(state, contacts);
-    const lang = resolveLang(getLangPref());
-    const starters = lang === 'en'
-      ? ['Summarize the project structure and main entry points', 'Discuss a design plan for a new feature', 'Investigate a recent error or failing test']
-      : ['先帮我梳理这个项目的目录和核心入口', '我想做一个新功能，先一起讨论方案', '帮我排查最近的一处报错原因'];
-    const sig = JSON.stringify([state.meeting, lang, model.roomAiIds, model.availableContactAis.length > 0]);
+    const sig = JSON.stringify([state.meeting, model.roomAiIds.length > 0, model.availableContactAis.length > 0]);
     if (greetGuideSig === sig) return;
     greetGuideSig = sig;
-    const guideBtnLabel = lang === 'en' ? 'Guide & Demos' : '使用教学与演示';
-    if (!model.roomAis.length) {
-      guide.innerHTML = '<div class="greet-guide-tip">这个会话还没有 AI 成员，先添加一位即可开始协作。</div>'
-        + '<div class="greet-guide-actions">'
-        + '<button type="button" class="pri" data-greet-action="connect">＋ 接入本机 AI</button>'
-        + (model.availableContactAis.length ? '<button type="button" data-greet-action="manage">从联系人邀请</button>' : '')
-        + '<button type="button" class="subtle" data-greet-action="tutorial">' + htmlEsc(guideBtnLabel) + '</button>'
-        + '</div>';
-    } else {
-      guide.innerHTML = '<div class="greet-guide-starters">'
-        + starters.map((text, idx) => '<button type="button" data-greet-starter="' + idx + '">' + htmlEsc(text) + '</button>').join('')
-        + '</div>'
-        + '<div class="greet-guide-actions">'
-        + '<button type="button" class="subtle" data-greet-action="send-test">发一条实测消息</button>'
-        + '<button type="button" class="subtle" data-greet-action="tutorial">' + htmlEsc(guideBtnLabel) + '</button>'
-        + '</div>';
+    if (model.roomAis.length) {
+      guide.innerHTML = '';
+      guide.hidden = true;
+      return;
     }
-    guide.onclick = async e => {
-      const starter = e.target.closest('[data-greet-starter]');
-      if (starter) {
-        const text = starters[Number(starter.dataset.greetStarter)];
-        if (text) fillComposerText(text, false);
-        return;
-      }
+    guide.innerHTML = '<div class="greet-guide-tip">这个会话还没有 AI 成员，先添加一位即可开始协作。</div>'
+      + '<div class="greet-guide-actions">'
+      + '<button type="button" class="pri" data-greet-action="connect">＋ 接入本机 AI</button>'
+      + (model.availableContactAis.length ? '<button type="button" data-greet-action="manage">从联系人邀请</button>' : '')
+      + '</div>';
+    guide.hidden = document.body.classList.contains('no-room') || !document.body.classList.contains('chat-empty');
+    guide.onclick = e => {
       const btn = e.target.closest('[data-greet-action]');
       if (!btn) return;
       const act = btn.dataset.greetAction;
@@ -2975,29 +2960,6 @@
         else if (typeof openConnection === 'function') openConnection();
       } else if (act === 'manage') {
         if (typeof openAgents === 'function') openAgents();
-      } else if (act === 'tutorial') {
-        openAppSettings('tutorial');
-      } else if (act === 'send-test') {
-        if (S?.meeting !== state.meeting) return;
-        verifyTracker = {
-          roomId: state.meeting,
-          baselineMaxId: currentMaxMessageId(),
-          targetAiIds: model.roomAiIds.slice(),
-          prompt: model.testPrompt,
-          dismissed: false,
-        };
-        verifySig = '';
-        btn.disabled = true;
-        const attempt = verifyTracker;
-        const [ok, data] = await post(api('send'), { text: model.testPrompt });
-        if (verifyTracker !== attempt || S?.meeting !== state.meeting) return;
-        if (!ok) {
-          verifyTracker = null;
-          btn.disabled = false;
-          await notifyAlert(data.error || '发送失败，请重试。', { title: '发送失败' });
-        } else {
-          poll();
-        }
       }
     };
   }
@@ -3515,7 +3477,7 @@
       document.body.classList.toggle('no-room',noRoom);
       if(greetEl)greetEl.hidden=!empty;
       if(greetNew)greetNew.hidden=!noRoom;
-      if(greetGuide)greetGuide.hidden=noRoom||!empty;
+      if(greetGuide)greetGuide.hidden=noRoom||!empty||!greetGuide.childElementCount;
     };
     if(feedEl&&typeof MutationObserver==='function')new MutationObserver(syncEmpty).observe(feedEl,{childList:true,subtree:true});
     if(typeof setInterval==='function'){const gui2Timer=setInterval(syncEmpty,700);if(gui2Timer&&typeof gui2Timer.unref==='function')gui2Timer.unref()}
