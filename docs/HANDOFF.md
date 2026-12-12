@@ -1,5 +1,38 @@
 # AnY 交接摘要
 
+## AnY 2.8.74（Windows / macOS / 热更业务包 / MCP）/ CLI 2.8.64 · CLI /model 交互式选择器与会议 @ 引用约束（2026-12-12）
+
+- **范围与源码提交**：
+  - `57367aa`：CLI `/model` 改为 Claude Code 风格交互式选择器（成员→模型→思考强度三级，方向键导航、Enter 确认、Esc 逐级返回/取消，当前值 ● 标记，思考强度按模型过滤并附中文说明，保留刷新模型索引项；`/model 成员` 与单成员房间自动跳过成员步）；同步移除 `/model` 行内补全菜单（补全会吞掉 Enter 导致选择器永远打不开，其他命令补全不受影响）；完整参数 `/model 成员 模型 [强度]` 直接执行不变。会议接入规则明确：引用、附和或评价他人发言直接写名字不加 @（@ 会唤醒对方跑一整轮消耗额度），只有真需要对方接话或行动才 @。
+  - `9679119`：递增发布版本至 `AnY 2.8.74` / `CLI 2.8.64`（`RUNTIME_ABI = 1`、`API_REVISION = 3` 不变），同步 `bridge/version.py`、`pyproject.toml`、Tauri / Electron 配置、Inno 安装脚本与 `website/cli-release.json`。标签 `v2.8.74`、`v2.8.74-bundle`、`v2.8.74-macos-electron`、`cli-v2.8.64` 初始均指向该提交，逐个推送触发（多标签同推不触发 Actions 的教训继续有效）。
+  - `66bab0a`：测试修正——`test_agent_parity_and_sidebar` 原断言 `/model` 行内补全包含 refresh/无占位描述，按新设计改为断言 `/model` 不再返回行内补全且选择器默认进模型步；仅测试改动，产品代码与 `9679119` 一致。
+  - `dafac79`：同步官网 `update.json`、`download.html`、`index.html`、`support.html`、`cli.html`、`capabilities.html`、`macos.html`、`mcp.html`。
+- **发布前验证**：本地按文件独立运行 `test_cli`（20，含新增 `test_terminal_model_picker_flow` 真实服务器端到端：输入 `/model` 弹选择器、逐级选择提交正确负载、Esc 不提交、完整参数不弹窗）、`test_rt` 前言约束断言、`test_agent_parity_and_sidebar`（16）、`test_updater`（30）、`test_update_ui`（8）、`test_cli_updater`（8）全部通过；CI 同口径 mypy 10 文件干净；选择器四交互流 pilot 实测与三步界面 SVG 渲染快照核对通过。`test_cli_installer_and_website` 的 `test_cmd_install_command_executes_via_cmd_exe` 在本机因 Windows Defender 拦截 `irm|iex` 下载执行模式（WinError 5）失败，涉及文件与 HEAD 完全一致、属环境性拦截非回归。
+- **流水线过程**：首轮 Windows 构建 `48960395768` 与 bundle `48960347749` 因上述测试断言失败；修复后 bundle 标签重指 `66bab0a` 重推（原标签发布未产出、无下游消费），重跑全部通过。编排器（v2.8.74 tag，`48960335633`）内 cli-linux 与 macOS 双架构成功、`windows/build` 因缺 `ANY_SIGN_*` 按预期失败、publish 跳过，与上轮一致。注意：功能提交 `57367aa` 推送时 Pages 组装曾因源码版本仍等于 update.json bundle 版本而按 HEAD 重建 bundle 哈希不符失败（`48959153471`），版本递增后自动恢复——源码版本与已发布 bundle 版本相等期间不应推送产品代码改动。
+- **已验证并发布的跨平台渠道与 GitHub Release**：
+  - **Windows（未签名，[v2.8.74-unsigned-windows](https://github.com/lugen4570-hash/AnY_Agents_and_You/releases/tag/v2.8.74-unsigned-windows)）**：[Windows 构建 `48961217144`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48961217144) 成功（构建报告 `source_dirty=false`、源提交 `66bab0a`、安装/便携/桌面 exe 均 NotSigned）；[Windows 发布 `48962750399`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48962750399) 成功，含覆盖安装验证：
+    - `AnY-Setup-2.8.74.exe`：`157653132` 字节，SHA-256 `48a25ecebf79747fa2d1f0c9a2755afe23fd0a59182a9ecd881fb5eb46640c8f`
+    - `AnY-Desktop-2.8.74-win64.zip`：`175819959` 字节，SHA-256 `7fe6dbf78a016c4fff0718693d227ac8abe570c0caf0af6ca9e548511baddf3f`
+    - `AnY-Portable-2.8.74.exe`：`16103544` 字节，SHA-256 `2019047f791b0cdf194a3972eab5d59d5ac2683a588beca045bec19081d9e038`
+    - `AnY-2.8.74-win64.zip`：`15852771` 字节，SHA-256 `6764424e646c467828f503520a60e736d781627cf2a5a791ae7a5664116ec3e6`
+    - `AnY-App-2.8.74.zip`：`1532092` 字节，SHA-256 `ab77557af0811921399819878e3c31dc486f5fb0fb0d863bcf178ba74fb415ac`
+    - `AnY-Member-2.8.74.zip`：`416578` 字节，SHA-256 `4bb666296da8910b4d099e127096b43324218040efbbd930dc1246244789c017`
+  - **macOS Apple Silicon 与 Intel（[v2.8.74-macos-electron](https://github.com/lugen4570-hash/AnY_Agents_and_You/releases/tag/v2.8.74-macos-electron)）**：[macOS 构建 `48960400252`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48960400252) 双架构成功；[macOS 发布 `48961394259`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48961394259) 成功。安装包为 ad-hoc 签名、尚未 Apple 公证：
+    - `AnY-2.8.74-macOS-arm64.dmg`：`138016758` 字节，SHA-256 `3a73639537c2e605dc42c5b78cbed6ee2a3df15d91b738ba1ccafcbfc1e3ddd7`
+    - `AnY-2.8.74-macOS-arm64.zip`：`133321457` 字节，SHA-256 `6641a8aebf7b9f26167e54d5bee0de955a6e8aedc1c715a65cf1b781d15cf972`
+    - `AnY-2.8.74-macOS-x86_64.dmg`：`144777627` 字节，SHA-256 `25fa695c296b2df21cc45b2e0db089228b370f68da80761d3ec1e6136c5b4433`
+    - `AnY-2.8.74-macOS-x86_64.zip`：`140086478` 字节，SHA-256 `451d5ca50a368115304ad293171bc9f3d592c302041b9d54b90a2de6b564ba94`
+    - `AnY-2.8.74-macOS-Python.zip`：`2733293` 字节，SHA-256 `82911bcecb3b8290eaa5c65db01414863965937f46bba550696fb5d6630a267d`（官网消费此 CI 校验产物）
+  - **轻量热更业务包（[v2.8.74-bundle](https://github.com/lugen4570-hash/AnY_Agents_and_You/releases/tag/v2.8.74-bundle)）**：[Bundle 发布 `48961232958`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48961232958) 成功，`AnY-App-2.8.74.zip` `1532092` 字节，SHA-256 `ab77557af0811921399819878e3c31dc486f5fb0fb0d863bcf178ba74fb415ac`（与 Windows Release 内同名单字节一致）；实测内含 `VERSION = "2.8.74"` / `CLI_VERSION = "2.8.64"`、`ModelPicker` 与 @ 引用约束文本。
+  - **CLI（`cli-v2.8.64`，四端通过）**：[CLI CI `48960384786`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48960384786) 在 Ubuntu（含 Docker 隔离测试）、Windows、macOS Apple Silicon、macOS Intel 全部通过。官网 `cli/current.json` 指向 commit `9679119302cb6e2b5417695a9458885e17d9b930`（标签提交，CLI 源码与 `66bab0a` 字节一致），线上 `any-cli-9679119302cb6e2b5417695a9458885e17d9b930.tar.gz` 为 `1081010` 字节，SHA-256 前缀 `76d39ec172fd805e`，实测内含 `VERSION = "2.8.74"` / `CLI_VERSION = "2.8.64"` 与 `ModelPicker`。
+  - **MCP / companion（[v2.8.74](https://github.com/lugen4570-hash/AnY_Agents_and_You/releases/tag/v2.8.74)，Pre-release）**：本机 `packaging/build_mcp.py` 与 `packaging/build_macos_python.py`（源提交 `9679119`）构建并手动创建，携带 `AnY-MCP-2.8.74.zip`（`27908` 字节，SHA-256 `8906d30430de96d2cb048ab8c2819046f58fa93b4aabc07de380d124788ec657`）、本机 macOS Python 源码包（`2733196` 字节，SHA-256 `5f6af85acab661be6ad5d8abe0c8a332a55a1b10a44bda6ce81af87c52610487`）、构建报告与 SHA256SUMS。
+- **官网同步与线上复核**：[Pages 部署 `48963767273`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48963767273) 成功（assemble 门禁通过说明 update.json 哈希与各 Release 资产一致）。本机直连 `https://lugen4570-hash.github.io/AnY_Agents_and_You/` 实测：
+  - `update.json`：`version = 2.8.74`、`portable = 2.8.74`、`bundle = 2.8.74`、`macos_version = 2.8.74`；`macos-update-arm64.json` / `macos-update-x86_64.json` 均为 `version = 2.8.74`；`cli/current.json` 为 `2.8.64`。
+  - 下载并校验线上 `downloads/AnY-App-2.8.74.zip`（大小/SHA-256/zip 完整性通过）、`downloads/AnY-MCP.zip`（大小/SHA-256 通过）、CLI tar.gz（大小/内部版本/ModelPicker 通过）。
+  - `HEAD` 确认 `AnY-Setup-2.8.74.exe`（`157653132`）、`AnY-Portable-2.8.74.exe`（`16103544`）、`AnY-macOS-arm64.dmg`（`138016758`）、`AnY-macOS-x86_64.dmg`（`144777627`）、`AnY-macOS-Python.zip`（`2733293`）均 200 且大小一致；`index.html`、`download.html`、`support.html`、`cli.html` 均 200 并展示 `2.8.74` / `CLI 2.8.64`，无残留旧版本号。
+  - 实际下载线上 `AnY-Portable-2.8.74.exe`（`16103544` 字节）全量校验 SHA-256 与 Release 一致；`AnY-Setup-2.8.74.exe` 按惯例以 HEAD 核对大小（本机对 GitHub Pages 直连仅约 12KB/s，157MB 全量下载不经济；发布流水线已用同一实物完成覆盖安装验证，assemble 门禁已校验其哈希与 update.json 一致）。
+- **签名状态**：Windows 安装包未签名、macOS 未公证，与官网文案一致；未绕过签名门禁。
+
 ## AnY 2.8.73（Windows / macOS / 热更业务包 / MCP）/ CLI 2.8.63 · 撤回与导出护栏、任务撤权执行与发送重试去重（2026-12-12）
 
 - **范围与源码提交**：
