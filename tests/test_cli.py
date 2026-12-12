@@ -274,6 +274,69 @@ class CojamCliTest(unittest.TestCase):
         asyncio.run(run())
 
     @unittest.skipUnless(importlib.util.find_spec("textual"), "install the cli extra to test the terminal UI")
+    @unittest.skipUnless(importlib.util.find_spec("textual"), "install the cli extra to test the terminal UI")
+    def test_terminal_model_picker_flow(self):
+        from bridge.terminal import AnYTerminal, ModelPicker
+
+        async def wait_for(pilot, check):
+            for _ in range(40):
+                if check():
+                    return
+                await pilot.pause(0.15)
+            self.fail("terminal did not reach the expected state")
+
+        async def run():
+            meeting = room.rooms.create("CLI model picker", wd=DATA.name, participants=["claude"])
+            app = AnYTerminal(LocalClient(self.port), meeting.id)
+            submitted = {}
+
+            def capture(path, data, **kw):
+                submitted["path"] = path
+                submitted["data"] = data
+
+            async with app.run_test(size=(110, 32)) as pilot:
+                await wait_for(pilot, lambda: app.state.get("title") == "CLI model picker")
+                await wait_for(pilot, lambda: bool((app.state.get("ais", {}).get("claude") or {}).get("model", {}).get("models")))
+                app.submit = capture
+
+                # bare /model opens the picker; the room's only configurable member is
+                # claude, so it jumps straight to the model step.
+                app.composer.set_text("/model")
+                await pilot.press("enter")
+                await wait_for(pilot, lambda: isinstance(app.screen, ModelPicker))
+                self.assertEqual((app.screen.step, app.screen.member), ("model", "claude"))
+
+                # accepting the highlighted current model moves to the effort step
+                await pilot.press("enter")
+                await wait_for(pilot, lambda: app.screen.step == "effort")
+                # jump to the last effort and confirm; payload must hit the models action
+                await pilot.press("end")
+                await pilot.press("enter")
+                await wait_for(pilot, lambda: bool(submitted))
+                self.assertEqual(submitted["data"]["ai"], "claude")
+                self.assertEqual(submitted["data"]["model"], "claude-opus-5-5")
+                self.assertEqual(submitted["data"]["effort"], "max")
+                self.assertIn("models", submitted["path"])
+
+                # escape cancels without submitting anything
+                submitted.clear()
+                app.composer.set_text("/model")
+                await pilot.press("enter")
+                await wait_for(pilot, lambda: isinstance(app.screen, ModelPicker))
+                await pilot.press("escape")
+                await wait_for(pilot, lambda: not isinstance(app.screen, ModelPicker))
+                self.assertEqual(submitted, {})
+
+                # a fully spelled-out command still bypasses the picker entirely
+                app.composer.set_text("/model claude sonnet low")
+                await pilot.press("enter")
+                await pilot.pause(0.5)
+                self.assertNotIsInstance(app.screen, ModelPicker)
+                await wait_for(pilot, lambda: bool(submitted))
+                self.assertEqual(submitted["data"], {"ai": "claude", "model": "sonnet", "effort": "low"})
+
+        asyncio.run(run())
+
     def test_terminal_create_send_and_receive(self):
         from textual.widgets import Footer, Input, OptionList, RichLog, Static
         from bridge.terminal import AnYTerminal

@@ -418,6 +418,151 @@ class SessionPicker(ModalScreen):
         self.dismiss()
 
 
+CLI_EFFORT_LABELS = {"none": "关闭", "minimal": "最低", "low": "低", "medium": "中", "high": "高", "xhigh": "很高", "max": "最高"}
+CLI_EFFORT_DESCS = {
+    "none": "不额外思考，最快最省",
+    "minimal": "几乎不思考，只答最直接的",
+    "low": "轻度思考，简单任务更快更省",
+    "medium": "速度与思考深度平衡",
+    "high": "深入思考，复杂任务更稳",
+    "xhigh": "更深的推理，耗时明显增加",
+    "max": "最大思考预算，最慢",
+}
+
+
+class ModelPicker(ModalScreen):
+    """Claude Code 风格的模型 / 思考强度选择器：方向键移动，Enter 确认，Esc 返回或取消。"""
+
+    BINDINGS = [("escape", "back")]
+
+    def __init__(self, member, members, model_info):
+        super().__init__()
+        self.member = member          # 已选成员 id；None 表示先选成员
+        self.members = members        # [(id, label, summary)] 可配置成员
+        self.model_info = model_info  # member -> model dict（state.ais[pid].model）
+        self.step = "member" if member is None else "model"
+        self.model = None             # 模型步选中的模型
+        self.result = None
+
+    def label_of(self, pid):
+        return next((label for mid, label, _ in self.members if mid == pid), pid)
+
+    @staticmethod
+    def current_of(info):
+        cur_model = (info.get("model") or info.get("effective_model") or info.get("default_model")
+                     or (info.get("observed") or {}).get("model") or "")
+        cur_effort = (info.get("effort") or info.get("effective_effort") or info.get("default_effort")
+                      or (info.get("observed") or {}).get("effort") or "")
+        return cur_model, cur_effort
+
+    def compose(self):
+        with Vertical(id="model-picker"):
+            yield Label("", classes="heading", id="mp-heading")
+            yield Static("", id="mp-sub", markup=False)
+            yield OptionList(compact=True, id="mp-options")
+            yield Static("↑↓ 移动 · Enter 确认 · Esc 返回/取消", id="mp-hint", markup=False)
+
+    def on_mount(self):
+        self.render_step()
+        self.query_one(OptionList).focus()
+
+    def render_step(self):
+        heading = self.query_one("#mp-heading", Label)
+        sub = self.query_one("#mp-sub", Static)
+        menu = self.query_one(OptionList)
+        options = []
+        current_at = [-1]
+        if self.step == "member":
+            heading.update("选择要配置的 AI 成员")
+            sub.update("之后再选模型与思考强度")
+            for pid, label, summary in self.members:
+                options.append(Option(Text.assemble((plain(label), "bold"), ("  " + plain(summary), "dim")), id=pid))
+        elif self.step == "model":
+            info = self.model_info.get(self.member, {})
+            cur_model, _ = self.current_of(info)
+            heading.update(self.label_of(self.member) + "：选择模型")
+            sub.update("当前：" + (cur_model or "默认"))
+            models = list(info.get("models") or [])
+            if cur_model and cur_model not in models:
+                models.insert(0, cur_model)
+            labels = info.get("model_labels") or {}
+            for name in models:
+                marker = "● " if name == cur_model else "○ "
+                tag = labels.get(name, "")
+                options.append(Option(Text.assemble((marker + plain(name), "bold" if name == cur_model else ""),
+                                                    ("  " + plain(tag), "dim")), id="m:" + name))
+                if name == cur_model:
+                    current_at[0] = len(options) - 1
+            options.append(Option(Text.assemble(("↻ 刷新模型索引", "dim")), id="m:refresh"))
+        else:
+            info = self.model_info.get(self.member, {})
+            _, cur_effort = self.current_of(info)
+            efforts = (info.get("efforts_by_model") or {}).get(self.model, []) or list(info.get("efforts") or [])
+            heading.update(self.label_of(self.member) + "：选择思考强度")
+            sub.update("模型：" + (self.model or "默认") + " · 当前强度：" + (CLI_EFFORT_LABELS.get(cur_effort, cur_effort) or "默认"))
+            for level in efforts:
+                marker = "● " if level == cur_effort else "○ "
+                label = CLI_EFFORT_LABELS.get(level, level)
+                desc = CLI_EFFORT_DESCS.get(level, "")
+                options.append(Option(Text.assemble((marker + plain(label) + " ", "bold" if level == cur_effort else ""),
+                                                    (plain(level), "dim"), ("  " + plain(desc), "dim")), id="e:" + level))
+                if level == cur_effort:
+                    current_at[0] = len(options) - 1
+        menu.set_options(options or [Option("没有可选项", disabled=True)])
+        menu.highlighted = (current_at[0] if current_at[0] >= 0 else 0) if options else None
+
+    @on(OptionList.OptionSelected, "#mp-options")
+    def choose(self, event):
+        oid = event.option_id or ""
+        if self.step == "member":
+            self.member = oid
+            self.step = "model"
+            info = self.model_info.get(self.member, {})
+            if not info.get("model_supported") and info.get("effort_supported"):
+                models = list(info.get("models") or [])
+                cur, _ = self.current_of(info)
+                self.model = cur or (models[0] if models else "")
+                self.step = "effort"
+            elif not info.get("model_supported") and not info.get("effort_supported"):
+                self.dismiss(None)
+                return
+            self.render_step()
+            return
+        if self.step == "model":
+            if oid == "m:refresh":
+                self.dismiss({"ai": self.member, "refresh": True})
+                return
+            self.model = oid[2:]
+            info = self.model_info.get(self.member, {})
+            efforts = (info.get("efforts_by_model") or {}).get(self.model, []) or list(info.get("efforts") or [])
+            if info.get("effort_supported") and efforts:
+                self.step = "effort"
+                self.render_step()
+            else:
+                self.dismiss({"ai": self.member, "model": self.model, "effort": ""})
+            return
+        self.dismiss({"ai": self.member, "model": self.model or "", "effort": oid[2:]})
+
+    def action_back(self):
+        if self.step == "effort":
+            info = self.model_info.get(self.member, {})
+            if info.get("model_supported"):
+                self.step = "model"
+                self.render_step()
+                return
+            if self.member is not None and len(self.members) > 1:
+                self.step = "member"
+                self.render_step()
+                return
+            self.dismiss(None)
+            return
+        if self.step == "model" and len(self.members) > 1:
+            self.step = "member"
+            self.render_step()
+            return
+        self.dismiss(None)
+
+
 class HelpModal(ModalScreen):
     BINDINGS = [("escape", "close", "关闭"), ("q", "close", "关闭"), ("f1", "close", "关闭")]
 
@@ -733,6 +878,11 @@ class AnYTerminal(App):
     #confirm-body { margin: 1 0; height: auto; max-height: 16; overflow-y: auto; }
     #confirm-actions { height: auto; }
     #session-picker { width: 72; max-width: 95%; height: 18; max-height: 90%; border: round #9f7523; background: $surface; }
+    ModelPicker { align: center middle; }
+    #model-picker { width: 66; max-width: 95%; height: auto; max-height: 88%; border: round #9f7523; background: $surface; padding: 1 1 0 1; }
+    #mp-sub { height: 1; padding: 0 1; color: $text-muted; }
+    #mp-options { height: auto; max-height: 14; border: none; margin-top: 1; }
+    #mp-hint { height: 1; padding: 0 1; color: $text-muted; }
     #session-results { height: 1fr; border: none; }
     #new-form { width: 62; max-width: 95%; height: auto; border: round #9f7523; background: $surface; padding: 1 2; }
     #new-actions { height: auto; }
@@ -1798,21 +1948,9 @@ class AnYTerminal(App):
 
     def argument_values(self, command, args, index, participants):
         if command == "model":
-            models = {pid: info.get("model", {}) for pid, info in self.state.get("ais", {}).items()}
-            if index == 0:
-                return {pid: label for pid, label in participants.items()
-                        if any(models.get(pid, {}).get(key) for key in ("model_supported", "effort_supported"))}, " "
-            member_arg = args[0].lstrip("@")
-            model = models.get(member_arg, {})
-            if index == 1 and (model.get("model_supported") or model.get("effort_supported")):
-                hints = model.get("model_labels", {})
-                options = {name: hints.get(name, "模型") for name in model.get("models", [])}
-                options["refresh"] = "刷新模型索引"
-                return options, " "
-            if index == 2 and model.get("effort_supported"):
-                model_id = model.get("default_model") if args[1] == "default" else args[1]
-                efforts = model.get("efforts_by_model", {}).get(model_id, [])
-                return {effort: "思考强度" for effort in efforts}, ""
+            # /model 使用交互式选择器（成员→模型→思考强度），不再走行内补全；
+            # 否则补全菜单会吃掉 Enter，选择器永远打不开。完整参数仍可直接执行。
+            return {}, " "
         if command == "connect" and index == 0:
             return self.discovered, " "
         if command == "connect" and index == 1:
@@ -1995,10 +2133,7 @@ class AnYTerminal(App):
             self._show_permissions(argument.strip().lstrip("@"))
             return
         if command == "model" and len(argument.split()) < 2:
-            cleaned = argument.strip().lstrip("@")
-            self.composer.set_text("/model " + (cleaned + " " if cleaned else ""))
-            if not self.composer.menu.display:
-                self.notify("请选择可配置的成员，或输入 /model 成员 模型 [强度]。", severity="warning")
+            self.open_model_picker(argument.strip().lstrip("@") or None)
             return
         try:
             action, data = self.message_action(command, argument, value)
@@ -2551,6 +2686,48 @@ class AnYTerminal(App):
                 self.submit(room_path(room, action), data, draft=draft)
 
         self.push_screen(DebateForm(members, topic, previous), start_debate)
+
+    def open_model_picker(self, member):
+        if not self.room:
+            return
+        ais = self.state.get("ais") or {}
+        labels = {row["id"]: row["label"] for row in self.state.get("agents", [])}
+        participants = self.state.get("participants", [])
+        configurable = []
+        for pid in participants:
+            info = (ais.get(pid) or {}).get("model") or {}
+            if info.get("model_supported") or info.get("effort_supported"):
+                cur_model = (info.get("model") or info.get("effective_model") or info.get("default_model")
+                             or (info.get("observed") or {}).get("model") or "默认")
+                cur_effort = (info.get("effort") or info.get("effective_effort") or info.get("default_effort")
+                              or (info.get("observed") or {}).get("effort") or "")
+                summary = cur_model + ((" · " + CLI_EFFORT_LABELS.get(cur_effort, cur_effort)) if cur_effort else "")
+                configurable.append((pid, labels.get(pid, pid), summary))
+        if not configurable:
+            self.notify("这场会话里没有可配置模型的成员。输入 /model 成员 模型 [强度] 手动指定。", severity="warning")
+            return
+        model_info = {pid: (ais.get(pid) or {}).get("model") or {} for pid, _, _ in configurable}
+        if member:
+            if member not in model_info:
+                self.notify("%s 不在可配置的成员里（可选：%s）" % (member, "、".join(pid for pid, _, _ in configurable)), severity="warning")
+                return
+            start = member
+        elif len(configurable) == 1:
+            start = configurable[0][0]
+        else:
+            start = None
+        room = self.room
+
+        def picked(result):
+            if not result or self.room != room:
+                return
+            if result.get("refresh"):
+                self.submit(room_path(room, "models/refresh"), {"ai": result["ai"]})
+                return
+            self.submit(room_path(room, "models"), {"ai": result["ai"], "model": result.get("model") or "",
+                                                    "effort": result.get("effort") or ""})
+
+        self.push_screen(ModelPicker(start, configurable, model_info), picked)
 
     def message_action(self, command, argument, value):
         if command == "debate-finish":

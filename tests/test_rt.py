@@ -308,6 +308,12 @@ class T(unittest.TestCase):
         )
         self.assertEqual(common.mentions(text), ["claude", "codex", "用户"])
 
+    def test_preamble_teaches_quote_without_mention(self):
+        rules = common.preamble("discuss", "D:/x")
+        self.assertIn("引用、附和或评价", rules)
+        self.assertIn("不要加 @", rules)
+        self.assertIn("消耗它的额度", rules)
+
     def test_cursor_uses_delta_grok_stays_full_and_rebuild_caps_context(self):
         self.assertEqual(registry.get("cursor")["context"], "delta")
         self.assertEqual(registry.get("grok")["context"], "full")
