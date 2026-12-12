@@ -877,6 +877,7 @@ footer {
   padding: 18px 12px;
   background: var(--side);
   border-right: 1px solid var(--line);
+  overflow-y: auto;
 }
 .settings-nav-title {
   font-size: 14px;
@@ -3793,3 +3794,23 @@ html[data-theme="dark"] .harness-badge.is-warn {
   border:1px solid var(--line);background:var(--soft,#f2f0eb);
 }
 .settings-recovery-details summary{cursor:pointer;font-weight:600;font-size:13px}
+
+/* Claude-aligned settings coverage: client appearance controls */
+.settings-field-label{font-size:12px;font-weight:650;color:var(--mut);margin:10px 0 6px}
+.field-row{display:grid;grid-template-columns:128px minmax(0,1fr);gap:10px;align-items:center;margin:10px 0}
+.field-row label{font-size:13px;color:var(--mut)}
+.field-row input,.field-row select,#appGlobalInstructions,#appResponseLanguage,#appDefaultMode{box-sizing:border-box;width:100%;max-width:640px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--fg);padding:9px 10px;font:inherit}
+#appGlobalInstructions{resize:vertical;min-height:126px;line-height:1.55}
+button.danger{border-color:color-mix(in srgb,#d45757 50%,var(--line));color:#c94545}
+body.ui-text-small{font-size:14px}
+body.ui-text-small .msg{font-size:13px;line-height:1.68}
+body.ui-text-small input,body.ui-text-small textarea,body.ui-text-small button,body.ui-text-small select{font-size:13px}
+body.ui-text-large{font-size:16px}
+body.ui-text-large .msg{font-size:15.5px;line-height:1.86}
+body.ui-text-large input,body.ui-text-large textarea,body.ui-text-large button,body.ui-text-large select{font-size:15px}
+body.ui-transcript-narrow #feed,body.ui-transcript-narrow #status,body.ui-transcript-narrow footer{padding-left:max(24px,calc((100% - 640px)/2));padding-right:max(24px,calc((100% - 640px)/2))}
+body.ui-transcript-wide #feed,body.ui-transcript-wide #status,body.ui-transcript-wide footer{padding-left:max(24px,calc((100% - 920px)/2));padding-right:max(24px,calc((100% - 920px)/2))}
+body.ui-reduce-motion *,body.ui-reduce-motion *::before,body.ui-reduce-motion *::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important;scroll-behavior:auto!important}
+body.ui-high-contrast{--line:color-mix(in srgb,var(--fg) 42%,transparent)}
+body.ui-high-contrast button,body.ui-high-contrast input,body.ui-high-contrast textarea,body.ui-high-contrast select,body.ui-high-contrast .settings-group,body.ui-high-contrast .composer-box{border-width:1.5px}
+@media(max-width:760px){.field-row{grid-template-columns:1fr;gap:6px}}

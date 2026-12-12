@@ -2300,12 +2300,17 @@
   function renderSettingsShell(activeTab, bodyHtml, heading) {
     const canBack = typeof hasModalBack === 'function' && hasModalBack();
     const tabs = [
-      ['general', t('settings.general')],
+      ['general', '外观'],
+      ['behavior', '协作偏好'],
+      ['notifications', '通知'],
+      ['privacy', '隐私与数据'],
+      ['execution', '代码与执行'],
+      ['agents', t('settings.agents')],
+      ['extensions', t('settings.extensions')],
       ['personal', t('settings.personal')],
       ['network', t('settings.network')],
       ['cloud', t('settings.cloud')],
-      ['agents', t('settings.agents')],
-      ['extensions', t('settings.extensions')],
+      ['desktop', '桌面应用'],
       ['tutorial', t('settings.tutorial')],
       ['about', t('settings.about')],
     ];
@@ -2321,11 +2326,76 @@
       + '<div class="settings-body" id="settingsBody">' + bodyHtml + '</div></div></div>';
   }
 
+  const UI_PREF_KEY = 'any_ui_preferences';
+  const UI_PREF_DEFAULTS = {textSize:'standard',transcriptWidth:'comfortable',reduceMotion:false,highContrast:false,notifyApprovals:true,notifyCompleted:true,notifyFailures:true};
+  function getUiPrefs(){
+    try{const raw=localStorage.getItem(UI_PREF_KEY);return Object.assign({},UI_PREF_DEFAULTS,raw?JSON.parse(raw):{})}catch(e){return Object.assign({},UI_PREF_DEFAULTS)}
+  }
+  function applyInterfacePrefs(){
+    if(!document.body)return;
+    const p=getUiPrefs();
+    document.body.classList.toggle('ui-text-small',p.textSize==='small');
+    document.body.classList.toggle('ui-text-large',p.textSize==='large');
+    document.body.classList.toggle('ui-transcript-narrow',p.transcriptWidth==='narrow');
+    document.body.classList.toggle('ui-transcript-wide',p.transcriptWidth==='wide');
+    document.body.classList.toggle('ui-reduce-motion',!!p.reduceMotion);
+    document.body.classList.toggle('ui-high-contrast',!!p.highContrast);
+  }
+  function setUiPref(key,value){
+    const p=getUiPrefs();p[key]=value;
+    try{localStorage.setItem(UI_PREF_KEY,JSON.stringify(p))}catch(e){}
+    applyInterfacePrefs();
+  }
+  function uiChoice(name,value,current,label){
+    return '<button type="button" data-ui-choice="'+name+':'+value+'" aria-pressed="'+String(value===current)+'">'+esc(label)+'</button>';
+  }
+  function uiCheck(id,checked,label,hint){
+    return '<label class="agent-check"><input type="checkbox" id="'+id+'"'+(checked?' checked':'')+'> '+esc(label)+'</label>'+(hint?'<p class="hint">'+esc(hint)+'</p>':'');
+  }
+  function renderNotificationsTab(){
+    const p=getUiPrefs();
+    return '<div class="settings-group"><h4>桌面提醒</h4><p class="hint">这些开关只影响当前设备；关闭后事件仍会出现在会话里，但不会弹出系统提醒。</p>'
+      +uiCheck('notifyApprovals',p.notifyApprovals,'需要确认工具操作时提醒','Agent 请求高风险文件或命令操作且窗口不在前台时弹出。')
+      +uiCheck('notifyCompleted',p.notifyCompleted,'后台任务完成时提醒')
+      +uiCheck('notifyFailures',p.notifyFailures,'任务失败时提醒','失败提醒建议保持开启，避免错过需要人工处理的执行错误。')
+      +'</div>';
+  }
+
+  function renderPrivacyTab(){
+    return '<div class="settings-group"><h4>本地数据</h4><p class="hint">会议记录、成员连接信息、附件与本机设置默认保存在这台电脑的数据目录中；只有你主动邀请设备或成员后，相关内容才会按权限同步。</p>'
+      +'<div class="btns" style="justify-content:flex-start;margin-top:12px"><button type="button" id="privacyOpenDataDir">打开数据目录</button><button type="button" id="privacyOpenSessions">管理会话与回收站</button></div>'
+      +'<p class="hint" id="privacyDataHint">浏览器或非桌面环境下无法直接打开本机目录。</p></div>'
+      +'<div class="settings-group"><h4>当前客户端偏好</h4><p class="hint">清除本机保存的主题、语言、通知和界面偏好，不影响会议数据、联系人或云端账号。</p>'
+      +'<button type="button" class="danger" id="privacyResetLocalPrefs">清除当前客户端偏好</button><div class="hint" id="privacyResetState" aria-live="polite" style="margin-top:8px"></div></div>';
+  }
+
+  function renderDesktopTab(){
+    const supported=Boolean(window.anyDesktop&&typeof window.anyDesktop.getPrefs==='function');
+    return '<div class="settings-group"><h4>启动与常驻</h4>'
+      +(supported?'<p class="hint">仅影响这台电脑上的 AnY 桌面应用。</p><label class="agent-check"><input type="checkbox" id="desktopLaunchAtLogin"> 登录系统后自动启动 AnY</label><label class="agent-check"><input type="checkbox" id="desktopMinimizeToTray"> 关闭窗口时最小化到系统托盘</label><div class="hint" id="desktopPrefsHint" style="margin-top:8px"></div>':'<p class="hint">当前正在浏览器或远程端使用；安装 AnY 桌面应用后可配置开机启动与托盘常驻。</p>')
+      +'</div><div class="settings-group"><h4>维护</h4><p class="hint">排查问题时可查看本机核心日志或数据目录；版本更新在「关于与更新」中统一管理。</p>'
+      +'<div class="btns" style="justify-content:flex-start;margin-top:12px"><button type="button" id="desktopOpenLogs"'+(supported?'':' disabled')+'>打开日志</button><button type="button" id="desktopOpenDataDir"'+(supported?'':' disabled')+'>打开数据目录</button><button type="button" id="desktopOpenAbout">检查更新</button></div></div>';
+  }
+
+  function renderAppSettingsTab(kind){
+    if(kind==='behavior'){
+      return '<div class="settings-group"><h4>全局协作指令</h4><p class="hint">类似 Claude 的全局偏好：会注入所有 Harness 成员的系统上下文；当前会话公告和临时指令优先级更高。</p>'
+        +'<textarea id="appGlobalInstructions" rows="7" maxlength="4000" placeholder="例如：回复保持简洁；涉及破坏性命令前先解释风险；提交前必须运行测试。"></textarea><div class="hint" style="margin-top:6px"><span id="appInstructionsCount">0</span>/4000</div></div>'
+        +'<div class="settings-group"><h4>回答语言</h4><p class="hint">作为稳定的协作偏好注入成员上下文，用户在某条消息里另行指定时以该消息为准。</p><select id="appResponseLanguage"><option value="auto">跟随用户输入</option><option value="zh-CN">优先简体中文</option><option value="en">Prefer English</option></select></div>'
+        +'<div class="btns" style="justify-content:flex-start"><button type="button" class="pri" id="appSettingsSave">保存协作偏好</button></div><div class="hint" id="appSettingsState" aria-live="polite"></div>';
+    }
+    return '<div class="settings-group"><h4>新会话默认值</h4><p class="hint">只影响之后新建的会话；已有会话仍保留自己的模式与工作目录。</p>'
+      +'<div class="field-row"><label for="appDefaultMode">默认模式</label><select id="appDefaultMode"><option value="discuss">讨论模式</option><option value="work">干活模式</option></select></div>'
+      +'<div class="field-row"><label for="appDefaultWorkdir">默认工作目录</label><input id="appDefaultWorkdir" type="text" placeholder="留空使用 AnY 默认工作区"> <button type="button" id="appChooseWorkdir" hidden>选择…</button></div><p class="hint" id="appDefaultWorkdirHint">后端会验证目录必须真实存在。</p></div>'
+      +'<div class="settings-group"><h4>工具审批</h4><p class="hint">Agent 请求高风险操作时，超时后自动视为未批准并终止该次请求。</p><div class="field-row"><label for="appApprovalTimeout">确认时限（秒）</label><input id="appApprovalTimeout" type="number" min="30" max="600" step="1"></div></div>'
+      +'<div class="btns" style="justify-content:flex-start"><button type="button" class="pri" id="appSettingsSave">保存执行设置</button></div><div class="hint" id="appSettingsState" aria-live="polite"></div>';
+  }
+
   function renderGeneralTab() {
     const theme = getThemePref();
     const lang = getLangPref();
+    const prefs = getUiPrefs();
     const seg = (attr, val, cur, label) => '<button type="button" data-' + attr + '="' + val + '" aria-pressed="' + String(val === cur) + '">' + esc(label) + '</button>';
-    const hasTrayPrefs = Boolean(typeof window !== 'undefined' && window.anyDesktop && typeof window.anyDesktop.getPrefs === 'function');
     return '<div class="settings-group"><h4>' + esc(t('settings.theme')) + '</h4><p class="hint">' + esc(t('settings.themeHint')) + '</p>'
       + '<div class="settings-segmented">'
       + seg('theme-choice', 'system', theme, t('settings.themeSystem'))
@@ -2338,10 +2408,20 @@
       + seg('lang-choice', 'zh-CN', lang, t('settings.langZh'))
       + seg('lang-choice', 'en', lang, 'English (Beta)')
       + '</div></div>'
-      + (hasTrayPrefs
-        ? '<div class="settings-group"><h4>桌面常驻与后台运行</h4><p class="hint">开启后点击关闭按钮将最小化到系统托盘，保持长任务与手机远程连接不中断。</p>'
-          + '<label class="agent-check"><input type="checkbox" id="desktopMinimizeToTray"> 关闭窗口时最小化到系统托盘</label></div>'
-        : '');
+      + '<div class="settings-group"><h4>阅读密度与宽度</h4><p class="hint">只影响当前客户端，立即生效。</p>'
+      + '<div class="settings-field-label">文字大小</div><div class="settings-segmented">'
+      + uiChoice('textSize','small',prefs.textSize,'紧凑')
+      + uiChoice('textSize','standard',prefs.textSize,'标准')
+      + uiChoice('textSize','large',prefs.textSize,'较大')
+      + '</div><div class="settings-field-label" style="margin-top:12px">会话内容宽度</div><div class="settings-segmented">'
+      + uiChoice('transcriptWidth','narrow',prefs.transcriptWidth,'专注')
+      + uiChoice('transcriptWidth','comfortable',prefs.transcriptWidth,'舒适')
+      + uiChoice('transcriptWidth','wide',prefs.transcriptWidth,'宽屏')
+      + '</div></div>'
+      + '<div class="settings-group"><h4>辅助功能</h4>'
+      + uiCheck('prefReduceMotion',prefs.reduceMotion,'减少界面动效')
+      + uiCheck('prefHighContrast',prefs.highContrast,'增强界面边界对比')
+      + '</div>';
   }
 
   function renderAgentsTab() {
@@ -2446,6 +2526,90 @@
       + '<div class="shortcuts-table">' + rows.map(([k, desc]) => '<div class="shortcut-row"><kbd>' + esc(k) + '</kbd><span>' + esc(desc) + '</span></div>').join('') + '</div></div>';
   }
 
+  async function bindAppSettingsTab(kind){
+    const body=document.getElementById('settingsBody'),state=document.getElementById('appSettingsState');
+    if(!body)return;
+    const setState=text=>{if(state)state.textContent=text||''};
+    try{
+      const r=await fetch('/api/settings/app',{cache:'no-store'});
+      const d=await r.json();
+      if(!r.ok)throw new Error(d.error||'读取失败');
+      const cfg=d.settings||{};
+      if(kind==='behavior'){
+        const ta=document.getElementById('appGlobalInstructions'),sel=document.getElementById('appResponseLanguage'),count=document.getElementById('appInstructionsCount');
+        if(ta)ta.value=cfg.global_instructions||'';
+        if(sel)sel.value=cfg.response_language||'auto';
+        const sync=()=>{if(count&&ta)count.textContent=String(ta.value.length)};
+        if(ta)ta.oninput=sync;sync();
+      }else{
+        const mode=document.getElementById('appDefaultMode'),wd=document.getElementById('appDefaultWorkdir'),timeout=document.getElementById('appApprovalTimeout'),choose=document.getElementById('appChooseWorkdir'),hint=document.getElementById('appDefaultWorkdirHint');
+        if(mode)mode.value=cfg.default_room_mode||'discuss';
+        if(wd)wd.value=cfg.default_workdir||'';
+        if(timeout)timeout.value=cfg.approval_timeout_seconds||90;
+        if(hint)hint.textContent='留空时使用：'+(d.effective_default_workdir||'AnY 默认工作区')+'；后端会验证目录真实存在。';
+        if(choose&&window.anyDesktop?.chooseWorkdir){
+          choose.hidden=false;
+          choose.onclick=async()=>{const picked=await window.anyDesktop.chooseWorkdir().catch(()=>null);if(picked&&wd)wd.value=picked};
+        }
+      }
+      const save=document.getElementById('appSettingsSave');
+      if(save)save.onclick=async()=>{
+        save.disabled=true;setState('正在保存…');
+        const payload=kind==='behavior'
+          ?{global_instructions:document.getElementById('appGlobalInstructions')?.value||'',response_language:document.getElementById('appResponseLanguage')?.value||'auto'}
+          :{default_room_mode:document.getElementById('appDefaultMode')?.value||'discuss',default_workdir:document.getElementById('appDefaultWorkdir')?.value||'',approval_timeout_seconds:Number(document.getElementById('appApprovalTimeout')?.value||90)};
+        const [ok,res]=await post('/api/settings/app',payload);
+        save.disabled=false;
+        setState(ok?'已保存。正在运行和后续启动的成员会使用新偏好。':((res&&res.error)||'保存失败'));
+      };
+    }catch(e){setState('无法读取主机应用设置：'+(e.message||e))}
+  }
+
+  function bindNotificationSettings(body){
+    ['notifyApprovals','notifyCompleted','notifyFailures'].forEach(id=>{
+      const box=document.getElementById(id);
+      if(box)box.onchange=()=>setUiPref(id,box.checked);
+    });
+  }
+
+  function bindPrivacySettings(body){
+    const openDir=document.getElementById('privacyOpenDataDir'),hint=document.getElementById('privacyDataHint');
+    const canDesktop=Boolean(window.anyDesktop?.openDataDir);
+    if(openDir){
+      openDir.disabled=!canDesktop;
+      openDir.onclick=()=>window.anyDesktop?.openDataDir?.().catch(()=>{});
+    }
+    if(hint&&canDesktop)hint.textContent='数据目录包含会议与本地配置，请谨慎分享其中文件。';
+    const sessions=document.getElementById('privacyOpenSessions');
+    if(sessions)sessions.onclick=()=>{hideModal();document.getElementById('bList')?.click()};
+    const reset=document.getElementById('privacyResetLocalPrefs'),state=document.getElementById('privacyResetState');
+    if(reset)reset.onclick=()=>{
+      [UI_PREF_KEY,'any_theme','any_lang','any_desktop_nav_collapsed','any_nav_collapsed'].forEach(key=>{try{localStorage.removeItem(key)}catch(e){}});
+      if(state)state.textContent='已清除，正在刷新界面…';
+      setTimeout(()=>location.reload(),450);
+    };
+  }
+
+  function bindDesktopSettings(body){
+    const launch=document.getElementById('desktopLaunchAtLogin'),tray=document.getElementById('desktopMinimizeToTray'),hint=document.getElementById('desktopPrefsHint');
+    if(window.anyDesktop?.getPrefs){
+      window.anyDesktop.getPrefs().then(prefs=>{
+        if(launch&&launch.isConnected){
+          launch.checked=Boolean(prefs&&prefs.launchAtLogin);
+          launch.disabled=prefs&&prefs.launchAtLoginSupported===false;
+        }
+        if(tray&&tray.isConnected)tray.checked=Boolean(prefs&&prefs.minimizeToTray);
+        if(hint&&prefs&&prefs.launchAtLoginSupported===false)hint.textContent='当前开发/便携形态不支持注册开机启动；正式安装版可用。';
+      }).catch(()=>{});
+    }
+    if(launch)launch.onchange=()=>window.anyDesktop?.setPrefs?.({launchAtLogin:launch.checked}).catch(()=>{});
+    if(tray)tray.onchange=()=>window.anyDesktop?.setPrefs?.({minimizeToTray:tray.checked}).catch(()=>{});
+    const logs=document.getElementById('desktopOpenLogs'),dir=document.getElementById('desktopOpenDataDir'),about=document.getElementById('desktopOpenAbout');
+    if(logs)logs.onclick=()=>window.anyDesktop?.openLogs?.().catch(()=>{});
+    if(dir)dir.onclick=()=>window.anyDesktop?.openDataDir?.().catch(()=>{});
+    if(about)about.onclick=()=>openAppSettings('about');
+  }
+
   async function bindSettingsTab(tab) {
     const body = document.getElementById('settingsBody');
     if (!body) return;
@@ -2464,15 +2628,25 @@
           openAppSettings('general');
         };
       });
-      const trayCheck = document.getElementById('desktopMinimizeToTray');
-      if (trayCheck && window.anyDesktop?.getPrefs) {
-        window.anyDesktop.getPrefs().then(prefs => {
-          if (trayCheck.isConnected) trayCheck.checked = Boolean(prefs && prefs.minimizeToTray);
-        }).catch(() => {});
-        trayCheck.onchange = () => {
-          window.anyDesktop?.setPrefs?.({ minimizeToTray: trayCheck.checked }).catch(() => {});
+      body.querySelectorAll('[data-ui-choice]').forEach(btn => {
+        btn.onclick = () => {
+          const [key, value] = btn.dataset.uiChoice.split(':');
+          setUiPref(key, value);
+          openAppSettings('general');
         };
-      }
+      });
+      [['prefReduceMotion','reduceMotion'],['prefHighContrast','highContrast']].forEach(([id,key])=>{
+        const box=document.getElementById(id);
+        if(box)box.onchange=()=>setUiPref(key,box.checked);
+      });
+    } else if (tab === 'behavior' || tab === 'execution') {
+      bindAppSettingsTab(tab);
+    } else if (tab === 'notifications') {
+      bindNotificationSettings(body);
+    } else if (tab === 'privacy') {
+      bindPrivacySettings(body);
+    } else if (tab === 'desktop') {
+      bindDesktopSettings(body);
     } else if (tab === 'personal') {
       const devices = document.getElementById('settingsPersonalDevices');
       if (devices) devices.onclick = () => {
@@ -2884,16 +3058,26 @@
     cleanupGuideInstance();
     settingsTab = tab || settingsTab || 'general';
     const headings = {
-      general: t('settings.general'),
+      general: '外观',
+      behavior: '协作偏好',
+      notifications: '通知',
+      privacy: '隐私与数据',
+      execution: '代码与执行',
       personal: t('settings.personal'),
       network: t('settings.network'),
       cloud: t('settings.cloud'),
       agents: t('settings.agents'),
       extensions: t('settings.extensions'),
+      desktop: '桌面应用',
       tutorial: t('settings.tutorial'),
       about: t('settings.about'),
     };
     const bodyHtml = settingsTab === 'general' ? renderGeneralTab()
+      : settingsTab === 'behavior' ? renderAppSettingsTab('behavior')
+      : settingsTab === 'notifications' ? renderNotificationsTab()
+      : settingsTab === 'privacy' ? renderPrivacyTab()
+      : settingsTab === 'execution' ? renderAppSettingsTab('execution')
+      : settingsTab === 'desktop' ? renderDesktopTab()
       : settingsTab === 'personal' ? '<div id="personalPendingRequests" hidden></div><div class="settings-group"><div class="ext-toolbar"><div><h4>已连接这台主机的设备</h4><p class="hint" style="margin:0">手机、平板或远程电脑打开主机地址后，通过 6 位验证码或二维码即可直接访问这台主机。</p></div><div class="ext-actions"><button type="button" class="pri" id="settingsPersonalDevices">＋ 添加或审批设备</button></div></div><div id="personalDeviceList"><p class="hint">正在读取已连接设备…</p></div></div>'
       : settingsTab === 'network' ? '<div id="settingsNetworkMount"><p class="hint">正在读取网络与访问配置…</p></div>'
       : settingsTab === 'cloud' ? '<div id="settingsCloudMount"><p class="hint">正在加载云账号…</p></div><div id="settingsRecoveryMount" class="settings-group"></div>'
@@ -2922,48 +3106,6 @@
   }
 
   // ---- Wire DOM Events ----
-  let greetGuideSig = '';
-
-  function syncEmptyGreetGuide() {
-    const guide = document.getElementById('greetGuide');
-    if (!guide) return;
-    const state = typeof S !== 'undefined' ? S : null;
-    const contacts = typeof CONTACTS !== 'undefined' ? CONTACTS : [];
-    const hasRoom = Boolean(state && state.meeting);
-    if (!hasRoom) {
-      greetGuideSig = '';
-      guide.innerHTML = '';
-      guide.hidden = true;
-      return;
-    }
-    const model = buildOnboardingState(state, contacts);
-    const sig = JSON.stringify([state.meeting, model.roomAiIds.length > 0, model.availableContactAis.length > 0]);
-    if (greetGuideSig === sig) return;
-    greetGuideSig = sig;
-    if (model.roomAis.length) {
-      guide.innerHTML = '';
-      guide.hidden = true;
-      return;
-    }
-    guide.innerHTML = '<div class="greet-guide-tip">这个会话还没有 AI 成员，先添加一位即可开始协作。</div>'
-      + '<div class="greet-guide-actions">'
-      + '<button type="button" class="pri" data-greet-action="connect">＋ 接入本机 AI</button>'
-      + (model.availableContactAis.length ? '<button type="button" data-greet-action="manage">从联系人邀请</button>' : '')
-      + '</div>';
-    guide.hidden = document.body.classList.contains('no-room') || !document.body.classList.contains('chat-empty');
-    guide.onclick = e => {
-      const btn = e.target.closest('[data-greet-action]');
-      if (!btn) return;
-      const act = btn.dataset.greetAction;
-      if (act === 'connect') {
-        if (typeof startConnectionWizard === 'function') startConnectionWizard('', 'ai');
-        else if (typeof openConnection === 'function') openConnection();
-      } else if (act === 'manage') {
-        if (typeof openAgents === 'function') openAgents();
-      }
-    };
-  }
-
   const dismissedNonGitRooms = new Set();
   function syncNonGitBanner() {
     const feedEl = document.getElementById('feed');
@@ -3199,7 +3341,6 @@
     prewarmRoomTools();
     syncVerificationBanner();
     syncRoomFeedback();
-    syncEmptyGreetGuide();
     syncHeaderRosterPills();
     syncNonGitBanner();
   }
@@ -3214,6 +3355,7 @@
   // Apply persisted preferences immediately without turning the factory default into a manual choice.
   applyTheme(getThemePref(), false);
   applyLang(getLangPref());
+  applyInterfacePrefs();
   root.anyCloudAccount?.start({
     read: key => key === 'theme' ? getThemePref() : getLangPref(),
     apply: (key, value) => key === 'theme' ? applyTheme(value) : applyLang(value),
@@ -3465,8 +3607,6 @@
       });
       accountMenu.addEventListener('click',e=>{if(e.target.closest('button'))setMenu(false)});
     }
-    const greetEl=document.getElementById('greet'),greetNew=document.getElementById('greetNew'),greetGuide=document.getElementById('greetGuide'),rNew=document.getElementById('rNew');
-    if(greetNew&&rNew)greetNew.addEventListener('click',()=>rNew.click());
     const feedEl=document.getElementById('feed');
     const syncEmpty=()=>{
       if(!document.body)return
@@ -3475,9 +3615,6 @@
       let noRoom=true;
       try{noRoom=(typeof RID==='undefined')||!RID}catch(e){}
       document.body.classList.toggle('no-room',noRoom);
-      if(greetEl)greetEl.hidden=!empty;
-      if(greetNew)greetNew.hidden=!noRoom;
-      if(greetGuide)greetGuide.hidden=noRoom||!empty||!greetGuide.childElementCount;
     };
     if(feedEl&&typeof MutationObserver==='function')new MutationObserver(syncEmpty).observe(feedEl,{childList:true,subtree:true});
     if(typeof setInterval==='function'){const gui2Timer=setInterval(syncEmpty,700);if(gui2Timer&&typeof gui2Timer.unref==='function')gui2Timer.unref()}

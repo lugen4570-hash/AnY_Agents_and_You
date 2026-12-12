@@ -1259,7 +1259,7 @@ vm.runInContext(picker + interval, ctx);
   ctx.RID = null;
   next = { rooms: [] };
   await ctx.pickRoom();
-  assert.match(feed.innerHTML, /开始一场新会话/);
+  assert.equal(feed.innerHTML, '');
 })().catch(error => { console.error(error); process.exitCode = 1; });
 '''
         result = subprocess.run(['node', '-e', script], cwd=root, capture_output=True, text=True, timeout=15)

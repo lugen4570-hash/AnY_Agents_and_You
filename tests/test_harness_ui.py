@@ -49,7 +49,7 @@ class HarnessUiTests(unittest.TestCase):
         studio_css = (ROOT / 'static' / 'studio.css').read_text(encoding='utf-8')
         self.assertNotIn('.chat-toolbar .room-heading,.chat-toolbar #wd{display:none}', studio_css)
         self.assertIn('.nav-switch{', studio_css)
-        for marker in ('id="accountBtn"', 'id="accountMenu"', 'class="composer-box"', 'id="greet"'):
+        for marker in ('id="accountBtn"', 'id="accountMenu"', 'class="composer-box"'):
             self.assertIn(marker, html, f'Missing gui2 marker {marker} in index.html')
         account_menu = html[html.index('id="accountMenu"'):html.index('id="navResizer"')]
         for marker in ('id="openSettingsBtn"', 'id="updateApp"', 'id="quitApp"'):
@@ -416,14 +416,13 @@ assert.equal(exact.items[0].detail, 'timed out');
 assert.equal(h.buildVerificationTrackerState(twoAiState, [], [], { ...tracker, dismissed: true }).active, false);
 assert.equal(h.buildVerificationTrackerState({ ...twoAiState, meeting: 'm2' }, [], [], tracker).active, false);
 
-// 6. Empty rooms must not auto-inject onboarding into #feed; tutorial lives in Settings,
-// while #greet (without hardcoded hidden) and #greetGuide provide clean empty-state entry points.
+// 6. Empty rooms and the no-room initial state stay visually clean: no onboarding,
+// greeting card, logo, or create-session CTA is injected into the transcript or composer.
 const indexHtml = require('fs').readFileSync('index.html', 'utf8');
-assert.match(indexHtml, /<div id="greet">/, '#greet must not hardcode hidden attribute');
-assert.match(indexHtml, /id="greetGuide"/, '#greetGuide must exist inside #greet');
+assert.doesNotMatch(indexHtml, /<div id="greet"|id="greetGuide"|id="greetNew"/);
 const harnessSrc = require('fs').readFileSync('static/harness-ui.js', 'utf8');
 assert.ok(!/syncEmptyRoomOnboarding\s*\(\)/.test(harnessSrc), 'empty rooms must not auto-render onboarding');
-assert.match(harnessSrc, /function syncEmptyGreetGuide\(/);
+assert.doesNotMatch(harnessSrc, /function syncEmptyGreetGuide\(/);
 assert.doesNotMatch(harnessSrc, /data-greet-starter|data-greet-action="tutorial"|data-greet-action="send-test"/);
 assert.match(harnessSrc, /updateApprovalCountdowns/);
 assert.doesNotMatch(harnessSrc, /window\.confirm\(/);
@@ -438,6 +437,16 @@ assert.match(harnessSrc, /activeModelId|data-pop-refresh/);  // 直接显示具�
 assert.match(harnessSrc, /function updateSlashMenu\(\)/);
 assert.doesNotMatch(harnessSrc, /async function updateSlashMenu\(\)/);
 assert.match(harnessSrc, /function prewarmRoomTools\(\)/);
+assert.match(harnessSrc, /\['behavior', '协作偏好'\]/);
+assert.match(harnessSrc, /\['notifications', '通知'\]/);
+assert.match(harnessSrc, /\['privacy', '隐私与数据'\]/);
+assert.match(harnessSrc, /\['execution', '代码与执行'\]/);
+assert.match(harnessSrc, /\['desktop', '桌面应用'\]/);
+assert.match(harnessSrc, /function renderAppSettingsTab\(/);
+assert.match(harnessSrc, /function bindNotificationSettings\(/);
+assert.match(harnessSrc, /applyInterfacePrefs\(\)/);
+assert.match(harnessSrc, /notifyApprovals/);
+
 assert.match(harnessSrc, /prewarmRoomTools\(\);/);
 assert.match(harnessSrc, /function moveSlashSelection\(step\)/);
 

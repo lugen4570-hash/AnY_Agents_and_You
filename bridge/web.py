@@ -11,7 +11,7 @@ from subprocess import SubprocessError
 from typing import Any, Mapping
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from . import access, acp, agent_settings, agents, common, conn_settings, connections, debate, devices, discovery, execution, extensions, install, invites, mcp, members, model_catalog, network_settings, pal, projects, registry, room as R, tls
+from . import access, acp, agent_settings, agents, app_settings, common, conn_settings, connections, debate, devices, discovery, execution, extensions, install, invites, mcp, members, model_catalog, network_settings, pal, projects, registry, room as R, tls
 from .common import (HERE, HOST, MAX_ANN, MAX_BODY, MAX_UPLOAD, MEET_DIR, PORT, PROJECT,
                      in_dir, kind_of)
 from .guard import USER, guard
@@ -458,6 +458,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, status) if status is not None else self._json(404, {"error": "接入码不存在"})
         if path == "/api/settings/network":
             return self._json(200, self._network_snapshot())
+        if path == "/api/settings/app":
+            if not self._is_host_owner():
+                return self._json(403, {"error": "只有主机所有者可以查看应用行为设置"})
+            return self._json(200, {"settings": app_settings.load(), "effective_default_workdir": common.default_workspace_dir()})
         if path == "/api/invites":
             if not self._can_manage_collaboration():
                 return self._json(403, {"error": "此设备无权管理邀请"})
@@ -766,7 +770,7 @@ class Handler(BaseHTTPRequestHandler):
                     "/api/devices/workers/create", "/api/devices/workers/revoke",
                     "/api/agents/guest-runner", "/api/agents/transfer", "/api/agents/accept-transfer",
                     "/api/devices/cloud/bind", "/api/devices/cloud/recover",
-                    "/api/discovery/connect", "/api/discovery/prepare", "/api/settings/connection", "/api/settings/network",
+                    "/api/discovery/connect", "/api/discovery/prepare", "/api/settings/connection", "/api/settings/network", "/api/settings/app",
                     "/api/contacts/key", "/api/claims/release", "/api/claims/mine"} and not self._is_host_owner():
             return self._json(403, {"error": "请在运行 AnY 的电脑上进行此操作"})
         if path in {"/api/invites", "/api/invites/revoke", "/api/guests/remove", "/api/devices/code", "/api/devices/approve",
@@ -995,6 +999,12 @@ class Handler(BaseHTTPRequestHandler):
             except devices.DeviceError as error:
                 return self._json(error.code, {"error": str(error)})
             return self._json(200, result)
+        if path == "/api/settings/app":
+            try:
+                saved = app_settings.save(data)
+            except app_settings.AppSettingsError as error:
+                return self._json(400, {"error": str(error)})
+            return self._json(200, {"ok": True, "settings": saved})
         if path == "/api/settings/network":
             try:
                 network_settings.save(
@@ -1258,7 +1268,7 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError("项目不存在")
                     if workspace and current != project:
                         raise ValueError("项目工作目录已更新，请重新选择")
-                    wd = workspace or (current["workdir"] if current else str(data.get("workdir") or "").strip().strip('"')) or common.default_workspace_dir()
+                    wd = workspace or (current["workdir"] if current else str(data.get("workdir") or "").strip().strip('"')) or app_settings.get("default_workdir") or common.default_workspace_dir()
                     wd = os.path.normpath(os.path.expandvars(os.path.expanduser(wd)))
                     if not os.path.isabs(wd) or not os.path.isdir(wd):
                         raise ValueError("工作文件夹不存在：" + wd)

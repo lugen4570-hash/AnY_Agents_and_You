@@ -119,9 +119,6 @@ header{background:var(--bg);backdrop-filter:none;-webkit-backdrop-filter:none;bo
 #bar .cap{font-size:10px;background:transparent;border:0;color:var(--mut);box-shadow:none;border-radius:0;padding:4px 10px 4px 0;order:-1}
 .cap .cn{font-weight:500}.cap .cn::before{width:5px;height:5px;margin-right:5px}.cap .cm,.cap .cs{font-size:10px}
 #feed{background:radial-gradient(ellipse at 50% 0%,var(--soft),var(--bg) 62%);scroll-behavior:smooth;overscroll-behavior:contain}
-#feed:empty{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:180px}
-#feed:empty::before{content:'开始这场会话';font-size:26px;font-weight:700;letter-spacing:-.04em;color:var(--fg)}
-#feed:empty::after{content:'写下要讨论的问题，输入 @ 点名成员。';font-size:12px;color:var(--mut);margin-top:10px}
 .msg{font-size:14px;line-height:1.78;margin-bottom:22px}
 .msg .who{font-size:11px;gap:8px;margin-bottom:6px;align-items:center;color:var(--mut)}
 .msg .who .nm{font-size:13px;font-weight:700;color:var(--fg)}

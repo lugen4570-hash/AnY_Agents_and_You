@@ -386,6 +386,27 @@ function readDesktopPrefs() {
   }
 }
 
+
+function launchAtLoginSupported() {
+  return app.isPackaged && (process.platform === 'win32' || process.platform === 'darwin');
+}
+
+
+function launchAtLoginEnabled() {
+  if (!launchAtLoginSupported()) return false;
+  try { return Boolean(app.getLoginItemSettings().openAtLogin); } catch { return false; }
+}
+
+function applyLaunchAtLogin(enabled) {
+  if (!launchAtLoginSupported()) return false;
+  try {
+    app.setLoginItemSettings({ openAtLogin: Boolean(enabled), openAsHidden: false });
+    return Boolean(app.getLoginItemSettings().openAtLogin);
+  } catch {
+    return false;
+  }
+}
+
 async function writeDesktopPrefs(patch) {
   try {
     const next = { ...readDesktopPrefs(), ...patch };
@@ -452,7 +473,12 @@ function registerIpc() {
   }), '/');
   handle('get-prefs', () => {
     const prefs = readDesktopPrefs();
-    return { minimizeToTray: Boolean(prefs.minimizeToTray) };
+    const launchSupported = launchAtLoginSupported();
+    return {
+      minimizeToTray: Boolean(prefs.minimizeToTray),
+      launchAtLogin: launchAtLoginEnabled(),
+      launchAtLoginSupported: launchSupported,
+    };
   }, '/');
   ipcMain.handle('desktop:set-prefs', async (event, patch) => {
     if (!workspaceEventAllowed(event, '/')) throw Error('此窗口无法调用 AnY 桌面功能。');
@@ -462,9 +488,17 @@ function registerIpc() {
       if (patch.minimizeToTray) ensureTray();
       else destroyTray();
     }
+    if (patch && typeof patch.launchAtLogin === 'boolean' && launchAtLoginSupported()) {
+      next.launchAtLogin = applyLaunchAtLogin(patch.launchAtLogin);
+    }
     await writeDesktopPrefs(next);
     const merged = readDesktopPrefs();
-    return { minimizeToTray: Boolean(merged.minimizeToTray) };
+    const launchSupported = launchAtLoginSupported();
+    return {
+      minimizeToTray: Boolean(merged.minimizeToTray),
+      launchAtLogin: launchAtLoginEnabled(),
+      launchAtLoginSupported: launchSupported,
+    };
   });
   ipcMain.on('desktop:notify', (event, payload) => {
     if (!workspaceEventAllowed(event, '/') || !payload || typeof payload !== 'object') return;

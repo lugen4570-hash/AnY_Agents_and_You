@@ -60,6 +60,13 @@ let stateRequestSeq=0, stateAppliedSeq=0;   // 并发的 /state 晚到的旧响�
 function discardPendingStates(){stateAppliedSeq=Math.max(stateAppliedSeq,stateRequestSeq)}
 const notifiedApprovalIds=new Set();
 let prevRunningSet=new Set();
+function uiNotificationEnabled(key){
+  try{
+    const raw=localStorage.getItem('any_ui_preferences');
+    const prefs=raw?JSON.parse(raw):{};
+    return prefs[key]!==false;
+  }catch(e){return true}
+}
 function dispatchDesktopAlert(detail){
   if(typeof dispatchEvent==='function'&&typeof CustomEvent==='function'){
     dispatchEvent(new CustomEvent('any:desktop-alert',{detail}));
@@ -73,9 +80,9 @@ function checkDesktopAlerts(state,newMessages){
     const ap=info&&info.approval;
     if(ap&&ap.id&&!notifiedApprovalIds.has(ap.id)){
       notifiedApprovalIds.add(ap.id);
-      if(unfocused){
+      if(unfocused&&uiNotificationEnabled('notifyApprovals')){
         dispatchDesktopAlert({
-          title:'待确认工具操作（'+(ap.remaining?ap.remaining+'s 超时':'90s 超时')+'）',
+          title:'待确认工具操作（'+(ap.remaining?ap.remaining+'s 超时':(ap.timeout||90)+'s 超时')+'）',
           body:label(id)+'：'+(ap.title||'请求执行操作'),
           roomId:RID,
           urgent:true,
@@ -88,14 +95,14 @@ function checkDesktopAlerts(state,newMessages){
     const finished=[...prevRunningSet].filter(id=>!curRunning.has(id)&&!id.startsWith('compact:'));
     if(finished.length){
       const failed=finished.find(id=>state.ais?.[id]?.failure!=null);
-      if(failed){
+      if(failed&&uiNotificationEnabled('notifyFailures')){
         dispatchDesktopAlert({
           title:'AnY · '+(state.title||'会话'),
           body:label(failed)+' 执行失败，点击查看详情',
           roomId:RID,
           urgent:true,
         });
-      }else if(Array.isArray(newMessages)&&newMessages.some(m=>m&&m.speaker!=='你'&&m.speaker!=='系统')){
+      }else if(!failed&&uiNotificationEnabled('notifyCompleted')&&Array.isArray(newMessages)&&newMessages.some(m=>m&&m.speaker!=='你'&&m.speaker!=='系统')){
         dispatchDesktopAlert({
           title:'AnY · '+(state.title||'会话'),
           body:finished.map(label).join('、')+' 已完成回复',
@@ -202,7 +209,7 @@ async function pickRoom(){
   const rooms=j.rooms||[];
   const id=(j.last&&rooms.some(m=>m.id===j.last)&&j.last)||((rooms.find(m=>!m.archived)||rooms[0]||{}).id);
   if(id)switchRoom(id,true);
-  else {drawState();feed.innerHTML='<div class="workspace-empty"><h2>开始一场新会话</h2><p>直接新建会话即可协作，也可按项目整理工作目录与成员。</p><button id="emptyNew">＋ 新建会话</button></div>';document.getElementById('emptyNew').onclick=()=>openNew(true)}
+  else {drawState();feed.innerHTML=''}
 }
 document.getElementById('rNew').onclick=()=>openNew(false);
 if(typeof window!=='undefined'&&window.visualViewport){

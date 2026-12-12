@@ -13,7 +13,7 @@ from datetime import datetime
 from typing import Any, Sequence
 from urllib.parse import quote
 
-from . import access, agents, debate, detached_jobs, devices, drivers, execution, model_catalog, registry, workspace as ws
+from . import access, agents, app_settings, debate, detached_jobs, devices, drivers, execution, model_catalog, registry, workspace as ws
 from .common import (AIS, ATT_BASE, LAST_FILE, LOG_DIR, MAX_ATTACH, MAX_IMAGES, MAX_UPLOAD, MEET_DIR, MODES, PROJECT,
                      ROOM_RE, TRASH_DIR, current_mode_line, get_logger, in_dir, is_archived, kill_tree, kind_of, mentions, mode_key,
                      norm, now_str, preamble, read_json, ref_safe, safe_title, sanitize_name, write_json)
@@ -811,10 +811,12 @@ class Room:
     # ---------- 给 AI 的提示 ----------
     def system_instructions(self, ai, mode=None):
         mode = mode or self.mode()
-        return ("你在本会话中的身份是 @%s。\n" % ai +
+        base = ("你在本会话中的身份是 @%s。\n" % ai +
                 preamble(mode, self.execution_workdir(ai), self.ais, current=ai) +
                 "\n本会话授予你的权限：" + json.dumps(access.permissions(self, ai), ensure_ascii=False) +
                 "。false 表示禁止，不得绕过；具体工具和文件操作仍受服务端权限及文件护栏约束。")
+        suffix = app_settings.prompt_suffix()
+        return base + ("\n" + suffix if suffix else "")
 
     def instruction_signature(self, ai, mode=None):
         import hashlib
@@ -1447,7 +1449,7 @@ class Room:
                 and all(access.allowed(self, ai, perm) for perm in ("read", "post", "work")))
 
     def request_turn_approval(self, ai, title):
-        timeout = max(0.1, float(APPROVAL_TIMEOUT))
+        timeout = max(0.1, float(app_settings.get("approval_timeout_seconds") or APPROVAL_TIMEOUT))
         deadline = time.monotonic() + timeout
         expires_at = time.time() + timeout
         timed_out = False
@@ -2908,6 +2910,10 @@ class Rooms:
         now = datetime.now()
         title = (title or "").strip() or "会议"
         meta = default_meta(title, ann, wd)
+        initial_mode = app_settings.get("default_room_mode")
+        if initial_mode in MODES:
+            meta["mode"] = initial_mode
+            meta["mode_seen"] = {a: initial_mode for a in meta.get("mode_seen", {})}
         meta["project"] = project
         if standalone and not project:
             meta["standalone"] = True

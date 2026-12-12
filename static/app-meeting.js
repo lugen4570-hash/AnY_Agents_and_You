@@ -272,7 +272,7 @@ function drawState(){
   document.getElementById('bAgents').disabled=!has;document.getElementById('ta').disabled=!has;document.getElementById('send').disabled=!has;
   const wd=has?(S.workdir||''):'',other=has&&wd&&wd!==S.default_workdir;
   const wdName=wd.replace(/[\\/]+$/,'').split(/[\\/]/).pop();
-  titleEl.innerHTML=has?esc(S.title)+(other?' <span class="wdn">· '+esc(wdName)+'</span>':''):'（还没有会话）';
+  titleEl.innerHTML=has?esc(S.title)+(other?' <span class="wdn">· '+esc(wdName)+'</span>':''):'会议室';
   titleEl.title=wd;
   document.getElementById('wd').textContent=has?'📁 '+wd:'';
   drawRooms();
