@@ -1,5 +1,38 @@
 # AnY 交接摘要
 
+## AnY 2.8.73（Windows / macOS / 热更业务包 / MCP）/ CLI 2.8.63 · 撤回与导出护栏、任务撤权执行与发送重试去重（2026-12-12）
+
+- **范围与源码提交**：
+  - `1028fc2`：加固按步撤回保护（保护原本被忽略的路径与未核验历史新增）、本地数据导出与凭据脱敏保护、执行任务撤权（降级/撤权后终止对应远程工作）与发送重试去重（CLI 支持 `--request-id` 与交互终端安全重试）。
+  - `37baf07`：递增发布版本至 `AnY 2.8.73` / `CLI 2.8.63`（`RUNTIME_ABI = 1`、`API_REVISION = 3`），同步 `bridge/version.py`、`pyproject.toml`、Tauri / Electron 配置、Inno 安装脚本与 `website/cli-release.json`。标签 `v2.8.73`、`v2.8.73-bundle`、`v2.8.73-macos-electron`、`cli-v2.8.63` 均指向该提交。
+  - `6bf2e73`：修复 CLI 回归夹具隔离（`test_workdir` 别名路径与 `TEMP`/`GIT_CEILING_DIRECTORIES`、`test_detached_jobs` / `test_devices` 脱离本机已装 Harness），仅涉及测试与 CLI 工作流配置，产品源码与 `37baf07` 一致。
+  - `f4d2344`：同步官网 `update.json`、`download.html`、`index.html`、`support.html`、`cli.html`、`capabilities.html`、`macos.html`、`mcp.html` 及静态资源缓存版本。
+- **发布前与续推验证**：
+  - 官网与更新器回归（`NO_PROXY='127.0.0.1,localhost'` 单模块运行）：`test_cli_installer_and_website`（8）、`test_cli_updater`（8）、`test_updater`（30）、`test_update_ui`（8）全部通过。
+  - Windows CI（[`48938216692`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48938216692)，基于 `main` / `76bedee`）通过静态检查、`tests/run_all.py` 全量回归、CLI 独立托管 Python 烟测、Electron 窗口/恢复/安装保留数据与 MSIX 构建校验；先前从 tag `--ref v2.8.73` 触发 `publish-windows-preview.yml` 的两次尝试（`48937022864`、`48937371602`）在 `gh release create` 时遭遇 GitHub Actions `HTTP 403: Resource not accessible by integration`（且中途曾留下无 Release 关联的孤立 tag `v2.8.73-unsigned-windows`，触发 `48937369609` 后取消），已清理孤立 tag 并在 `main` 重跑 Windows 构建与发布恢复正常。
+- **已验证并发布的跨平台渠道与 GitHub Release**：
+  - **Windows（未签名，[v2.8.73-unsigned-windows](https://github.com/lugen4570-hash/AnY_Agents_and_You/releases/tag/v2.8.73-unsigned-windows)）**：[Windows 构建 `48938216692`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48938216692) 与 [Windows 发布 `48938873015`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48938873015) 通过从 `v2.8.72-unsigned-windows` 到 `2.8.73` 的真实覆盖安装与数据保留验证：
+    - `AnY-Setup-2.8.73.exe`：`157647254` 字节，SHA-256 `bf2e7b90aa040652ccb9ebe644809300441ab763c0e851a7d3408c802b6e8f9d`
+    - `AnY-Desktop-2.8.73-win64.zip`：`175814992` 字节，SHA-256 `bed882367ee0644b4634b6be92e1cf9e0807a66a6a9acb298db94c921747a3ae`
+    - `AnY-Portable-2.8.73.exe`：`16100352` 字节，SHA-256 `92bae3a816b12dc88077c442d9a2d37707d05752a884b83af269250c5303e162`
+    - `AnY-2.8.73-win64.zip`：`15848833` 字节，SHA-256 `ecd0d8428390c398cb1cc766e5af9793c4efc7dc64cfa8b2abcb1df27d7f6996`
+    - `AnY-App-2.8.73.zip`：`1527670` 字节，SHA-256 `3b233c9c808c6e375163d90ebbce7c6b5583d13d125f133fd8bb3d44c5d066c4`
+    - `AnY-Member-2.8.73.zip`：`414365` 字节，SHA-256 `b970e3e90df0fbeae199557eec5cca125012c6c1a461e8af1ab1ea7958406dc5`
+  - **macOS Apple Silicon 与 Intel（[v2.8.73-macos-electron](https://github.com/lugen4570-hash/AnY_Agents_and_You/releases/tag/v2.8.73-macos-electron)）**：[macOS 构建 `48936106833`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48936106833) 双架构成功；[macOS 发布 `48936844750`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48936844750) 成功。安装包为 ad-hoc 签名、尚未 Apple 公证：
+    - `AnY-2.8.73-macOS-arm64.dmg`：`138008953` 字节，SHA-256 `9d9d8fc417bf762932dc55206c73d1725a4d09acce12bf336f860b7909856b76`
+    - `AnY-2.8.73-macOS-arm64.zip`：`133316579` 字节，SHA-256 `90f8464d58b1822e4f85201a21c4b367fc7a453bcebb3165ce2fe55f94e81562`
+    - `AnY-2.8.73-macOS-x86_64.dmg`：`144771091` 字节，SHA-256 `7f532ad10464ad2d004b9e848c8bb4df2207114d1f1aa4e225689790e9db7752`
+    - `AnY-2.8.73-macOS-x86_64.zip`：`140083243` 字节，SHA-256 `28ec577d933f5d081dfb40c6ae182683a0a716bc3657aa6380fae5e503323622`
+    - `AnY-2.8.73-macOS-Python.zip`：`2728828` 字节，SHA-256 `6735194ba015bef825a8d0ec53d1b9aa45a416fd03e2c3fe44e87d98a76bc454`（官网消费此 CI 校验产物）
+  - **轻量热更业务包（[v2.8.73-bundle](https://github.com/lugen4570-hash/AnY_Agents_and_You/releases/tag/v2.8.73-bundle)）**：[Bundle 发布 `48936090366`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48936090366) 成功，`AnY-App-2.8.73.zip` `1527670` 字节，SHA-256 `3b233c9c808c6e375163d90ebbce7c6b5583d13d125f133fd8bb3d44c5d066c4`（`RUNTIME_ABI = 1`、`API_REVISION = 3`）。
+  - **CLI（`cli-v2.8.63`，四端通过）**：`cli-v2.8.63` 首次 run `48936090352` 因测试夹具路径别名失败；`6bf2e73` 修复测试后，[CLI CI `48936385548`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48936385548) 在 Ubuntu（含 Docker 隔离测试）、Windows、macOS Apple Silicon、macOS Intel 全部通过。官网 `cli/current.json` 指向 `cli-v2.8.63`（commit `37baf075d27d2d7759b85e0c40b06f3ac1e87974`，与 `main` 打包清单字节一致），线上 `any-cli-37baf075d27d2d7759b85e0c40b06f3ac1e87974.tar.gz` 为 `1079196` 字节，SHA-256 `8177163a492841a851134bd6210b4635321e34cf434a9c7b2e7623731c95a6e9`，实测内含 `VERSION = "2.8.73"` / `CLI_VERSION = "2.8.63"`。
+  - **MCP / companion（[v2.8.73](https://github.com/lugen4570-hash/AnY_Agents_and_You/releases/tag/v2.8.73)，Pre-release）**：签名通道 [run `48936089906`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48936089906) 内 `cli-linux` 与 macOS 双架构通过，`windows / build` 因缺 `ANY_SIGN_*` 配置按预期失败；companion Pre-release 携带 `AnY-MCP-2.8.73.zip`（`27794` 字节，SHA-256 `ab01a40962b78cfe0c5467970968421f48cc29452222f739551cca4d1807da11`）与 `AnY-2.8.73-macOS-Python.zip`。
+- **官网同步与线上复核**：[Pages 部署 `48939235594`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48939235594) 完成 `build`、`deploy` 与线上 macOS / Windows / CLI 校验。本机直连 `https://lugen4570-hash.github.io/AnY_Agents_and_You/` 实测：
+  - `update.json`：`version = 2.8.73`、`portable = 2.8.73`、`bundle = 2.8.73`、`macos_version = 2.8.73`；`macos-update-arm64.json` / `macos-update-x86_64.json` 均为 `version = 2.8.73`。
+  - 下载并校验线上 `downloads/AnY-App-2.8.73.zip`、`cli/any-cli-37baf075d27d2d7759b85e0c40b06f3ac1e87974.tar.gz`、`downloads/AnY-MCP.zip` 的大小、SHA-256、压缩包完整性与内部版本号均通过。
+  - `HEAD` 确认 `AnY-Setup-2.8.73.exe`（`157647254`）、`AnY-Portable-2.8.73.exe`（`16100352`）、`AnY-macOS-arm64.dmg`（`138008953`）、`AnY-macOS-x86_64.dmg`（`144771091`）、`AnY-macOS-Python.zip`（`2728828`）均 200 且大小一致；`index.html`、`download.html`、`support.html`、`cli.html` 均 200 并展示 `2.8.73` / `CLI 2.8.63`。
+- **签名状态**：Windows 安装包未签名、macOS 未公证，与官网文案一致；未绕过签名门禁。
+
 ## AnY 2.8.72（Windows / macOS / 热更业务包 / MCP）/ CLI 2.8.62 · LaTeX 数学公式渲染与品牌标识对齐（2026-12-12）
 
 - **范围与源码提交**：
