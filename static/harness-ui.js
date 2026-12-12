@@ -65,7 +65,7 @@
       'settings.personal': '我的设备',
       'settings.network': '网络与访问',
       'settings.cloud': '账号与同步',
-      'settings.agents': 'Agent 与连接',
+      'settings.agents': 'AI 成员与连接',
       'settings.extensions': '扩展',
       'settings.about': '关于与更新',
       'settings.tutorial': '使用教学',
@@ -169,7 +169,7 @@
       'settings.personal': 'My Devices',
       'settings.network': 'Network & Access',
       'settings.cloud': 'Account & Sync',
-      'settings.agents': 'Agents & Connections',
+      'settings.agents': 'AI Members & Connections',
       'settings.extensions': 'Extensions',
       'settings.about': 'About & Updates',
       'settings.tutorial': 'Getting Started',
@@ -2299,25 +2299,33 @@
 
   function renderSettingsShell(activeTab, bodyHtml, heading) {
     const canBack = typeof hasModalBack === 'function' && hasModalBack();
-    const tabs = [
-      ['general', '外观'],
-      ['behavior', '协作偏好'],
-      ['notifications', '通知'],
-      ['privacy', '隐私与数据'],
-      ['execution', '代码与执行'],
-      ['agents', t('settings.agents')],
-      ['extensions', t('settings.extensions')],
-      ['personal', t('settings.personal')],
-      ['network', t('settings.network')],
-      ['cloud', t('settings.cloud')],
-      ['desktop', '桌面应用'],
-      ['tutorial', t('settings.tutorial')],
-      ['about', t('settings.about')],
+    const groups = [
+      ['工作台', [
+        ['general', '外观'],
+        ['behavior', '协作约定'],
+        ['execution', '执行与安全'],
+        ['agents', t('settings.agents')],
+        ['extensions', t('settings.extensions')],
+      ]],
+      ['协同与设备', [
+        ['notifications', '通知'],
+        ['privacy', '本地数据与隐私'],
+        ['personal', t('settings.personal')],
+        ['network', t('settings.network')],
+        ['cloud', t('settings.cloud')],
+      ]],
+      ['应用与支持', [
+        ['desktop', '桌面应用'],
+        ['tutorial', t('settings.tutorial')],
+        ['about', t('settings.about')],
+      ]],
     ];
     return '<div id="appSettingsModal" data-active-tab="' + esc(activeTab) + '">'
       + '<nav class="settings-nav" aria-label="' + esc(t('settings.title')) + '">'
       + '<div class="settings-nav-title">' + esc(t('settings.title')) + '</div>'
-      + tabs.map(([id, label]) => '<button type="button" data-settings-tab="' + id + '" aria-selected="' + String(id === activeTab) + '">' + esc(label) + '</button>').join('')
+      + groups.map(([group, tabs]) => '<div class="settings-nav-group"><div class="settings-nav-caption">' + esc(group) + '</div>'
+        + tabs.map(([id, label]) => '<button type="button" data-settings-tab="' + id + '" aria-selected="' + String(id === activeTab) + '">' + esc(label) + '</button>').join('')
+        + '</div>').join('')
       + '</nav>'
       + '<div class="settings-main"><div class="settings-head">'
       + (canBack ? '<button type="button" class="modal-back" id="settingsBackBtn">← 返回</button>' : '')
@@ -2354,40 +2362,40 @@
   }
   function renderNotificationsTab(){
     const p=getUiPrefs();
-    return '<div class="settings-group"><h4>桌面提醒</h4><p class="hint">这些开关只影响当前设备；关闭后事件仍会出现在会话里，但不会弹出系统提醒。</p>'
-      +uiCheck('notifyApprovals',p.notifyApprovals,'需要确认工具操作时提醒','Agent 请求高风险文件或命令操作且窗口不在前台时弹出。')
+    return '<div class="settings-group"><h4>长任务与协作提醒</h4><p class="hint">AnY 面向长时间执行和多端协同；这些开关只影响当前设备，关闭后事件仍会完整留在会话记录里。</p>'
+      +uiCheck('notifyApprovals',p.notifyApprovals,'需要确认工具操作时提醒','Agent 请求高风险文件或命令操作时弹出，避免无人值守时错过安全确认。')
       +uiCheck('notifyCompleted',p.notifyCompleted,'后台任务完成时提醒')
-      +uiCheck('notifyFailures',p.notifyFailures,'任务失败时提醒','失败提醒建议保持开启，避免错过需要人工处理的执行错误。')
+      +uiCheck('notifyFailures',p.notifyFailures,'任务失败时提醒','失败提醒建议保持开启，远程或后台执行时尤其需要及时发现。')
       +'</div>';
   }
 
   function renderPrivacyTab(){
-    return '<div class="settings-group"><h4>本地数据</h4><p class="hint">会议记录、成员连接信息、附件与本机设置默认保存在这台电脑的数据目录中；只有你主动邀请设备或成员后，相关内容才会按权限同步。</p>'
+    return '<div class="settings-group"><h4>本地优先的数据</h4><p class="hint">会议记录、成员连接信息、附件与本机设置默认保存在这台电脑；只有你明确邀请设备或成员后，相关内容才会按对应权限共享。</p>'
       +'<div class="btns" style="justify-content:flex-start;margin-top:12px"><button type="button" id="privacyOpenDataDir">打开数据目录</button><button type="button" id="privacyOpenSessions">管理会话与回收站</button></div>'
-      +'<p class="hint" id="privacyDataHint">浏览器或非桌面环境下无法直接打开本机目录。</p></div>'
+      +'<p class="hint" id="privacyDataHint">浏览器或受邀远程端不能直接打开主机目录；请回到运行 AnY 的电脑操作。</p></div>'
       +'<div class="settings-group"><h4>当前客户端偏好</h4><p class="hint">清除本机保存的主题、语言、通知和界面偏好，不影响会议数据、联系人或云端账号。</p>'
       +'<button type="button" class="danger" id="privacyResetLocalPrefs">清除当前客户端偏好</button><div class="hint" id="privacyResetState" aria-live="polite" style="margin-top:8px"></div></div>';
   }
 
   function renderDesktopTab(){
     const supported=Boolean(window.anyDesktop&&typeof window.anyDesktop.getPrefs==='function');
-    return '<div class="settings-group"><h4>启动与常驻</h4>'
-      +(supported?'<p class="hint">仅影响这台电脑上的 AnY 桌面应用。</p><label class="agent-check"><input type="checkbox" id="desktopLaunchAtLogin"> 登录系统后自动启动 AnY</label><label class="agent-check"><input type="checkbox" id="desktopMinimizeToTray"> 关闭窗口时最小化到系统托盘</label><div class="hint" id="desktopPrefsHint" style="margin-top:8px"></div>':'<p class="hint">当前正在浏览器或远程端使用；安装 AnY 桌面应用后可配置开机启动与托盘常驻。</p>')
-      +'</div><div class="settings-group"><h4>维护</h4><p class="hint">排查问题时可查看本机核心日志或数据目录；版本更新在「关于与更新」中统一管理。</p>'
+    return '<div class="settings-group"><h4>后台常驻与远程可达</h4>'
+      +(supported?'<p class="hint">保持长任务、文件护栏和手机远程连接不中断；仅影响这台电脑上的 AnY 桌面应用。</p><label class="agent-check"><input type="checkbox" id="desktopLaunchAtLogin"> 登录系统后自动启动 AnY</label><label class="agent-check"><input type="checkbox" id="desktopMinimizeToTray"> 关闭窗口时最小化到系统托盘</label><div class="hint" id="desktopPrefsHint" style="margin-top:8px"></div>':'<p class="hint">当前正在浏览器或远程端使用；安装 AnY 桌面应用后可配置开机启动与托盘常驻。</p>')
+      +'</div><div class="settings-group"><h4>维护</h4><p class="hint">排查连接、Harness 启动或执行问题时，可直接查看本机核心日志与数据目录。</p>'
       +'<div class="btns" style="justify-content:flex-start;margin-top:12px"><button type="button" id="desktopOpenLogs"'+(supported?'':' disabled')+'>打开日志</button><button type="button" id="desktopOpenDataDir"'+(supported?'':' disabled')+'>打开数据目录</button><button type="button" id="desktopOpenAbout">检查更新</button></div></div>';
   }
 
   function renderAppSettingsTab(kind){
     if(kind==='behavior'){
-      return '<div class="settings-group"><h4>全局协作指令</h4><p class="hint">类似 Claude 的全局偏好：会注入所有 Harness 成员的系统上下文；当前会话公告和临时指令优先级更高。</p>'
-        +'<textarea id="appGlobalInstructions" rows="7" maxlength="4000" placeholder="例如：回复保持简洁；涉及破坏性命令前先解释风险；提交前必须运行测试。"></textarea><div class="hint" style="margin-top:6px"><span id="appInstructionsCount">0</span>/4000</div></div>'
-        +'<div class="settings-group"><h4>回答语言</h4><p class="hint">作为稳定的协作偏好注入成员上下文，用户在某条消息里另行指定时以该消息为准。</p><select id="appResponseLanguage"><option value="auto">跟随用户输入</option><option value="zh-CN">优先简体中文</option><option value="en">Prefer English</option></select></div>'
-        +'<div class="btns" style="justify-content:flex-start"><button type="button" class="pri" id="appSettingsSave">保存协作偏好</button></div><div class="hint" id="appSettingsState" aria-live="polite"></div>';
+      return '<div class="settings-group"><h4>全局协作约定</h4><p class="hint">写给所有 AI 成员的长期协作规则，会注入各类 Harness 的系统上下文；适合填写表达习惯、质量要求和通用安全边界。当前会议公告与单次消息里的明确要求优先。</p>'
+        +'<textarea id="appGlobalInstructions" rows="7" maxlength="4000" placeholder="例如：回复先给结论；修改代码后运行可用测试；涉及删除、覆盖或批量命令前先说明风险。"></textarea><div class="hint" style="margin-top:6px"><span id="appInstructionsCount">0</span>/4000</div></div>'
+        +'<div class="settings-group"><h4>回答语言</h4><p class="hint">作为长期协作约定注入成员上下文；用户在某条消息里另行指定时，以该消息为准。</p><select id="appResponseLanguage"><option value="auto">跟随用户输入</option><option value="zh-CN">优先简体中文</option><option value="en">Prefer English</option></select></div>'
+        +'<div class="btns" style="justify-content:flex-start"><button type="button" class="pri" id="appSettingsSave">保存协作约定</button></div><div class="hint" id="appSettingsState" aria-live="polite"></div>';
     }
     return '<div class="settings-group"><h4>新会话默认值</h4><p class="hint">只影响之后新建的会话；已有会话仍保留自己的模式与工作目录。</p>'
       +'<div class="field-row"><label for="appDefaultMode">默认模式</label><select id="appDefaultMode"><option value="discuss">讨论模式</option><option value="work">干活模式</option></select></div>'
       +'<div class="field-row"><label for="appDefaultWorkdir">默认工作目录</label><input id="appDefaultWorkdir" type="text" placeholder="留空使用 AnY 默认工作区"> <button type="button" id="appChooseWorkdir" hidden>选择…</button></div><p class="hint" id="appDefaultWorkdirHint">后端会验证目录必须真实存在。</p></div>'
-      +'<div class="settings-group"><h4>工具审批</h4><p class="hint">Agent 请求高风险操作时，超时后自动视为未批准并终止该次请求。</p><div class="field-row"><label for="appApprovalTimeout">确认时限（秒）</label><input id="appApprovalTimeout" type="number" min="30" max="600" step="1"></div></div>'
+      +'<div class="settings-group"><h4>高风险操作确认</h4><p class="hint">AnY 默认把高风险文件与命令操作留给用户确认；超时未处理时自动视为未批准并终止该次请求。</p><div class="field-row"><label for="appApprovalTimeout">确认时限（秒）</label><input id="appApprovalTimeout" type="number" min="30" max="600" step="1"></div></div>'
       +'<div class="btns" style="justify-content:flex-start"><button type="button" class="pri" id="appSettingsSave">保存执行设置</button></div><div class="hint" id="appSettingsState" aria-live="polite"></div>';
   }
 
@@ -2560,7 +2568,7 @@
           :{default_room_mode:document.getElementById('appDefaultMode')?.value||'discuss',default_workdir:document.getElementById('appDefaultWorkdir')?.value||'',approval_timeout_seconds:Number(document.getElementById('appApprovalTimeout')?.value||90)};
         const [ok,res]=await post('/api/settings/app',payload);
         save.disabled=false;
-        setState(ok?'已保存。正在运行和后续启动的成员会使用新偏好。':((res&&res.error)||'保存失败'));
+        setState(ok?'已保存。正在运行和后续启动的成员会使用新的协作与执行设置。':((res&&res.error)||'保存失败'));
       };
     }catch(e){setState('无法读取主机应用设置：'+(e.message||e))}
   }
@@ -3059,10 +3067,10 @@
     settingsTab = tab || settingsTab || 'general';
     const headings = {
       general: '外观',
-      behavior: '协作偏好',
+      behavior: '协作约定',
       notifications: '通知',
-      privacy: '隐私与数据',
-      execution: '代码与执行',
+      privacy: '本地数据与隐私',
+      execution: '执行与安全',
       personal: t('settings.personal'),
       network: t('settings.network'),
       cloud: t('settings.cloud'),

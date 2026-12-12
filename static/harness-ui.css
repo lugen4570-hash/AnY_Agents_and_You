@@ -885,6 +885,18 @@ footer {
   padding: 4px 10px 12px;
   color: var(--fg);
 }
+.settings-nav-group + .settings-nav-group {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid color-mix(in srgb, var(--line) 72%, transparent);
+}
+.settings-nav-caption {
+  padding: 0 10px 5px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: .04em;
+  color: var(--faint);
+}
 .settings-nav button {
   display: flex;
   align-items: center;

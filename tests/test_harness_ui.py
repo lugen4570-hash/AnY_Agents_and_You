@@ -437,10 +437,10 @@ assert.match(harnessSrc, /activeModelId|data-pop-refresh/);  // 直接显示具�
 assert.match(harnessSrc, /function updateSlashMenu\(\)/);
 assert.doesNotMatch(harnessSrc, /async function updateSlashMenu\(\)/);
 assert.match(harnessSrc, /function prewarmRoomTools\(\)/);
-assert.match(harnessSrc, /\['behavior', '协作偏好'\]/);
+assert.match(harnessSrc, /\['behavior', '协作约定'\]/);
 assert.match(harnessSrc, /\['notifications', '通知'\]/);
-assert.match(harnessSrc, /\['privacy', '隐私与数据'\]/);
-assert.match(harnessSrc, /\['execution', '代码与执行'\]/);
+assert.match(harnessSrc, /\['privacy', '本地数据与隐私'\]/);
+assert.match(harnessSrc, /\['execution', '执行与安全'\]/);
 assert.match(harnessSrc, /\['desktop', '桌面应用'\]/);
 assert.match(harnessSrc, /function renderAppSettingsTab\(/);
 assert.match(harnessSrc, /function bindNotificationSettings\(/);
