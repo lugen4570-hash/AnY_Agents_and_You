@@ -358,7 +358,8 @@ class ContextUsageExtractionTests(unittest.TestCase):
             self.assertIn('12%', terminal._format_ctx_line({'used': 0, 'window': 0, 'ratio': 0.12142})[0])
             self.assertIn('18k tokens', terminal._format_ctx_line({'used': 18094, 'window': 0})[0])
             self.assertIsNone(terminal._format_ctx_line({}))
-            # /model completion should have refresh and no generic placeholder descriptions
+            # /model uses the interactive picker (member -> model -> effort) instead of
+            # inline completions: the completion menu swallowed Enter and blocked the picker.
             fake_app = object.__new__(terminal.AnYTerminal)
             fake_app.state = {
                 'participants': ['cursor'],
@@ -370,10 +371,14 @@ class ContextUsageExtractionTests(unittest.TestCase):
                     }},
                 },
             }
-            opts_m, _ = fake_app.argument_values('model', ['cursor', ''], 1, {'cursor': 'Cursor'})
-            self.assertIn('refresh', opts_m)
-            self.assertNotIn('default', opts_m)
-            self.assertFalse(any('由 Agent 决定' in v or '跟随接入' in v for v in opts_m.values()))
+            for index in range(3):
+                opts_m, _ = fake_app.argument_values('model', ['cursor', ''], index, {'cursor': 'Cursor'})
+                self.assertEqual(opts_m, {})
+            picker = terminal.ModelPicker('cursor', [('cursor', 'Cursor', 'gpt-5.4')],
+                                          {'cursor': fake_app.state['ais']['cursor']['model']})
+            self.assertEqual(picker.step, 'model')
+            cur_model, cur_effort = terminal.ModelPicker.current_of(fake_app.state['ais']['cursor']['model'])
+            self.assertEqual((cur_model, cur_effort), ('', ''))
 
         # 6) Desktop frontend ctxTitle + syncHeaderRosterPills handle all 3 ctx forms
         if shutil.which('node'):
