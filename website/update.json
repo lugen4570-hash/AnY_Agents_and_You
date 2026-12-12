@@ -1,28 +1,28 @@
 {
   "app": "AnY",
-  "version": "2.8.72",
-  "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-Setup-2.8.72.exe",
-  "sha256": "14d92c31521267b84aecce172c8c675515cdd2e2a295cad9d3a16cbb90cc2e80",
-  "size": 157638212,
-  "notes": "消息与论道中的 LaTeX 数学公式（\\[...\\]、$...$、\\(...\\)）排版为专业数学样式，金额与代码保持原文；侧边栏品牌标识与导航图标对齐、不再紧贴窗口角落。Windows / macOS / MCP 为 2.8.72，CLI 为 2.8.62。Windows 安装包未签名。",
-  "windows_release": "v2.8.72-unsigned-windows",
-  "companion_version": "2.8.72",
-  "macos_version": "2.8.72",
-  "macos_release": "v2.8.72-macos-electron",
+  "version": "2.8.73",
+  "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-Setup-2.8.73.exe",
+  "sha256": "bf2e7b90aa040652ccb9ebe644809300441ab763c0e851a7d3408c802b6e8f9d",
+  "size": 157647254,
+  "notes": "按步撤回护栏加固（保护原本被忽略的路径与未核验的历史新增）、本地数据导出与凭据脱敏保护、任务撤权执行与发送重试去重（CLI 支持 --request-id 与安全重试）。Windows / macOS / MCP 为 2.8.73，CLI 为 2.8.63。Windows 安装包未签名。",
+  "windows_release": "v2.8.73-unsigned-windows",
+  "companion_version": "2.8.73",
+  "macos_version": "2.8.73",
+  "macos_release": "v2.8.73-macos-electron",
   "runtime_abi": 1,
   "portable": {
-    "version": "2.8.72",
-    "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-Portable-2.8.72.exe",
-    "sha256": "e374fb36c9c26cba91b9e7208ec789175e5c866255852b29c7173687e982642e",
-    "size": 16095007
+    "version": "2.8.73",
+    "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-Portable-2.8.73.exe",
+    "sha256": "92bae3a816b12dc88077c442d9a2d37707d05752a884b83af269250c5303e162",
+    "size": 16100352
   },
   "bundle": {
-    "version": "2.8.72",
+    "version": "2.8.73",
     "api_revision": 3,
     "runtime_abi": 1,
-    "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-App-2.8.72.zip",
-    "sha256": "632f3f481de53a656c8faf28982afe2b4b5b8abf0d16578096b303142d47e996",
-    "size": 1522693,
-    "notes": "消息与论道中的 LaTeX 数学公式排版为专业数学样式，金额与代码保持原文；侧边栏品牌标识与导航图标对齐。"
+    "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-App-2.8.73.zip",
+    "sha256": "3b233c9c808c6e375163d90ebbce7c6b5583d13d125f133fd8bb3d44c5d066c4",
+    "size": 1527670,
+    "notes": "按步撤回护栏加固、本地数据导出保护、任务撤权执行与发送重试去重。"
   }
 }
