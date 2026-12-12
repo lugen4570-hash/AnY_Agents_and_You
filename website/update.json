@@ -1,28 +1,28 @@
 {
   "app": "AnY",
-  "version": "2.8.71",
-  "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-Setup-2.8.71.exe",
-  "sha256": "9509426b6c494bc43f50a141067a3513212a350f8eee629cb77aeef5ad11030b",
-  "size": 156962614,
-  "notes": "新增 AnY 设置的真实控制能力：文件护栏时长、非 Git 目录执行策略、邀请默认有效期与权限、本地数据导出（凭据脱敏）、回收站保留策略和主机设置重置；邀请默认值同步 Web 与 CLI。Windows / macOS / MCP 为 2.8.71，CLI 为 2.8.61。Windows 安装包未签名。",
-  "windows_release": "v2.8.71-unsigned-windows",
-  "companion_version": "2.8.71",
-  "macos_version": "2.8.71",
-  "macos_release": "v2.8.71-macos-electron",
+  "version": "2.8.72",
+  "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-Setup-2.8.72.exe",
+  "sha256": "14d92c31521267b84aecce172c8c675515cdd2e2a295cad9d3a16cbb90cc2e80",
+  "size": 157638212,
+  "notes": "消息与论道中的 LaTeX 数学公式（\\[...\\]、$...$、\\(...\\)）排版为专业数学样式，金额与代码保持原文；侧边栏品牌标识与导航图标对齐、不再紧贴窗口角落。Windows / macOS / MCP 为 2.8.72，CLI 为 2.8.62。Windows 安装包未签名。",
+  "windows_release": "v2.8.72-unsigned-windows",
+  "companion_version": "2.8.72",
+  "macos_version": "2.8.72",
+  "macos_release": "v2.8.72-macos-electron",
   "runtime_abi": 1,
   "portable": {
-    "version": "2.8.71",
-    "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-Portable-2.8.71.exe",
-    "sha256": "31e83daa9c70f598150844d4fd0cc90f49be1a3ef3035dae8fcde6040aeef701",
-    "size": 15751417
+    "version": "2.8.72",
+    "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-Portable-2.8.72.exe",
+    "sha256": "e374fb36c9c26cba91b9e7208ec789175e5c866255852b29c7173687e982642e",
+    "size": 16095007
   },
   "bundle": {
-    "version": "2.8.71",
+    "version": "2.8.72",
     "api_revision": 3,
     "runtime_abi": 1,
-    "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-App-2.8.71.zip",
-    "sha256": "a6855fee471806262dd94dd1c12e3a759074c2bf662eb1d40d3088707a9cadcf",
-    "size": 1176697,
-    "notes": "新增文件护栏时长、非 Git 目录执行策略、邀请默认有效期与权限、本地数据导出（凭据脱敏）、回收站保留策略和主机设置重置；邀请默认值同步 Web 与 CLI。"
+    "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-App-2.8.72.zip",
+    "sha256": "632f3f481de53a656c8faf28982afe2b4b5b8abf0d16578096b303142d47e996",
+    "size": 1522693,
+    "notes": "消息与论道中的 LaTeX 数学公式排版为专业数学样式，金额与代码保持原文；侧边栏品牌标识与导航图标对齐。"
   }
 }
