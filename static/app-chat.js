@@ -22,8 +22,27 @@ function highlightCode(code,lang){
   }
   return out.join('');
 }
+function renderMath(tex,display){
+  if(typeof katex==='undefined'||!katex||typeof katex.renderToString!=='function')return null;
+  try{return katex.renderToString(tex,{displayMode:!!display,throwOnError:true,strict:'ignore'})}
+  catch(e){return null}
+}
+// 展示公式只认行首的 \[…\] 或 $$…$$，避免把正文/行内代码里的写法误判成公式；
+// 渲染失败或 katex 未加载时保留原文，由后续转义按普通文字显示。
+function extractDisplayMath(s,out){
+  return s.replace(/(^|\n)[ \t]{0,3}(?:\\\[([\s\S]+?)\\\]|\$\$([\s\S]+?)\$\$)[ \t]*\r?(?=\n|$)/g,(m,br,a,b)=>{
+    const html=renderMath(((a!=null)?a:b).trim(),true);
+    if(html==null)return m;
+    out.push(html);
+    return br+'\u0002'+(out.length-1)+'\u0002';
+  });
+}
+function renderInlineMath(m,tex,keep){
+  const html=renderMath(tex,false);
+  return html==null?m:keep(html);
+}
 function render(t,md){
-  const parts=t.split('```');let h='';
+  const parts=t.split('```');let h='';const dmath=[];
   parts.forEach((p,i)=>{
     if(i%2){
       const nl=p.indexOf('\n');
@@ -32,15 +51,23 @@ function render(t,md){
       const body=nl>=0?p.slice(nl+1):p;
       h+='<pre'+(lang?' data-lang="'+esc(lang)+'"':'')+'>'+(lang?'<span class="code-lang">'+esc(lang)+'</span>':'')+'<code>'+highlightCode(body,lang)+'</code></pre>';
     }
-    else h+=md?mdBlock(p):esc(p);
+    else h+=md?mdBlock(extractDisplayMath(p,dmath)):esc(p);
   });
-  return h;
+  return dmath.length?h.replace(/\u0002(\d+)\u0002/g,(_,n)=>dmath[+n]||''):h;
 }
 // 简易 markdown：先转义再套标签，只出现下面写死的几种标签；链接只认 http(s)
 function mdInline(s){
   const hold=[];
   const keep=h=>{hold.push(h);return '\u0000'+(hold.length-1)+'\u0000'};
   s=s.replace(/`([^`\n]+)`/g,(_,c)=>keep('<code>'+esc(c)+'</code>'));
+  // 行内公式紧跟在行内代码之后提取，代码 span 里的写法保持字面；
+  // $…$ 套用 pandoc 式严格规则（首尾非空白、收尾 $ 后不接数字），降低金额误判。
+  s=s.replace(/\\\((.+?)\\\)/g,(m,tex)=>renderInlineMath(m,tex,keep));
+  s=s.replace(/(^|.)\$([^\s$](?:[^$\n]*[^\s$])?)\$(?!\d)/g,(m,pre,tex)=>{
+    if(pre==='\\'||pre==='$')return m;
+    const html=renderMath(tex,false);
+    return html==null?m:pre+keep(html);
+  });
   s=s.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g,(_,tx,u)=>keep('<a href="'+esc(u)+'" target="_blank" rel="noopener">'+esc(tx)+'</a>'));
   s=s.replace(/(^|[^"\w\u0000])(https?:\/\/[^\s<>\u0000]+?)([.,;:!?)）。，；：！？]*(?:\s|$))/g,(_,a,u,z)=>a+keep('<a href="'+esc(u)+'" target="_blank" rel="noopener">'+esc(u)+'</a>')+z);
   s=esc(s);
@@ -58,6 +85,7 @@ function mdBlock(t){
   while(i<L.length){
     const l=L[i];let m;
     if(!l.trim()){flush();i++;continue}
+    if(/^\u0002\d+\u0002$/.test(l)){flush();h+=l;i++;continue}
     if(m=l.match(/^(#{1,6})\s+(.*)$/)){flush();const n=Math.min(m[1].length+2,6);h+='<h'+n+'>'+mdInline(m[2])+'</h'+n+'>';i++;continue}
     if(/^\s*([-*_])(\s*\1){2,}\s*$/.test(l)){flush();h+='<hr>';i++;continue}
     if(/^\s*>/.test(l)){flush();const q=[];while(i<L.length&&/^\s*>/.test(L[i])){q.push(L[i].replace(/^\s*>\s?/,''));i++}h+='<blockquote>'+mdBlock(q.join('\n'))+'</blockquote>';continue}

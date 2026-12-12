@@ -2981,7 +2981,7 @@ html.any-desktop-electron {
     min-height: 40px;
     box-sizing: border-box;
     margin: 0 0 8px;
-    padding: 6px 4px;
+    padding: 9px 10px 3px;
     gap: 8px;
   }
   #rooms .brand-lockup {

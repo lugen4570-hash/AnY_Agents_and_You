@@ -23,6 +23,8 @@ USER_ONLY_MSG = "这个接口只给网页上的用户用；外部程序请用 /a
 STATIC = os.path.join(HERE, "static")
 INDEX = os.environ.get("ROUNDTABLE_INDEX") or os.path.join(HERE, "index.html")   # 页面；开发时可以指到别的文件
 ROOM_PATH = re.compile(r"^/api/r/([^/]+)/([a-z/]+)$")
+# Windows 上 mimetypes 读注册表，字体类型经常拿不准，给打包内用到的格式写死
+STATIC_MIME_OVERRIDES = {".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf"}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -386,9 +388,11 @@ class Handler(BaseHTTPRequestHandler):
             if self._is_local_owner():
                 return self._owner_page(RT_TOKEN, {"Set-Cookie": "rt_owner=" + RT_TOKEN + "; HttpOnly; SameSite=Strict; Path=/"})
             return self._static("join.html", "text/html; charset=utf-8")
-        if path.startswith("/static/") and re.match(r"^/static/[\w.\-]+$", path):
+        if path.startswith("/static/") and re.match(r"^/static/[\w.\-/]+$", path):
             name = path[len("/static/"):]
-            return self._static(name, mimetypes.guess_type(name)[0] or "application/octet-stream")
+            if all(part not in ("", ".", "..") for part in name.split("/")):
+                ctype = STATIC_MIME_OVERRIDES.get(os.path.splitext(name)[1].lower()) or mimetypes.guess_type(name)[0] or "application/octet-stream"
+                return self._static(name, ctype)
         if path.startswith("/files/"):
             if not self._from_browser() and not self._owner_cookie() and not self._device_cookie():
                 return self._json(403, {"error": USER_ONLY_MSG})
@@ -1815,10 +1819,14 @@ class ExclusiveServer(ThreadingHTTPServer):
         with open(INDEX, "rb") as f:
             self.ui_index = f.read()
         self.ui_assets = {}
-        for name in os.listdir(STATIC):
-            if name.endswith((".js", ".css", ".html")):
-                with open(os.path.join(STATIC, name), "rb") as f:
-                    self.ui_assets[name] = f.read()
+        for root, _dirs, files in os.walk(STATIC):
+            for name in files:
+                if not name.endswith((".js", ".css", ".html")):
+                    continue
+                full = os.path.join(root, name)
+                rel = os.path.relpath(full, STATIC).replace(os.sep, "/")
+                with open(full, "rb") as f:
+                    self.ui_assets[rel] = f.read()
         super().__init__(*args, **kwargs)
 
     def server_bind(self):

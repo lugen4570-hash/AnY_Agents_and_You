@@ -1366,11 +1366,12 @@ async function load(failCount) {
         self.assertNotIn('<style', html.lower(), 'index.html must not keep inline <style>')
         self.assertIn('<meta name="rt-token" content="__RT_TOKEN__">', html)
         styles = re.findall(r'<link[^>]+rel="stylesheet"[^>]+href="([^"]+)"', html)
-        expected_styles = ['/static/app.css', '/static/workspace.css', '/static/studio.css', '/static/harness-ui.css', '/static/guide-center.css']
+        expected_styles = ['/static/app.css', '/static/workspace.css', '/static/studio.css', '/static/harness-ui.css', '/static/guide-center.css', '/static/vendor/katex/katex.min.css']
         self.assertEqual(styles, expected_styles)
         for href in styles:
             name = href.removeprefix('/static/')
-            self.assertRegex(name, r'^[\w.\-]+$')
+            self.assertRegex(name, r'^[\w.\-/]+$')
+            self.assertNotIn('..', name.split('/'), href)
             self.assertTrue((root / 'static' / name).is_file(), href)
         scripts = re.findall(r'<script([^>]*)>([\s\S]*?)</script>', html)
         expected_scripts = [
@@ -1381,6 +1382,7 @@ async function load(failCount) {
             '/static/model-settings.js',
             '/static/agent-settings.js',
             '/static/execution-settings.js',
+            '/static/vendor/katex/katex.min.js',
             '/static/app-core.js',
             '/static/app-chat.js',
             '/static/app-viewer.js',
@@ -1398,7 +1400,8 @@ async function load(failCount) {
             self.assertIsNotNone(src_match, attrs)
             src = src_match.group(1)
             name = src.removeprefix('/static/')
-            self.assertRegex(name, r'^[\w.\-]+$')
+            self.assertRegex(name, r'^[\w.\-/]+$')
+            self.assertNotIn('..', name.split('/'), src)
             self.assertTrue((root / 'static' / name).is_file(), src)
             found_srcs.append(src)
         self.assertEqual(found_srcs, expected_scripts)

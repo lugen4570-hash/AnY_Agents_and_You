@@ -210,8 +210,13 @@ async function serve(request) {
   if (/^\/renderer\/[\w.-]+$/.test(route) && !route.endsWith('.html')) {
     return fileResponse(path.join(renderer, path.basename(route)));
   }
-  if (/^\/static\/[\w.-]+$/.test(route) && !route.endsWith('.html') && route !== '/static/member-connector.zip') {
-    return fileResponse(path.join(activeAssets(), 'static', path.basename(route)));
+  if (/^\/static\/[\w.\-/]+$/.test(route) && !route.endsWith('.html') && route !== '/static/member-connector.zip') {
+    const rel = route.slice('/static/'.length);
+    const parts = rel.split('/');
+    if (parts.every(part => part && part !== '.' && part !== '..')) {
+      return fileResponse(path.join(activeAssets(), 'static', ...parts));
+    }
+    return new Response(null, { status: 404 });
   }
   if (!(route.startsWith('/api/') || route.startsWith('/files/') || route === '/static/member-connector.zip')) {
     return new Response(null, { status: 404 });
