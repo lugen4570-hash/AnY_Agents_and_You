@@ -1,28 +1,28 @@
 {
   "app": "AnY",
-  "version": "2.8.73",
-  "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-Setup-2.8.73.exe",
-  "sha256": "bf2e7b90aa040652ccb9ebe644809300441ab763c0e851a7d3408c802b6e8f9d",
-  "size": 157647254,
-  "notes": "按步撤回护栏加固（保护原本被忽略的路径与未核验的历史新增）、本地数据导出与凭据脱敏保护、任务撤权执行与发送重试去重（CLI 支持 --request-id 与安全重试）。Windows / macOS / MCP 为 2.8.73，CLI 为 2.8.63。Windows 安装包未签名。",
-  "windows_release": "v2.8.73-unsigned-windows",
-  "companion_version": "2.8.73",
-  "macos_version": "2.8.73",
-  "macos_release": "v2.8.73-macos-electron",
+  "version": "2.8.74",
+  "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-Setup-2.8.74.exe",
+  "sha256": "48a25ecebf79747fa2d1f0c9a2755afe23fd0a59182a9ecd881fb5eb46640c8f",
+  "size": 157653132,
+  "notes": "CLI /model 改为交互式选择器：方向键选择成员、模型与思考强度，当前值高亮标记，Esc 逐级返回，完整参数写法不变；会议规则明确引用或评价他人发言时写名字不加 @，避免无意唤醒对方空耗额度。Windows / macOS / MCP 为 2.8.74，CLI 为 2.8.64。Windows 安装包未签名。",
+  "windows_release": "v2.8.74-unsigned-windows",
+  "companion_version": "2.8.74",
+  "macos_version": "2.8.74",
+  "macos_release": "v2.8.74-macos-electron",
   "runtime_abi": 1,
   "portable": {
-    "version": "2.8.73",
-    "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-Portable-2.8.73.exe",
-    "sha256": "92bae3a816b12dc88077c442d9a2d37707d05752a884b83af269250c5303e162",
-    "size": 16100352
+    "version": "2.8.74",
+    "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-Portable-2.8.74.exe",
+    "sha256": "2019047f791b0cdf194a3972eab5d59d5ac2683a588beca045bec19081d9e038",
+    "size": 16103544
   },
   "bundle": {
-    "version": "2.8.73",
+    "version": "2.8.74",
     "api_revision": 3,
     "runtime_abi": 1,
-    "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-App-2.8.73.zip",
-    "sha256": "3b233c9c808c6e375163d90ebbce7c6b5583d13d125f133fd8bb3d44c5d066c4",
-    "size": 1527670,
-    "notes": "按步撤回护栏加固、本地数据导出保护、任务撤权执行与发送重试去重。"
+    "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-App-2.8.74.zip",
+    "sha256": "ab77557af0811921399819878e3c31dc486f5fb0fb0d863bcf178ba74fb415ac",
+    "size": 1532092,
+    "notes": "CLI /model 交互式选择器；会议规则明确引用他人发言不加 @，避免误唤醒。"
   }
 }
