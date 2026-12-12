@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
 """几场会议同时跑：各跑各的、互不挡；会议列表的状态；外部发言按会议号；HTTP 接口带会议号。"""
-import json, os, sys, tempfile, threading, time, unittest, urllib.error, urllib.request
+import io, json, os, sys, tempfile, threading, time, unittest, urllib.error, urllib.request, zipfile
 from unittest.mock import patch
 from urllib.parse import quote
 
 os.environ["ROUNDTABLE_LOG_DIR"] = tempfile.mkdtemp(prefix="rt_multi_")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from bridge import room as R, web, common, access, registry
+from bridge import room as R, web, common, access, registry, app_settings
 
 WD = tempfile.mkdtemp(prefix="rt_multi_wd_")
 gate = {}      # 会议号 -> Event：放行它的 AI
@@ -97,6 +97,62 @@ class MultiRoom(unittest.TestCase):
         self.assertEqual(payload["cleanup"], [{"room": "需要手动清理", "ai": "antigravity",
                                                "session": "agy-session-1234", "status": "manual",
                                                "message": "agy 端需要手动清理"}])
+
+
+    def test_invite_api_uses_host_defaults(self):
+        app_settings.save({"invite_expiry_days": 3, "invite_default_post": False, "invite_default_trigger": True})
+        try:
+            room = R.rooms.create("邀请默认值", "", WD, participants=[])
+            status, payload = call("POST", "/api/invites", {"room": room.id, "label": "默认"})
+            self.assertEqual(status, 200, payload)
+            self.assertEqual(payload["invite"]["permissions"]["read"], True)
+            self.assertEqual(payload["invite"]["permissions"]["post"], False)
+            self.assertEqual(payload["invite"]["permissions"]["trigger"], True)
+            self.assertLessEqual(payload["expires"] - time.time(), 3 * 86400 + 2)
+            self.assertGreater(payload["expires"] - time.time(), 2 * 86400)
+        finally:
+            app_settings.reset()
+
+    def test_trash_retention_policy_purges_expired_entries(self):
+        room = R.rooms.create("到期回收", "", WD, participants=[])
+        ok, msg = R.trash_meeting(room.id, cleanup=[])
+        self.assertTrue(ok, msg)
+        trash_dir = os.path.join(common.TRASH_DIR, room.id)
+        meta_path = os.path.join(trash_dir, "meeting.json")
+        meta = common.read_json(meta_path)
+        meta["trashed_at"] = time.time() - 2 * 86400
+        common.write_json(meta_path, meta)
+        app_settings.save({"trash_retention_days": 1})
+        try:
+            status, payload = call("GET", "/api/trash")
+            self.assertEqual(status, 200, payload)
+            self.assertFalse(os.path.exists(trash_dir))
+            self.assertNotIn(room.id, [row["id"] for row in payload["trash"]])
+        finally:
+            app_settings.reset()
+
+
+    def test_data_export_endpoint_and_settings_reset_are_owner_only(self):
+        self.assertEqual(call("POST", "/api/data/export", {}, auth=False)[0], 403)
+        app_settings.save({"invite_expiry_days": 3, "trash_retention_days": 9})
+        try:
+            req = urllib.request.Request("http://127.0.0.1:%d/api/data/export" % PORT, method="POST",
+                                         data=b"{}", headers={"Content-Type": "application/json", "X-RT-Token": web.RT_TOKEN})
+            with urllib.request.urlopen(req) as response:
+                self.assertEqual(response.status, 200)
+                self.assertEqual(response.headers.get_content_type(), "application/zip")
+                payload = response.read()
+            with zipfile.ZipFile(io.BytesIO(payload)) as zf:
+                names = set(zf.namelist())
+                self.assertIn("manifest.json", names)
+                self.assertIn("config/app_settings.json", names)
+                self.assertNotIn("config/contact_keys.json", names)
+            status, payload = call("POST", "/api/settings/app/reset", {})
+            self.assertEqual(status, 200, payload)
+            self.assertEqual(payload["settings"]["invite_expiry_days"], 7)
+            self.assertEqual(app_settings.load()["trash_retention_days"], 0)
+        finally:
+            app_settings.reset()
 
     def test_rooms_run_in_parallel(self):
         a = R.rooms.create("甲", "", WD)

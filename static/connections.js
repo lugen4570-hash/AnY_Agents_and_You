@@ -782,7 +782,7 @@ async function startConnectionWizard(id, type) {
     id: id || '', token: '', base: connectionBrowserOrigin(),
     localChoice: directCustomLocal ? '__custom__' : '',
     directCustomLocal,
-    form: {}, status: null, busy: false, permissions: connectionDefaultPermissions()};
+    form: {}, status: null, busy: false, inviteExpiryDays: 7, permissions: connectionDefaultPermissions()};
   connectionWizard = w;
   w.controller = new AbortController();
   const canBack = typeof hasModalBack === 'function' && hasModalBack();
@@ -1073,6 +1073,7 @@ function renderConnectionSetup(w) {
       + '<label>会话<select id="connGuestRoom">' + ROOMS.filter(r => !r.archived).map(r => '<option value="' + esc(r.id) + '"' + (w.target === r.id ? ' selected' : '') + '>' + esc(r.title) + '</option>').join('') + '<option value="__new__"' + (w.target === '__new__' ? ' selected' : '') + '>＋ 新建会话</option></select></label>'
       + '<div id="connGuestNew"' + (w.target === '__new__' ? '' : ' hidden') + '><label>新会话标题<input id="connGuestTitle" maxlength="60" placeholder="例如：与朋友协作"></label></div>'
       + '<h4>此会话内的权限</h4><div id="connPermissions" class="perm-grid">' + renderPermissionChoices(w) + '</div>'
+      + '<label>邀请有效期（天）<input id="connGuestDays" type="number" min="1" max="30" step="1" value="' + esc(w.inviteExpiryDays || 7) + '"></label><p class="hint">默认值来自设置里的「协作约定」，可在这里针对本次邀请调整。</p>'
       + '<details class="connection-advanced"><summary>邀请地址（对方能打开的地址）</summary><label>接入地址<input id="connBase" value="' + esc(w.base) + '"></label><p class="hint" id="connBaseHint"></p></details>'
       + '<button id="connGuestGenerate" class="pri">生成邀请</button><div id="connGuestResult"></div>'
       + '<h4>邀请与游客</h4><div id="connInviteList">正在读取…</div>';
@@ -1386,6 +1387,11 @@ async function renderGuestSetup(w) {
     showHint();
     baseInput.oninput = () => { w.base = baseInput.value.trim().replace(/\/+$/, ''); showHint(); };
   }
+  mbox.querySelectorAll('[data-connection-permission]').forEach(box => {
+    box.onchange = () => { w.guestPermsTouched = true; };
+  });
+  const daysInput = document.getElementById('connGuestDays');
+  if (daysInput) daysInput.oninput = () => { w.inviteExpiryDays = daysInput.value; };
   const generate = document.getElementById('connGuestGenerate');
   if (generate) generate.onclick = () => generateGuestInvite(w);
   if (w.inviteUrl) renderGuestInviteResult(w);
@@ -1397,6 +1403,19 @@ async function loadGuestInvites(w) {
     const [ok, data] = await connectionGet('/api/invites');
     if (!ok) throw Error(data.error || '读取邀请失败');
     w.invites = data.invites || [];
+    const defaults = data.defaults || null;
+    if (defaults && !w.inviteDefaultsLoaded) {
+      w.inviteDefaultsLoaded = true;
+      w.inviteExpiryDays = defaults.expires_days || w.inviteExpiryDays || 7;
+      const daysInput = document.getElementById('connGuestDays');
+      if (daysInput && !daysInput.matches(':focus')) daysInput.value = w.inviteExpiryDays;
+      if (!w.guestPermsTouched && defaults.permissions) {
+        w.permissions = {...w.permissions, read:true, post:defaults.permissions.post !== false, trigger:defaults.permissions.trigger === true};
+        mbox.querySelectorAll('[data-connection-permission]').forEach(box => {
+          if (box.dataset.connectionPermission in w.permissions) box.checked = !!w.permissions[box.dataset.connectionPermission];
+        });
+      }
+    }
     renderGuestInviteList(w);
   } catch (error) {
     const box = document.getElementById('connInviteList');
@@ -1451,8 +1470,10 @@ async function generateGuestInvite(w) {
       w.target = created.id;
       await pollRooms();
     }
+    const days = Number(document.getElementById('connGuestDays')?.value || w.inviteExpiryDays || 7);
+    if (!Number.isInteger(days) || days < 1 || days > 30) throw Error('邀请有效期必须是 1 到 30 天的整数');
     const [ok, data] = await post('/api/invites', {
-      room: w.target, permissions: w.permissions, label: '游客邀请', expires_days: 7, base: w.base
+      room: w.target, permissions: w.permissions, label: '游客邀请', expires_days: days, base: w.base
     });
     if (!ok) throw Error(data.error || '邀请生成失败');
     w.inviteUrl = data.url || connectionGuestUrl(w.base, data.token);

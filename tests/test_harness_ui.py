@@ -59,6 +59,21 @@ class HarnessUiTests(unittest.TestCase):
             self.assertIn(marker, composer_box, f'{marker} must live inside the composer box')
         self.assertNotIn('data-inline-tools', (ROOT / 'static' / 'harness-ui.js').read_text(encoding='utf-8'))
 
+
+    def test_any_specific_settings_controls_are_present(self):
+        harness = (ROOT / 'static' / 'harness-ui.js').read_text(encoding='utf-8')
+        for marker in (
+            'id="appGuardIdleMinutes"', 'id="appClaimDefaultMinutes"', 'id="appClaimMaxMinutes"',
+            'id="appNonGitPolicy"', 'id="appInviteExpiryDays"', 'id="appInviteDefaultPost"',
+            'id="appInviteDefaultTrigger"', 'id="privacyExportData"', 'id="privacyTrashDays"',
+            'id="privacyResetHostSettings"', 'file_guard_auto_idle_minutes', 'non_git_work_policy',
+            'trash_retention_days',
+        ):
+            self.assertIn(marker, harness)
+        connections = (ROOT / 'static' / 'connections.js').read_text(encoding='utf-8')
+        self.assertIn('id="connGuestDays"', connections)
+        self.assertIn('data.defaults', connections)
+
     def test_slash_commands_render_before_tools_and_escape_cancels_refresh(self):
         self.run_node(r'''
 const fs=require('fs'), vm=require('vm'), assert=require('assert/strict');

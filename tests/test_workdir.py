@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest import mock
 os.environ["ROUNDTABLE_LOG_DIR"] = tempfile.mkdtemp(prefix="rt_wd_")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from bridge import room as R, agents, common, workspace as ws
+from bridge import room as R, agents, app_settings, common, workspace as ws
 ROOM = None   # 这个测试文件当前在用的会议
 
 
@@ -72,6 +72,21 @@ class T(unittest.TestCase):
         self.assertEqual([c[1] for c in calls], ["work", "work"])
         warns = [m for m in ROOM.messages if "不是 git 仓库" in m["text"]]
         self.assertEqual(len(warns), 1)
+
+
+    def test_non_git_work_policy_can_block_execution(self):
+        app_settings.save({"non_git_work_policy": "block"})
+        try:
+            d = tempfile.mkdtemp(prefix="rt_nogit_block_")
+            new_room("nb%d" % time.time_ns(), "", d)
+            ROOM.set_mode("work")
+            ROOM.handle_message("你", "@claude 干活")
+            wait_idle()
+            self.assertEqual(calls, [])
+            blocked = [m for m in ROOM.messages if "已阻止在非 Git 目录中执行" in m["text"]]
+            self.assertEqual(len(blocked), 1)
+        finally:
+            app_settings.reset()
 
     def test_wrapup_generic_outside_project(self):
         d = tempfile.mkdtemp(prefix="rt_wrap_")

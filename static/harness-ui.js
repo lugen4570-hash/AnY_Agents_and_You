@@ -2373,6 +2373,13 @@
     return '<div class="settings-group"><h4>本地优先的数据</h4><p class="hint">会议记录、成员连接信息、附件与本机设置默认保存在这台电脑；只有你明确邀请设备或成员后，相关内容才会按对应权限共享。</p>'
       +'<div class="btns" style="justify-content:flex-start;margin-top:12px"><button type="button" id="privacyOpenDataDir">打开数据目录</button><button type="button" id="privacyOpenSessions">管理会话与回收站</button></div>'
       +'<p class="hint" id="privacyDataHint">浏览器或受邀远程端不能直接打开主机目录；请回到运行 AnY 的电脑操作。</p></div>'
+      +'<div class="settings-group"><h4>导出与迁移</h4><p class="hint">导出会议、回收站和协作/执行配置。为保护访问安全，设备密钥、邀请票、云账号凭据和联系人访问密钥不会包含在导出包里。</p>'
+      +'<button type="button" class="pri" id="privacyExportData">导出本地数据（不含密钥）</button><div class="hint" id="privacyExportState" aria-live="polite" style="margin-top:8px"></div></div>'
+      +'<div class="settings-group"><h4>回收站保留</h4><p class="hint">删除的会议默认一直保留；设置天数后，超过期限的回收站内容会被彻底删除。已存在的旧条目从首次启用策略时重新计算宽限期。</p>'
+      +'<div class="field-row"><label for="privacyTrashDays">保留天数（0 = 不自动清理）</label><input id="privacyTrashDays" type="number" min="0" max="90" step="1"></div>'
+      +'<div class="btns" style="justify-content:flex-start"><button type="button" id="privacyTrashSave">保存保留策略</button></div><div class="hint" id="privacyTrashState" aria-live="polite" style="margin-top:8px"></div></div>'
+      +'<div class="settings-group"><h4>主机协作与执行设置</h4><p class="hint">恢复全局协作约定、执行安全、邀请默认值和回收站策略为出厂默认；不会删除会议、联系人或邀请。</p>'
+      +'<button type="button" class="danger" id="privacyResetHostSettings">重置主机协作与执行设置</button><div class="hint" id="privacyHostResetState" aria-live="polite" style="margin-top:8px"></div></div>'
       +'<div class="settings-group"><h4>当前客户端偏好</h4><p class="hint">清除本机保存的主题、语言、通知和界面偏好，不影响会议数据、联系人或云端账号。</p>'
       +'<button type="button" class="danger" id="privacyResetLocalPrefs">清除当前客户端偏好</button><div class="hint" id="privacyResetState" aria-live="polite" style="margin-top:8px"></div></div>';
   }
@@ -2390,12 +2397,23 @@
       return '<div class="settings-group"><h4>全局协作约定</h4><p class="hint">写给所有 AI 成员的长期协作规则，会注入各类 Harness 的系统上下文；适合填写表达习惯、质量要求和通用安全边界。当前会议公告与单次消息里的明确要求优先。</p>'
         +'<textarea id="appGlobalInstructions" rows="7" maxlength="4000" placeholder="例如：回复先给结论；修改代码后运行可用测试；涉及删除、覆盖或批量命令前先说明风险。"></textarea><div class="hint" style="margin-top:6px"><span id="appInstructionsCount">0</span>/4000</div></div>'
         +'<div class="settings-group"><h4>回答语言</h4><p class="hint">作为长期协作约定注入成员上下文；用户在某条消息里另行指定时，以该消息为准。</p><select id="appResponseLanguage"><option value="auto">跟随用户输入</option><option value="zh-CN">优先简体中文</option><option value="en">Prefer English</option></select></div>'
+        +'<div class="settings-group"><h4>邀请默认值</h4><p class="hint">控制游客邀请的初始有效期与会话权限；生成每张邀请时仍可按本次协作调整。</p>'
+        +'<div class="field-row"><label for="appInviteExpiryDays">有效期（天）</label><input id="appInviteExpiryDays" type="number" min="1" max="30" step="1"></div>'
+        +'<label class="agent-check"><input type="checkbox" id="appInviteDefaultPost"> 默认允许游客发言</label>'
+        +'<label class="agent-check"><input type="checkbox" id="appInviteDefaultTrigger"> 默认允许游客调用开放的 Agent</label>'
+        +'<p class="hint">“读消息”始终开启；调用 Agent 仍受会话内成员权限与干活权限约束。</p></div>'
         +'<div class="btns" style="justify-content:flex-start"><button type="button" class="pri" id="appSettingsSave">保存协作约定</button></div><div class="hint" id="appSettingsState" aria-live="polite"></div>';
     }
     return '<div class="settings-group"><h4>新会话默认值</h4><p class="hint">只影响之后新建的会话；已有会话仍保留自己的模式与工作目录。</p>'
       +'<div class="field-row"><label for="appDefaultMode">默认模式</label><select id="appDefaultMode"><option value="discuss">讨论模式</option><option value="work">干活模式</option></select></div>'
       +'<div class="field-row"><label for="appDefaultWorkdir">默认工作目录</label><input id="appDefaultWorkdir" type="text" placeholder="留空使用 AnY 默认工作区"> <button type="button" id="appChooseWorkdir" hidden>选择…</button></div><p class="hint" id="appDefaultWorkdirHint">后端会验证目录必须真实存在。</p></div>'
       +'<div class="settings-group"><h4>高风险操作确认</h4><p class="hint">AnY 默认把高风险文件与命令操作留给用户确认；超时未处理时自动视为未批准并终止该次请求。</p><div class="field-row"><label for="appApprovalTimeout">确认时限（秒）</label><input id="appApprovalTimeout" type="number" min="30" max="600" step="1"></div></div>'
+      +'<div class="settings-group"><h4>文件护栏</h4><p class="hint">同一个文件同一时间只允许一个协作成员修改，防止多 Agent 互相覆盖；这些值只影响之后的占用与续期。</p>'
+      +'<div class="field-row"><label for="appGuardIdleMinutes">自动占用空闲释放（分钟）</label><input id="appGuardIdleMinutes" type="number" min="5" max="240" step="1"></div>'
+      +'<div class="field-row"><label for="appClaimDefaultMinutes">明着占用默认时长（分钟）</label><input id="appClaimDefaultMinutes" type="number" min="5" max="720" step="1"></div>'
+      +'<div class="field-row"><label for="appClaimMaxMinutes">明着占用最长时长（分钟）</label><input id="appClaimMaxMinutes" type="number" min="30" max="720" step="1"></div></div>'
+      +'<div class="settings-group"><h4>快照与撤回</h4><p class="hint">Git 工作目录可以拍摄执行前快照并按步撤回；非 Git 目录缺少这层保护。</p>'
+      +'<div class="field-row"><label for="appNonGitPolicy">非 Git 目录干活</label><select id="appNonGitPolicy"><option value="warn">提醒后允许执行</option><option value="block">阻止执行</option></select></div></div>'
       +'<div class="btns" style="justify-content:flex-start"><button type="button" class="pri" id="appSettingsSave">保存执行设置</button></div><div class="hint" id="appSettingsState" aria-live="polite"></div>';
   }
 
@@ -2547,6 +2565,10 @@
         const ta=document.getElementById('appGlobalInstructions'),sel=document.getElementById('appResponseLanguage'),count=document.getElementById('appInstructionsCount');
         if(ta)ta.value=cfg.global_instructions||'';
         if(sel)sel.value=cfg.response_language||'auto';
+        const inviteDays=document.getElementById('appInviteExpiryDays'),invitePost=document.getElementById('appInviteDefaultPost'),inviteTrigger=document.getElementById('appInviteDefaultTrigger');
+        if(inviteDays)inviteDays.value=cfg.invite_expiry_days||7;
+        if(invitePost)invitePost.checked=cfg.invite_default_post!==false;
+        if(inviteTrigger)inviteTrigger.checked=cfg.invite_default_trigger===true;
         const sync=()=>{if(count&&ta)count.textContent=String(ta.value.length)};
         if(ta)ta.oninput=sync;sync();
       }else{
@@ -2554,6 +2576,11 @@
         if(mode)mode.value=cfg.default_room_mode||'discuss';
         if(wd)wd.value=cfg.default_workdir||'';
         if(timeout)timeout.value=cfg.approval_timeout_seconds||90;
+        const guardIdle=document.getElementById('appGuardIdleMinutes'),claimDefault=document.getElementById('appClaimDefaultMinutes'),claimMax=document.getElementById('appClaimMaxMinutes'),nonGit=document.getElementById('appNonGitPolicy');
+        if(guardIdle)guardIdle.value=cfg.file_guard_auto_idle_minutes||30;
+        if(claimDefault)claimDefault.value=cfg.file_claim_default_minutes||30;
+        if(claimMax)claimMax.value=cfg.file_claim_max_minutes||240;
+        if(nonGit)nonGit.value=cfg.non_git_work_policy||'warn';
         if(hint)hint.textContent='留空时使用：'+(d.effective_default_workdir||'AnY 默认工作区')+'；后端会验证目录真实存在。';
         if(choose&&window.anyDesktop?.chooseWorkdir){
           choose.hidden=false;
@@ -2564,8 +2591,8 @@
       if(save)save.onclick=async()=>{
         save.disabled=true;setState('正在保存…');
         const payload=kind==='behavior'
-          ?{global_instructions:document.getElementById('appGlobalInstructions')?.value||'',response_language:document.getElementById('appResponseLanguage')?.value||'auto'}
-          :{default_room_mode:document.getElementById('appDefaultMode')?.value||'discuss',default_workdir:document.getElementById('appDefaultWorkdir')?.value||'',approval_timeout_seconds:Number(document.getElementById('appApprovalTimeout')?.value||90)};
+          ?{global_instructions:document.getElementById('appGlobalInstructions')?.value||'',response_language:document.getElementById('appResponseLanguage')?.value||'auto',invite_expiry_days:Number(document.getElementById('appInviteExpiryDays')?.value||7),invite_default_post:document.getElementById('appInviteDefaultPost')?.checked!==false,invite_default_trigger:document.getElementById('appInviteDefaultTrigger')?.checked===true}
+          :{default_room_mode:document.getElementById('appDefaultMode')?.value||'discuss',default_workdir:document.getElementById('appDefaultWorkdir')?.value||'',approval_timeout_seconds:Number(document.getElementById('appApprovalTimeout')?.value||90),file_guard_auto_idle_minutes:Number(document.getElementById('appGuardIdleMinutes')?.value||30),file_claim_default_minutes:Number(document.getElementById('appClaimDefaultMinutes')?.value||30),file_claim_max_minutes:Number(document.getElementById('appClaimMaxMinutes')?.value||240),non_git_work_policy:document.getElementById('appNonGitPolicy')?.value||'warn'};
         const [ok,res]=await post('/api/settings/app',payload);
         save.disabled=false;
         setState(ok?'已保存。正在运行和后续启动的成员会使用新的协作与执行设置。':((res&&res.error)||'保存失败'));
@@ -2590,6 +2617,60 @@
     if(hint&&canDesktop)hint.textContent='数据目录包含会议与本地配置，请谨慎分享其中文件。';
     const sessions=document.getElementById('privacyOpenSessions');
     if(sessions)sessions.onclick=()=>{hideModal();document.getElementById('bList')?.click()};
+
+    const exportBtn=document.getElementById('privacyExportData'),exportState=document.getElementById('privacyExportState');
+    if(exportBtn)exportBtn.onclick=async()=>{
+      exportBtn.disabled=true;
+      if(exportState)exportState.textContent='正在整理会议与配置，大附件可能需要一些时间…';
+      try{
+        const response=await fetch('/api/data/export',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+        if(!response.ok){
+          let message='导出失败';
+          try{message=(await response.json()).error||message}catch(e){}
+          throw Error(message);
+        }
+        const blob=await response.blob();
+        const url=URL.createObjectURL(blob);
+        const link=document.createElement('a');
+        const stamp=new Date().toISOString().slice(0,19).replace(/[:T]/g,'-');
+        link.href=url;
+        link.download='any-local-data-'+stamp+'.zip';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(()=>URL.revokeObjectURL(url),5000);
+        if(exportState)exportState.textContent='导出已开始下载。文件包含会议与配置，不包含访问密钥。';
+      }catch(error){
+        if(exportState)exportState.textContent=error.message||'导出失败';
+      }finally{exportBtn.disabled=false}
+    };
+
+    const trashDays=document.getElementById('privacyTrashDays'),trashSave=document.getElementById('privacyTrashSave'),trashState=document.getElementById('privacyTrashState');
+    fetch('/api/settings/app',{cache:'no-store'}).then(r=>r.json().then(d=>({ok:r.ok,d}))).then(({ok,d})=>{
+      if(!ok)throw Error((d&&d.error)||'无法读取主机设置');
+      if(trashDays&&trashDays.isConnected)trashDays.value=(d.settings||{}).trash_retention_days??0;
+    }).catch(error=>{if(trashState)trashState.textContent=error.message||'无法读取回收站策略'});
+    if(trashSave)trashSave.onclick=async()=>{
+      trashSave.disabled=true;
+      if(trashState)trashState.textContent='正在保存…';
+      const [ok,data]=await post('/api/settings/app',{trash_retention_days:Number(trashDays?.value||0)});
+      trashSave.disabled=false;
+      if(trashState)trashState.textContent=ok?'已保存。超过期限的回收站内容会在后台清理。':((data&&data.error)||'保存失败');
+    };
+
+    const hostReset=document.getElementById('privacyResetHostSettings'),hostState=document.getElementById('privacyHostResetState');
+    if(hostReset)hostReset.onclick=async()=>{
+      const confirmed=typeof uiConfirm==='function'
+        ?await uiConfirm('恢复全局协作约定、执行安全、邀请默认值和回收站策略为出厂默认？会议、联系人和邀请不会被删除。',{title:'重置主机设置',confirmText:'重置'})
+        :confirm('恢复主机协作与执行设置为出厂默认？');
+      if(!confirmed)return;
+      hostReset.disabled=true;
+      const [ok,data]=await post('/api/settings/app/reset',{});
+      hostReset.disabled=false;
+      if(hostState)hostState.textContent=ok?'已恢复出厂默认。':((data&&data.error)||'重置失败');
+      if(ok&&trashDays)trashDays.value='0';
+    };
+
     const reset=document.getElementById('privacyResetLocalPrefs'),state=document.getElementById('privacyResetState');
     if(reset)reset.onclick=()=>{
       [UI_PREF_KEY,'any_theme','any_lang','any_desktop_nav_collapsed','any_nav_collapsed'].forEach(key=>{try{localStorage.removeItem(key)}catch(e){}});

@@ -13,6 +13,7 @@ import os, threading, time
 from contextlib import contextmanager
 from itertools import chain
 
+from . import app_settings
 from .common import LOG_DIR, get_logger, norm, now_str, read_json, write_json
 
 logger = get_logger(__name__)
@@ -21,6 +22,39 @@ AUTO_IDLE = 30 * 60
 CLAIM_DEFAULT = 30
 CLAIM_MAX = 240
 USER = "你"
+
+_PREFS_LOCK = threading.Lock()
+_PREFS_CACHE = (0.0, None)
+
+
+def configured_limits():
+    """(auto idle seconds, claim default minutes, claim max minutes), refreshed briefly."""
+    global _PREFS_CACHE
+    now = time.monotonic()
+    with _PREFS_LOCK:
+        cached_at, cached = _PREFS_CACHE
+        if cached is not None and now - cached_at < 2:
+            return cached
+    cfg = app_settings.load()
+    try:
+        maximum = int(cfg.get("file_claim_max_minutes") or CLAIM_MAX)
+    except (TypeError, ValueError):
+        maximum = CLAIM_MAX
+    maximum = max(30, min(720, maximum))
+    try:
+        default = int(cfg.get("file_claim_default_minutes") or CLAIM_DEFAULT)
+    except (TypeError, ValueError):
+        default = CLAIM_DEFAULT
+    default = max(5, min(maximum, default))
+    try:
+        idle = int(cfg.get("file_guard_auto_idle_minutes") or (AUTO_IDLE // 60))
+    except (TypeError, ValueError):
+        idle = AUTO_IDLE // 60
+    idle = max(5, min(240, idle)) * 60
+    values = (idle, default, maximum)
+    with _PREFS_LOCK:
+        _PREFS_CACHE = (now, values)
+    return values
 
 
 def who_text(it):
@@ -59,7 +93,7 @@ class FileGuard:
 
     def _expire(self, now):
         dead = [k for k, it in self.items.items()
-                if (it["kind"] == "claim" and it["until"] <= now) or (it["kind"] == "auto" and now - it["last"] > AUTO_IDLE)]
+                if (it["kind"] == "claim" and it["until"] <= now) or (it["kind"] == "auto" and now - it["last"] > configured_limits()[0])]
         for k in dead:
             del self.items[k]
         if dead:
@@ -127,11 +161,12 @@ class FileGuard:
 
     def claim(self, who, paths, minutes=None, reason="", room_title=""):
         """明着占一批路径（文件或文件夹）。返回 [(路径, ok, 挡住它的那条或 None)]。"""
+        _, claim_default, claim_max = configured_limits()
         try:
-            minutes = int(minutes or CLAIM_DEFAULT)
+            minutes = int(minutes or claim_default)
         except (TypeError, ValueError):
-            minutes = CLAIM_DEFAULT
-        minutes = max(1, min(CLAIM_MAX, minutes))
+            minutes = claim_default
+        minutes = max(1, min(claim_max, minutes))
         now = time.time()
         out: list[tuple[str, bool, dict[str, object] | None]] = []
         with self.lock:

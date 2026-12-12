@@ -62,8 +62,8 @@ def _parse_ttl_arg(raw):
         raise CliError("有效期必须是秒数（或 7d / 30d / 90d / never）") from error
 
 
-def share_options(call, base="", *, days=7, read_only=False, trigger=False):
-    if not 1 <= days <= 30:
+def share_options(call, base="", *, days=None, read_only=False, trigger=False):
+    if days is not None and not 1 <= days <= 30:
         raise CliError("邀请有效期必须为 1 到 30 天")
     if base:
         base = _share_base(base)
@@ -76,8 +76,8 @@ def share_options(call, base="", *, days=7, read_only=False, trigger=False):
             addresses = [info.get(key) for key in ("tailscale_serve_url", "tailscale_url", "lan_url")]
             https = next((url for url in addresses if url and url.startswith("https://")), "")
             base = _share_base(https or info.get("lan_url") or info.get("tailscale_url") or "")
-    return {"base": base, "expires_days": days,
-            "permissions": {"read": True, "post": not read_only, "trigger": trigger}}
+    permissions = {"read": True, "post": not read_only, "trigger": trigger} if (read_only or trigger) else None
+    return {"base": base, "expires_days": days, "permissions": permissions}
 
 
 def share_room(call, room, options):
@@ -109,7 +109,7 @@ def _add_collaboration_commands(commands):
     share.add_argument("room", help="会话 ID")
     for action in (new, share):
         action.add_argument("--base", default="", help="对方能访问的 AnY 地址，默认使用后台公布的地址")
-        action.add_argument("--days", type=int, help="邀请有效期（1 到 30 天，默认 7 天）")
+        action.add_argument("--days", type=int, help="邀请有效期（1 到 30 天，默认跟随主机设置）")
         permissions = action.add_mutually_exclusive_group()
         permissions.add_argument("--read-only", action="store_true", help="访客只读")
         permissions.add_argument("--trigger", action="store_true", help="允许访客发言并唤起 AI")
@@ -119,7 +119,7 @@ def _run_room_command(call, args):
     sharing_existing = args.room_action == "share"
     options = None
     if sharing_existing or args.share:
-        options = share_options(call, args.base, days=7 if args.days is None else args.days,
+        options = share_options(call, args.base, days=args.days,
                                 read_only=args.read_only, trigger=args.trigger)
     elif args.base or args.days is not None or args.read_only or args.trigger:
         raise CliError("新建会话时需加 --share 才能设置邀请选项")

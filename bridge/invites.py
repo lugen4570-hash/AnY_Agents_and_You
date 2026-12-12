@@ -5,7 +5,7 @@ import secrets
 import threading
 import time
 
-from . import access, registry, room as R
+from . import access, app_settings, registry, room as R
 from .common import LOG_DIR, get_logger, is_archived, read_json, write_json
 
 logger = get_logger(__name__)
@@ -82,10 +82,15 @@ def create(room, permissions=None, label="游客邀请", expires_days=7):
         r = R.rooms.get(str(room or ""))
         if r is None or is_archived(r.meta.get("status")):
             raise InviteError(400, "会话不存在或已归档")
+        configured = app_settings.invite_defaults()
+        if permissions is None:
+            permissions = configured["permissions"]
+        if expires_days is None:
+            expires_days = configured["expires_days"]
         try:
-            days = max(1, min(int(expires_days or DEFAULT_DAYS), 30))
+            days = max(1, min(int(expires_days or configured["expires_days"] or DEFAULT_DAYS), 30))
         except (TypeError, ValueError):
-            days = DEFAULT_DAYS
+            days = configured["expires_days"] or DEFAULT_DAYS
         now = int(time.time())
         invite_id = "inv_" + secrets.token_hex(12)
         token = invite_id + "." + secrets.token_urlsafe(32)

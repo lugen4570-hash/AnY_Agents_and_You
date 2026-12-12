@@ -2106,6 +2106,9 @@ class Room:
                 pre = None
                 t0 = time.time()
                 if mode == "work" and not remote and not ws.in_git(wd):
+                    if app_settings.get("non_git_work_policy") == "block":
+                        self.add_turn_failure(ai, "工作文件夹 %s 不是 git 仓库，无法拍摄快照与按步撤回；当前执行安全设置已阻止在非 Git 目录中执行。可改用 Git 项目目录，或在设置里放宽非 Git 目录策略。" % wd, mode, source)
+                        return
                     with self.lock:
                         warn = not self.meta.get("nogit_warned")
                         self.meta["nogit_warned"] = True
@@ -3206,6 +3209,11 @@ def trash_meeting(rid, cleanup=None):
             return False, str(e)
         d = os.path.join(TRASH_DIR, new)
         m = read_json(os.path.join(d, "meeting.json")) or {}
+        m["trashed_at"] = time.time()
+        try:
+            write_json(os.path.join(d, "meeting.json"), m)
+        except OSError as error:
+            logger.debug("failed stamping trash time for %s: %s", new, error)
         title = m.get("title") or new
         handed_off = _room_has_handed_off_agent(m)
         sids, shared = ({}, []) if handed_off else _unused_sessions(m, exclude_dir=d)
@@ -3222,7 +3230,51 @@ def trash_meeting(rid, cleanup=None):
     return True, ""
 
 
+def cleanup_expired_trash(cleanup=None):
+    """Purge trash older than the host-configured retention period.
+
+    Legacy entries without a trash timestamp are stamped first, so enabling the
+    policy never silently deletes pre-existing trash before its first grace period.
+    """
+    try:
+        days = int(app_settings.get("trash_retention_days") or 0)
+    except (TypeError, ValueError):
+        days = 0
+    if days <= 0:
+        return 0
+    cutoff = time.time() - days * 86400
+    purged = 0
+    for row in scan(TRASH_DIR):
+        name = row.get("id") or ""
+        d = os.path.join(TRASH_DIR, name)
+        meta_path = os.path.join(d, "meeting.json")
+        m = read_json(meta_path) or {}
+        try:
+            trashed_at = float(m.get("trashed_at") or 0)
+        except (TypeError, ValueError):
+            trashed_at = 0
+        if not trashed_at:
+            m["trashed_at"] = time.time()
+            try:
+                write_json(meta_path, m)
+            except OSError as error:
+                logger.debug("failed backfilling trash time for %s: %s", name, error)
+            continue
+        if trashed_at > cutoff:
+            continue
+        try:
+            ok, msg = purge_meeting(name, cleanup)
+        except Exception as error:
+            ok, msg = False, str(error)
+        if ok:
+            purged += 1
+        else:
+            logger.warning("failed purging expired trash %s: %s", name, msg)
+    return purged
+
+
 def list_trash():
+    cleanup_expired_trash()
     out = scan(TRASH_DIR)
     out.sort(key=lambda x: (x["created"], x["id"]), reverse=True)
     return out

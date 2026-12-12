@@ -4,14 +4,14 @@
 会议相关的接口都带会议号：/api/r/<会议号>/<动作>，每个浏览器标签页可以开着不同的会议，互不影响。
 管理员接口只认页面注入的 X-RT-Token；
 外部程序用 /api/post 或 /mcp；钩子用 /api/guard/*（带钥匙）。"""
-import hmac, io, json, mimetypes, os, re, secrets, socket, ssl, sys, threading, time, webbrowser
+import hmac, io, json, mimetypes, os, re, secrets, socket, ssl, sys, tempfile, threading, time, webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from socketserver import TCPServer
 from subprocess import SubprocessError
 from typing import Any, Mapping
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from . import access, acp, agent_settings, agents, app_settings, common, conn_settings, connections, debate, devices, discovery, execution, extensions, install, invites, mcp, members, model_catalog, network_settings, pal, projects, registry, room as R, tls
+from . import access, acp, agent_settings, agents, app_settings, common, conn_settings, connections, data_export, debate, devices, discovery, execution, extensions, install, invites, mcp, members, model_catalog, network_settings, pal, projects, registry, room as R, tls
 from .common import (HERE, HOST, MAX_ANN, MAX_BODY, MAX_UPLOAD, MEET_DIR, PORT, PROJECT,
                      in_dir, kind_of)
 from .guard import USER, guard
@@ -46,6 +46,21 @@ class Handler(BaseHTTPRequestHandler):
 
     def _json(self, code, obj, extra=None):
         self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8", extra)
+
+    def _send_file(self, code, filename, ctype, extra=None):
+        size = os.path.getsize(filename)
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(size))
+        self.send_header("Cache-Control", "no-store")
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        if self.command == "HEAD":
+            return
+        with open(filename, "rb") as handle:
+            while chunk := handle.read(256 * 1024):
+                self.wfile.write(chunk)
 
     def _length(self):
         try:
@@ -465,7 +480,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/invites":
             if not self._can_manage_collaboration():
                 return self._json(403, {"error": "此设备无权管理邀请"})
-            return self._json(200, {"invites": invites.listing(), "guests": invites.guest_listing()})
+            return self._json(200, {"invites": invites.listing(), "guests": invites.guest_listing(), "defaults": app_settings.invite_defaults()})
         if path == "/api/claims":
             return self._json(200, {"claims": guard.listing()})
         if path == "/api/discovery":
@@ -770,7 +785,7 @@ class Handler(BaseHTTPRequestHandler):
                     "/api/devices/workers/create", "/api/devices/workers/revoke",
                     "/api/agents/guest-runner", "/api/agents/transfer", "/api/agents/accept-transfer",
                     "/api/devices/cloud/bind", "/api/devices/cloud/recover",
-                    "/api/discovery/connect", "/api/discovery/prepare", "/api/settings/connection", "/api/settings/network", "/api/settings/app",
+                    "/api/discovery/connect", "/api/discovery/prepare", "/api/settings/connection", "/api/settings/network", "/api/settings/app", "/api/settings/app/reset", "/api/data/export",
                     "/api/contacts/key", "/api/claims/release", "/api/claims/mine"} and not self._is_host_owner():
             return self._json(403, {"error": "请在运行 AnY 的电脑上进行此操作"})
         if path in {"/api/invites", "/api/invites/revoke", "/api/guests/remove", "/api/devices/code", "/api/devices/approve",
@@ -903,7 +918,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(400, {"error": "会话不存在或已归档"})
             try:
                 issued = invites.create(room_id, data.get("permissions"), str(data.get("label") or "游客邀请"),
-                                        data.get("expires_days") or 7)
+                                        data.get("expires_days"))
             except invites.InviteError as error:
                 return self._json(error.code, {"error": str(error)})
             base = self._base_url(data.get("base")) or self._default_remote_base()
@@ -999,6 +1014,24 @@ class Handler(BaseHTTPRequestHandler):
             except devices.DeviceError as error:
                 return self._json(error.code, {"error": str(error)})
             return self._json(200, result)
+        if path == "/api/settings/app/reset":
+            return self._json(200, {"ok": True, "settings": app_settings.reset()})
+        if path == "/api/data/export":
+            fd, tmp = tempfile.mkstemp(prefix="any-export-", suffix=".zip")
+            os.close(fd)
+            try:
+                data_export.build(tmp)
+                stamp = time.strftime("%Y%m%d-%H%M%S")
+                return self._send_file(200, tmp, "application/zip", {
+                    "Content-Disposition": 'attachment; filename="any-local-data-%s.zip"' % stamp,
+                })
+            except OSError as error:
+                return self._json(500, {"error": "导出本地数据失败：%s" % error})
+            finally:
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
         if path == "/api/settings/app":
             try:
                 saved = app_settings.save(data)
@@ -2067,6 +2100,7 @@ def _serve_core(srv, url, *, headless):
             if extra is not None:
                 extra.owner_lifecycle = srv.owner_lifecycle
     agents.start_reaper()
+    threading.Thread(target=R.cleanup_expired_trash, daemon=True, name="trash-retention").start()
     discovery.ensure_scanned(async_scan=True)
     from . import cloud_host, detached_jobs
     detached_jobs.reset_shutdown()

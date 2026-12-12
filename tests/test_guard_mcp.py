@@ -4,7 +4,7 @@ import json, os, sys, tempfile, threading, time, unittest, urllib.error, urllib.
 
 os.environ["ROUNDTABLE_LOG_DIR"] = tempfile.mkdtemp(prefix="rt_guard_")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from bridge import room as R, web, guard as G, agents, access, registry
+from bridge import room as R, web, guard as G, agents, access, registry, app_settings
 from bridge.guard import FileGuard, guard
 
 WD = tempfile.mkdtemp(prefix="rt_guard_wd_")
@@ -48,6 +48,30 @@ class Guard(unittest.TestCase):
         self.assertTrue(self.g.touch(B, F("b.txt"), "二")[0], "别的文件不受影响")
         self.assertEqual(self.g.release_turn(A), 1)
         self.assertTrue(self.g.touch(B, F("a.txt"), "二")[0], "说完放开了")
+
+
+    def test_claim_limits_follow_host_settings(self):
+        app_settings.save({"file_claim_default_minutes": 10, "file_claim_max_minutes": 60, "file_guard_auto_idle_minutes": 5})
+        G._PREFS_CACHE = (0, None)
+        try:
+            res = self.g.claim(("会议1", "claude"), [F("a.txt")], None, "默认")
+            self.assertTrue(res[0][1])
+            item = next(it for it in self.g.items.values() if it["kind"] == "claim")
+            self.assertLessEqual(item["until"] - time.time(), 10 * 60 + 2)
+            self.assertGreater(item["until"] - time.time(), 9 * 60)
+            res = self.g.claim(("会议1", "claude"), [F("b.txt")], 999, "封顶")
+            self.assertTrue(res[0][1])
+            capped = next(it for it in self.g.items.values() if it["reason"] == "封顶")
+            self.assertLessEqual(capped["until"] - time.time(), 60 * 60 + 2)
+
+            self.g.touch(("会议1", "claude"), F("assets/c.png"))
+            for it in self.g.items.values():
+                if it["kind"] == "auto":
+                    it["last"] = time.time() - 301
+            self.assertTrue(self.g.touch(("会议2", "codex"), F("assets/c.png"))[0], "五分钟空闲后自动占用过期")
+        finally:
+            app_settings.reset()
+            G._PREFS_CACHE = (0, None)
 
     def test_same_room_other_ai_blocked(self):
         self.assertTrue(self.g.touch(("会议1", "claude"), F("a.txt"))[0])

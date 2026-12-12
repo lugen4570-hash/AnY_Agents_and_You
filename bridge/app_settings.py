@@ -15,9 +15,26 @@ DEFAULTS = {
     "default_room_mode": "discuss",
     "default_workdir": "",
     "approval_timeout_seconds": 90,
+    "file_guard_auto_idle_minutes": 30,
+    "file_claim_default_minutes": 30,
+    "file_claim_max_minutes": 240,
+    "non_git_work_policy": "warn",
+    "invite_expiry_days": 7,
+    "invite_default_post": True,
+    "invite_default_trigger": False,
+    "trash_retention_days": 0,
 }
 LANGUAGES = {"auto", "zh-CN", "en"}
 MODES = {"discuss", "work"}
+NON_GIT_POLICIES = {"warn", "block"}
+NUMERIC_LIMITS = {
+    "approval_timeout_seconds": (30, 600),
+    "file_guard_auto_idle_minutes": (5, 240),
+    "file_claim_default_minutes": (5, 720),
+    "file_claim_max_minutes": (30, 720),
+    "invite_expiry_days": (1, 30),
+    "trash_retention_days": (0, 90),
+}
 
 
 class AppSettingsError(ValueError):
@@ -40,6 +57,16 @@ def _clean_path(value: Any) -> str:
     return path
 
 
+def _int_field(changes: dict, key: str, minimum: int, maximum: int, message: str) -> int:
+    try:
+        value = int(changes[key])
+    except (TypeError, ValueError) as error:
+        raise AppSettingsError(message) from error
+    if not minimum <= value <= maximum:
+        raise AppSettingsError(message)
+    return value
+
+
 def validate(changes: dict) -> dict:
     if not isinstance(changes, dict) or set(changes) - set(DEFAULTS):
         raise AppSettingsError("包含不可修改的应用设置字段")
@@ -47,7 +74,7 @@ def validate(changes: dict) -> dict:
     if "global_instructions" in changes:
         value = changes["global_instructions"]
         if not isinstance(value, str) or "\x00" in value or len(value) > 4000:
-            raise AppSettingsError("全局协作指令需为不超过 4000 字的文本")
+            raise AppSettingsError("全局协作约定需为不超过 4000 字的文本")
         out["global_instructions"] = value.strip()
     if "response_language" in changes:
         value = str(changes["response_language"] or "auto")
@@ -62,13 +89,33 @@ def validate(changes: dict) -> dict:
     if "default_workdir" in changes:
         out["default_workdir"] = _clean_path(changes["default_workdir"])
     if "approval_timeout_seconds" in changes:
+        out["approval_timeout_seconds"] = _int_field(changes, "approval_timeout_seconds", 30, 600, "工具确认时限需为 30 到 600 秒")
+    if "file_guard_auto_idle_minutes" in changes:
+        out["file_guard_auto_idle_minutes"] = _int_field(changes, "file_guard_auto_idle_minutes", 5, 240, "文件自动占用释放时间需为 5 到 240 分钟")
+    if "file_claim_default_minutes" in changes:
+        out["file_claim_default_minutes"] = _int_field(changes, "file_claim_default_minutes", 5, 720, "文件占用默认时长需为 5 到 720 分钟")
+    if "file_claim_max_minutes" in changes:
+        out["file_claim_max_minutes"] = _int_field(changes, "file_claim_max_minutes", 30, 720, "文件占用最长时长需为 30 到 720 分钟")
+    if "non_git_work_policy" in changes:
+        value = str(changes["non_git_work_policy"] or "warn")
+        if value not in NON_GIT_POLICIES:
+            raise AppSettingsError("无效的非 Git 目录执行策略")
+        out["non_git_work_policy"] = value
+    if "invite_expiry_days" in changes:
+        out["invite_expiry_days"] = _int_field(changes, "invite_expiry_days", 1, 30, "邀请有效期需为 1 到 30 天")
+    for key in ("invite_default_post", "invite_default_trigger"):
+        if key in changes:
+            if not isinstance(changes[key], bool):
+                raise AppSettingsError("邀请默认权限需为布尔值")
+            out[key] = changes[key]
+    if "trash_retention_days" in changes:
         try:
-            value = int(changes["approval_timeout_seconds"])
+            value = int(changes["trash_retention_days"])
         except (TypeError, ValueError) as error:
-            raise AppSettingsError("工具确认时限需为 30 到 600 秒") from error
-        if not 30 <= value <= 600:
-            raise AppSettingsError("工具确认时限需为 30 到 600 秒")
-        out["approval_timeout_seconds"] = value
+            raise AppSettingsError("回收站保留时间需为 0 到 90 天") from error
+        if value != 0 and not 1 <= value <= 90:
+            raise AppSettingsError("回收站保留时间需为 0 到 90 天；0 表示不自动清理")
+        out["trash_retention_days"] = value
     return out
 
 
@@ -88,11 +135,18 @@ def load() -> dict:
                 data[key] = value
             elif key in ("default_room_mode",) and value in MODES:
                 data[key] = value
-            elif key == "approval_timeout_seconds":
+            elif key == "non_git_work_policy" and value in NON_GIT_POLICIES:
+                data[key] = value
+            elif key in ("invite_default_post", "invite_default_trigger") and isinstance(value, bool):
+                data[key] = value
+            elif key in NUMERIC_LIMITS:
+                minimum, maximum = NUMERIC_LIMITS[key]
                 try:
-                    data[key] = max(30, min(600, int(value)))
+                    data[key] = max(minimum, min(maximum, int(value)))
                 except (TypeError, ValueError):
                     pass
+    if data["file_claim_default_minutes"] > data["file_claim_max_minutes"]:
+        data["file_claim_default_minutes"] = data["file_claim_max_minutes"]
     return data
 
 
@@ -101,9 +155,30 @@ def save(changes: dict) -> dict:
     with LOCK:
         data = load()
         data.update(patch)
+        if data["file_claim_default_minutes"] > data["file_claim_max_minutes"]:
+            raise AppSettingsError("文件占用默认时长不能超过最长时长")
         os.makedirs(common.LOG_DIR, exist_ok=True)
         common.write_json(_path(), data)
         return dict(data)
+
+
+def reset() -> dict:
+    with LOCK:
+        os.makedirs(common.LOG_DIR, exist_ok=True)
+        common.write_json(_path(), dict(DEFAULTS))
+        return dict(DEFAULTS)
+
+
+def invite_defaults() -> dict:
+    cfg = load()
+    return {
+        "expires_days": cfg["invite_expiry_days"],
+        "permissions": {
+            "read": True,
+            "post": bool(cfg["invite_default_post"]),
+            "trigger": bool(cfg["invite_default_trigger"]),
+        },
+    }
 
 
 def get(key: str):
