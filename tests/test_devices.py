@@ -492,6 +492,75 @@ class DeviceHTTP(unittest.TestCase):
         self.assertEqual(call("/api/devices/approve", request, token=web.RT_TOKEN)[0], 409)
         return pending["token"], body_json(body)["device"]
 
+    def test_scope_survives_readonly_and_listing_reads_are_bounded(self):
+        _, phone = self.make_personal_device()
+        a, b = (web.R.rooms.create(title) for title in ("scope A", "scope B"))
+        def configure(**changes):
+            status, body, _ = call("/api/devices/config", {"id": phone["id"], **changes}, token=web.RT_TOKEN)
+            self.assertEqual(status, 200, body)
+            return body_json(body)["device"]
+        configure(default_dispatch=False, dispatch_rooms=[a.id])
+        configure(read_only=True)
+        with patch.object(devices, "read_json", wraps=devices.read_json) as reads:
+            status, body, _ = call("/api/devices", token=web.RT_TOKEN)
+        self.assertEqual(status, 200, body)
+        row = next(item for item in body_json(body)["devices"] if item["id"] == phone["id"])
+        self.assertEqual(row["dispatch_rooms"], [])
+        self.assertEqual(row["configured_dispatch_rooms"], [a.id])
+        self.assertLess(sum(str(c.args[0]).endswith("devices.json") for c in reads.call_args_list), 20)
+        self.assertEqual(configure(read_only=False)["dispatch_rooms"], [a.id])
+        self.assertFalse(b.device_can_dispatch(phone["id"]))
+        self.assertIn(b.id, configure(default_dispatch=True)["dispatch_rooms"])
+
+    def test_workspace_revoke_after_downgrade_only_stops_remote_work(self):
+        from bridge import access
+        _, phone = self.make_personal_device()
+        room = web.R.rooms.create("scoped work", "", DATA)
+        grant = f"/api/r/{quote(room.id)}/remote/workspace"
+        self.assertEqual(call(grant, {"allow": True}, token=web.RT_TOKEN)[0], 200)
+        self.assertEqual(call("/api/devices/config", {"id": phone["id"], "restrict": True,
+                         "dispatch_rooms": [room.id]}, token=web.RT_TOKEN)[0], 200)
+        work = access.DispatchContext.from_speaker("你", phone["id"], "work")
+        discuss = work.limited("discuss")
+        room.turn_dispatch.update(worker=work, reader=discuss, local=access.DispatchContext.from_speaker("你", "", "work"))
+        room.pending.extend([("worker", 0, None, work), ("reader", 0, None, discuss)])
+        with patch.object(room, "_interrupt_turns") as stop, patch.object(web.R.detached_jobs, "cancel_jobs") as cancel:
+            self.assertEqual(call(grant, {"allow": False}, token=web.RT_TOKEN)[0], 200)
+            stop.assert_called_once_with(["worker"], ["worker"], revoked=True)
+            cancel.assert_called_once_with(room, ["worker"])
+        self.assertEqual(room.pending, [("reader", 0, None, discuss)])
+        self.assertEqual(room.state["stopped"], {"worker"})
+        web.R.rooms.unload(room.id)
+
+    def test_concurrent_retry_enqueues_once(self):
+        from concurrent.futures import ThreadPoolExecutor
+        room = web.R.rooms.create("concurrent retry", participants=["codex"])
+        path = f"/api/r/{quote(room.id)}/send"
+        def send(_):
+            status, body, _ = call(path, {"request_id": "same", "text": "@codex hello"}, token=web.RT_TOKEN)
+            self.assertEqual(status, 200, body)
+            return body_json(body)["id"]
+        with patch.object(room, "enqueue") as enqueue, ThreadPoolExecutor(max_workers=4) as pool:
+            self.assertEqual(list(pool.map(send, range(4))), [0] * 4)
+            enqueue.assert_called_once()
+
+    def test_send_retry_deduplicates_per_device_even_after_reloading(self):
+        room = web.R.rooms.create("retry", participants=[])
+        path = f"/api/r/{quote(room.id)}/send"
+        data = {"request_id": "attempt-1", "text": "hello"}
+        first = call(path, data, token=web.RT_TOKEN)
+        self.assertEqual(first[0], 200)
+        original = body_json(first[1])
+        self.assertEqual(original, body_json(call(path, data, token=web.RT_TOKEN)[1]))
+        self.assertEqual(len(room.messages), 1)
+        web.R.rooms.unload(room.id)
+        self.assertEqual(original, body_json(call(path, data, token=web.RT_TOKEN)[1]))
+        self.assertEqual(call(path, dict(data, text="changed"), token=web.RT_TOKEN)[0], 409)
+        self.assertEqual(call(path, dict(data, request_id="attempt-2"), token=web.RT_TOKEN)[0], 200)
+        token, _, _ = self.make_device("retry phone")
+        self.assertEqual(call(path, data, token=token)[0], 200)
+        self.assertEqual(len(web.R.rooms.get(room.id).messages), 3)
+
     def test_personal_device_dispatch_governance_and_recovery(self):
         legacy_token, legacy, _ = self.make_device()
         room = web.R.rooms.create("Existing room")

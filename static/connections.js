@@ -507,7 +507,7 @@ function openOwnerDeviceConfig(device, rooms, options) {
   if (!device) return;
   const opts = options || {};
   const local = deviceCanManageLocally();
-  const granted = new Set(Array.isArray(device.dispatch_rooms) ? device.dispatch_rooms : []);
+  const granted = new Set(device.configured_dispatch_rooms || device.dispatch_rooms || []);
   const availableRooms = (Array.isArray(rooms) ? rooms : []).filter(r => !r.archived || granted.has(r.id));
   const canBack = typeof opts.onBack === 'function' || (typeof hasModalBack === 'function' && hasModalBack());
   const goBack = () => {
@@ -534,10 +534,10 @@ function openOwnerDeviceConfig(device, rooms, options) {
     + '<div class="device-config-section"><label>设备名称<input id="devCfgLabel" maxlength="40" value="' + esc(device.label) + '"' + (local ? '' : ' disabled') + '></label>'
     + '<label>连接有效期<select id="devCfgTtl"' + (local ? '' : ' disabled') + '>' + ttlOptions + '</select></label>'
     + '<p class="hint">修改后从保存时重新计时，到期后该设备需重新连接。</p>'
-    + '<label class="contact-pick"><input type="checkbox" id="devCfgDefaultDispatch"' + (device.default_dispatch ? ' checked' : '') + (local ? '' : ' disabled') + '><span>' + (device.personal ? '允许在所有会话派活和审批' : '新建会话时默认允许这台设备派活和审批') + '</span></label>'
+    + '<label class="contact-pick"><input type="checkbox" id="devCfgDefaultDispatch"' + (device.default_dispatch ? ' checked' : '') + (local ? '' : ' disabled') + '><span>' + (device.personal ? '允许在所有会话派活和审批（取消勾选可指定会话）' : '新建会话时默认允许这台设备派活和审批') + '</span></label>'
     + (device.personal ? '<label class="contact-pick"><input type="checkbox" id="devCfgRestrict"' + (local ? '' : ' disabled') + '><span>取消此设备的管理权限</span></label>' : '')
     + '<label class="contact-pick"><input type="checkbox" id="devCfgReadOnly"' + (device.read_only ? ' checked' : '') + (local ? '' : ' disabled') + '><span>只允许查看</span></label></div>'
-    + '<div class="device-config-section"><div class="device-rooms-head"><h4>已有会话的派活权限</h4>'
+    + '<div class="device-config-section" id="devCfgScope"><div class="device-rooms-head"><h4>指定会话的派活权限</h4>'
     + (availableRooms.length && local ? '<button type="button" class="perm-bulk-btn" id="devCfgRoomsToggle"></button>' : '')
     + '</div><p class="hint">勾选这台设备可直接派活和审批的已有会话；未勾选的会话只可查看和发普通消息。</p>'
     + '<div class="perm-grid" id="devCfgRooms">' + (roomRows || '<p class="hint">当前没有可配置的会话。</p>') + '</div></div>'
@@ -549,6 +549,19 @@ function openOwnerDeviceConfig(device, rooms, options) {
   if (document.getElementById('devCfgClose')) document.getElementById('devCfgClose').onclick = hideModal;
   if (document.getElementById('devCfgCancel')) document.getElementById('devCfgCancel').onclick = goBack;
   const roomChecks = () => [...document.querySelectorAll('#devCfgRooms input[data-device-room]')];
+  const defEl = document.getElementById('devCfgDefaultDispatch');
+  const restrictEl = document.getElementById('devCfgRestrict');
+  const syncScope = () => {
+    if (!device.personal) return;
+    defEl.disabled = !local || restrictEl.checked;
+    const all = !restrictEl.checked && defEl.checked;
+    document.getElementById('devCfgScope').hidden = all;
+    roomChecks().forEach(input => { input.disabled = !local || all; });
+  };
+  if (device.personal) {
+    defEl.onchange = restrictEl.onchange = syncScope;
+    syncScope();
+  }
   const toggleBtn = document.getElementById('devCfgRoomsToggle');
   const syncToggle = () => {
     if (!toggleBtn) return;
@@ -573,7 +586,6 @@ function openOwnerDeviceConfig(device, rooms, options) {
     saveBtn.onclick = async () => {
       const errEl = document.getElementById('devCfgError');
       const labelEl = document.getElementById('devCfgLabel');
-      const defEl = document.getElementById('devCfgDefaultDispatch');
       const label = (labelEl ? labelEl.value : '').trim();
       if (!label) {
         if (errEl) errEl.textContent = '请填写设备名称';
@@ -587,14 +599,19 @@ function openOwnerDeviceConfig(device, rooms, options) {
       const ttlPatch = ttlVal && ttlVal !== 'keep'
         ? {ttl_seconds: ttlVal === 'never' ? null : Number(ttlVal)}
         : {};
+      const restrict = !!restrictEl?.checked;
+      const defaultDispatch = !restrict && !!defEl?.checked;
+      const selected = roomChecks().filter(input => input.checked).map(input => input.dataset.deviceRoom);
+      const scopeChanged = restrict || defaultDispatch !== !!device.default_dispatch
+        || roomChecks().some(input => input.checked !== granted.has(input.dataset.deviceRoom));
       const [ok, res] = await post('/api/devices/config', {
         id: device.id,
         label,
         ...ttlPatch,
-        default_dispatch: !!(defEl && defEl.checked),
-        ...(document.getElementById('devCfgRestrict')?.checked ? {restrict: true} : {}),
+        ...(scopeChanged ? {default_dispatch: defaultDispatch,
+          dispatch_rooms: device.personal && defaultDispatch ? [] : selected} : {}),
+        ...(restrict ? {restrict: true} : {}),
         ...(Boolean(document.getElementById('devCfgReadOnly')?.checked) !== !!device.read_only ? {read_only: !!document.getElementById('devCfgReadOnly')?.checked} : {}),
-        dispatch_rooms: roomChecks().filter(input => input.checked).map(input => input.dataset.deviceRoom),
       });
       if (!ok) {
         if (errEl) errEl.textContent = (res && res.error) || '保存失败';

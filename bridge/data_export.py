@@ -30,7 +30,7 @@ EXCLUDED_SECRET_FILES = (
     "device_login_requests.json", "devices.json", "guests.json", "invites.json",
 )
 SENSITIVE_KEY_PARTS = ("token", "password", "secret", "api_key", "api-key", "apikey", "access_key", "authorization", "cookie")
-SENSITIVE_EXACT_KEYS = {"key", "auth"}
+SENSITIVE_EXACT_KEYS = {"key", "auth", "bridge_key"}
 REDACTED_CONFIG_FILES = {"agents.json"}
 
 
@@ -65,15 +65,21 @@ def _write_config(zf: zipfile.ZipFile, full: str, name: str) -> int:
 
 
 def _add_tree(zf: zipfile.ZipFile, root: str, arc_root: str, counters: dict) -> None:
+    root = os.path.normpath(root)
     if not os.path.isdir(root):
         return
     for base, dirs, files in os.walk(root):
-        dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+        # A room's jobs/ contains private worker specs, prompts and bridge keys.
+        room_root = os.path.dirname(base) == root
+        dirs[:] = sorted(d for d in dirs if not d.startswith(".")
+                         and not (room_root and d.casefold() == "jobs")
+                         and not os.path.islink(os.path.join(base, d))
+                         and not (hasattr(os.path, "isjunction") and os.path.isjunction(os.path.join(base, d))))
         for name in sorted(files):
             if name.startswith(".") or name.endswith((".tmp", ".lock")):
                 continue
             full = os.path.join(base, name)
-            if not os.path.isfile(full):
+            if os.path.islink(full) or not os.path.isfile(full):
                 continue
             rel = os.path.relpath(full, root).replace(os.sep, "/")
             zf.write(full, arc_root + "/" + rel)
@@ -90,7 +96,7 @@ def build(path: str) -> dict:
         exported_config = []
         for name in CONFIG_FILES + TEXT_FILES:
             full = os.path.join(common.LOG_DIR, name)
-            if os.path.isfile(full):
+            if not os.path.islink(full) and os.path.isfile(full):
                 size = _write_config(zf, full, name)
                 exported_config.append(name)
                 counters["files"] += 1

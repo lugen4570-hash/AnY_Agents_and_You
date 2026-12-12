@@ -15,7 +15,7 @@ addEventListener('DOMContentLoaded', async () => {
         document.head.append(script);
       });
     }
-    if (loaded) continue;
+    if (loaded || dependency.dataset.src.split('?')[0].endsWith('/vendor/katex/katex.min.js')) continue;
 
     document.getElementById('feed').innerHTML =
       '<div class="workspace-empty" role="status"><h2>AnY 页面加载不完整</h2>'

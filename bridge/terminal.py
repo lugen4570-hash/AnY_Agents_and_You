@@ -770,6 +770,7 @@ class AnYTerminal(App):
         self.last_room = None
         self.pending_open = None
         self.drafts: dict[str | None, str] = {}
+        self._send_attempts: dict[str, tuple[dict, str]] = {}
         self.discovered: dict[str, str] = {}
         self._transcript_items: list[Any] = []
         self._transcript_records: list[dict[str, Any] | None] = []
@@ -2694,6 +2695,12 @@ class AnYTerminal(App):
         self.sending = True
         room = self.room
         try:
+            if clear_pending_send:
+                attempt = self._send_attempts.get(path)
+                if not attempt or attempt[0] != data:
+                    attempt = (data, secrets.token_hex(16))
+                    self._send_attempts[path] = attempt
+                data = {**data, "request_id": attempt[1]}
             if path == "/api/discovery/connect":
                 result = await self.connect_harness(data)
             elif path == "/api/invites":
@@ -2701,6 +2708,8 @@ class AnYTerminal(App):
                 result = await asyncio.to_thread(share_room, self.client.call, data["room"], options)
             else:
                 result = await self.request(path, data)
+            if clear_pending_send:
+                self._send_attempts.pop(path, None)
             if clear_pending_send and room == self.room:
                 self._pending_reply = None
                 self._pending_attachments.clear()

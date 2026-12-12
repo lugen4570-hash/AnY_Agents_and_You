@@ -177,6 +177,7 @@ def spawn_job(
         "upto": upto,
         "ver": ver,
         "pre_tree": pre_tree,
+        "snapshot_excluded": getattr(pre_tree, "excluded", None),
         "raw_snapshot": raw_snapshot,
         "t0": t0,
         "model_revision": model_revision,
@@ -320,6 +321,24 @@ def has_active_jobs(room: Any) -> bool:
     return False
 
 
+def _authorized_dispatch(room, data):
+    from . import devices
+    mode = data.get("mode") or room.mode()
+    try:
+        context = (access.DispatchContext.restore(data["dispatch"]) if data.get("dispatch")
+                   else room.dispatch_context(data.get("source_message"), mode))
+    except (KeyError, TypeError, ValueError):
+        return None
+    if context is None or access.can_dispatch(room, context, data.get("ai") or ""):
+        return None
+    if mode == "work":
+        path = room.workdir()
+        if (os.path.normcase(os.path.realpath(data.get("workdir") or path)) != os.path.normcase(os.path.realpath(path))
+                or not devices.dispatch_work_allowed(context.devices(), path)):
+            return None
+    return context.limited(mode)
+
+
 def apply_job_result(room: Any, job_path: str, data: dict[str, Any], *, was_stopped: bool = False) -> bool:
     """Atomically claim a finished job and apply its reply/state into `room`."""
     with _collect_lock:
@@ -342,6 +361,9 @@ def apply_job_result(room: Any, job_path: str, data: dict[str, Any], *, was_stop
     upto = int(data.get("upto", -1))
     ver = int(data.get("ver", 0))
     pre_tree = data.get("pre_tree")
+    if pre_tree and isinstance(data.get("snapshot_excluded"), list):
+        from .workspace import SnapshotTree
+        pre_tree = SnapshotTree(pre_tree, data["snapshot_excluded"])
     raw_snapshot = data.get("raw_snapshot") is True
     t0 = float(data.get("t0") or time.time())
     t1 = float(data.get("finished_at") or time.time())
@@ -350,10 +372,8 @@ def apply_job_result(room: Any, job_path: str, data: dict[str, Any], *, was_stop
         if pre_tree is not None:
             room.record_step(ai, pre_tree, edits, t0, t1, raw_snapshot=raw_snapshot)
         return True
-    context = access.DispatchContext.restore(data["dispatch"]) if data.get("dispatch") else room.dispatch_context(source, mode)
-    from . import devices
-    if (context is None or access.can_dispatch(room, context, ai)
-            or (mode == "work" and not devices.dispatch_work_allowed(context.devices(), room.workdir()))):
+    context = _authorized_dispatch(room, data)
+    if context is None:
         if pre_tree is not None:
             room.record_step(ai, pre_tree, edits, t0, t1, raw_snapshot=raw_snapshot)
         return True
@@ -470,11 +490,14 @@ def _reattach_watcher(room: Any, job_path: str, data: dict[str, Any]) -> None:
             with room.ai_lock(ai):
                 with room.turn_ready:
                     room.turn_ready.wait_for(lambda: ai not in room.interrupting)
-                    if source in room.recalled:
+                    context = _authorized_dispatch(room, data)
+                    if source in room.recalled or context is None:
+                        cancel_jobs(room, [ai], source=source)
                         return
                     if ai not in room.state["running"]:
                         room.state["running"].append(ai)
                     room.turn_sources[ai] = source
+                    room.turn_dispatch[ai] = context
                     live_entry: dict[str, Any] = {
                         "text": data.get("live") or "",
                         "time": data.get("live_time") or "",

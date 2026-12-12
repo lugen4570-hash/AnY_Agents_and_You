@@ -52,6 +52,11 @@ html = ctx.render('结论：\n$$E=mc^2$$\n完。', true);
 assert.match(html, /katex-display/);
 assert.ok(!html.includes('$$'), 'no raw $$ remains');
 
+assert.match(ctx.render('标题\r\n$$x^2$$\r\n结束', true), /katex-display/);
+html = ctx.render('[<b> $x$](https://example.test)', true);
+assert.match(html, /<a href="https:\/\/example.test"[^>]*>&lt;b&gt; <span class="katex">/);
+assert.ok(!html.includes('\u0000'));
+
 // 3. 行内 \(…\) 公式
 html = ctx.render('设 \\(x\\) 是所有成员的详细状态。', true);
 assert.match(html, /class="katex"/, 'inline math must render');

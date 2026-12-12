@@ -2639,7 +2639,7 @@
         link.click();
         link.remove();
         setTimeout(()=>URL.revokeObjectURL(url),5000);
-        if(exportState)exportState.textContent='导出已开始下载。文件包含会议与配置，不包含访问密钥。';
+        if(exportState)exportState.textContent='已开始下载，已排除后台任务文件。消息和附件可能含敏感信息，旧版导出包可能包含任务密钥，请勿公开分享。';
       }catch(error){
         if(exportState)exportState.textContent=error.message||'导出失败';
       }finally{exportBtn.disabled=false}

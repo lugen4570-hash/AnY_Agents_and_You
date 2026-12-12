@@ -51,7 +51,7 @@ function render(t,md){
       const body=nl>=0?p.slice(nl+1):p;
       h+='<pre'+(lang?' data-lang="'+esc(lang)+'"':'')+'>'+(lang?'<span class="code-lang">'+esc(lang)+'</span>':'')+'<code>'+highlightCode(body,lang)+'</code></pre>';
     }
-    else h+=md?mdBlock(extractDisplayMath(p,dmath)):esc(p);
+    else h+=md?mdBlock(extractDisplayMath(p.replace(/\r\n?/g,'\n').replace(/[\u0000\u0002]/g,''),dmath)):esc(p);
   });
   return dmath.length?h.replace(/\u0002(\d+)\u0002/g,(_,n)=>dmath[+n]||''):h;
 }
@@ -68,12 +68,13 @@ function mdInline(s){
     const html=renderMath(tex,false);
     return html==null?m:pre+keep(html);
   });
-  s=s.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g,(_,tx,u)=>keep('<a href="'+esc(u)+'" target="_blank" rel="noopener">'+esc(tx)+'</a>'));
+  const restore=text=>text.replace(/\u0000(\d+)\u0000/g,(_,n)=>hold[+n]||'');
+  s=s.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)\u0000]+)\)/g,(_,tx,u)=>keep('<a href="'+esc(u)+'" target="_blank" rel="noopener">'+restore(esc(tx))+'</a>'));
   s=s.replace(/(^|[^"\w\u0000])(https?:\/\/[^\s<>\u0000]+?)([.,;:!?)）。，；：！？]*(?:\s|$))/g,(_,a,u,z)=>a+keep('<a href="'+esc(u)+'" target="_blank" rel="noopener">'+esc(u)+'</a>')+z);
   s=esc(s);
   s=s.replace(/\*\*([^*\n]+?)\*\*/g,'<strong>$1</strong>').replace(/~~([^~\n]+?)~~/g,'<del>$1</del>');
   s=s.replace(/(^|[^*\w])\*([^*\s][^*\n]*?)\*(?![*\w])/g,'$1<em>$2</em>');
-  return s.replace(/\u0000(\d+)\u0000/g,(_,n)=>hold[+n]);
+  return restore(s);
 }
 function mdBlock(t){
   const L=t.replace(/\r/g,'').split('\n');let h='',i=0;const para=[];
@@ -660,12 +661,21 @@ async function send(){
       return;
     }
   }
+  if(rid!==RID||sendingRooms.has(rid))return;
   saveDraft();sendingRooms.add(rid);
   try{
     const body={text,attachments:atts.map(a=>({path:a.path,kind:a.kind}))};
     if(qm){body.reply_to=qm.id;if(qm.part)body.reply_part=qm.part}
+    const pending=getDraft(rid),payload=JSON.stringify(body);
+    if(pending.sendAttempt?.payload!==payload){
+      const id=globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
+      pending.sendAttempt={payload,id};
+      persistDraft(rid,pending);
+    }
+    body.request_id=pending.sendAttempt.id;
     const r=await fetch(api('send'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     if(!r.ok)throw new Error((await r.json()).error||'发送失败');
+    delete pending.sendAttempt;
     if(rid===RID)saveDraft();
     const draft=getDraft(rid);
     if(draft.text===original)draft.text='';

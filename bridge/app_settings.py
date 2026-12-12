@@ -9,7 +9,7 @@ from . import common
 
 LOCK = threading.RLock()
 
-DEFAULTS = {
+DEFAULTS: dict[str, Any] = {
     "global_instructions": "",
     "response_language": "auto",
     "default_room_mode": "discuss",
@@ -70,7 +70,7 @@ def _int_field(changes: dict, key: str, minimum: int, maximum: int, message: str
 def validate(changes: dict) -> dict:
     if not isinstance(changes, dict) or set(changes) - set(DEFAULTS):
         raise AppSettingsError("包含不可修改的应用设置字段")
-    out = {}
+    out: dict[str, Any] = {}
     if "global_instructions" in changes:
         value = changes["global_instructions"]
         if not isinstance(value, str) or "\x00" in value or len(value) > 4000:

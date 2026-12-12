@@ -135,6 +135,8 @@ class T(unittest.TestCase):
         seq1 = ROOM.record_step("claude", pre1, [{"path": fa}, {"path": fb}], 10.0, 11.0)
         self.assertIsNotNone(seq1)
         real_replace = os.replace
+        sentinel = Path(fa + ".rt_undo.tmp")
+        sentinel.write_bytes(b"user file")
 
         def fail_on_b(src, dst):
             if os.path.basename(dst) == "b.txt" and src.endswith(".rt_undo.tmp"):
@@ -150,7 +152,7 @@ class T(unittest.TestCase):
         with open(fb, encoding="utf-8") as fh:
             self.assertEqual(fh.read(), "b-v2")
         self.assertFalse(ROOM.meta["steps"][str(seq1)]["undone"])
-        self.assertFalse(os.path.exists(fa + ".rt_undo.tmp"))
+        self.assertEqual(sentinel.read_bytes(), b"user file")
         self.assertFalse(os.path.exists(fb + ".rt_undo.tmp"))
 
         # 先删掉新建文件再覆盖已有文件时失败，应把已删的新建文件恢复
@@ -174,6 +176,35 @@ class T(unittest.TestCase):
             self.assertEqual(fh.read(), "created-once")
         with open(fa, encoding="utf-8") as fh:
             self.assertEqual(fh.read(), "a-v3")
+
+    def test_undo_protects_previously_ignored_paths_and_unverified_legacy_additions(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+            ws.git(["init", "-q"], d)
+            room = R.rooms.create("ignore changes", "", d)
+            rules = Path(d, ".gitignore")
+            rules.write_bytes(b"settings.txt\nprivate/\n")
+            Path(d, "private").mkdir()
+            old = [Path(d, "settings.txt"), Path(d, "private/key.txt")]
+            new = Path(d, "new.txt")
+            for item in old:
+                item.write_bytes(b"original")
+            before = ws.snapshot_tree(d)
+            rules.write_bytes(b"")
+            for item in [*old, new]:
+                item.write_bytes(b"modified")
+            seq = room.record_step("claude", before, list(map(str, [rules, *old, new])), 1, 2)
+            step = room.meta["steps"][str(seq)]
+            for entry in step["files"][1:3]:
+                self.assertTrue(entry["nb"])
+                self.assertNotIn("post_blob", entry)
+            added = step["files"][-1]
+            self.assertTrue(added.pop("confirmed_new"))
+            self.assertFalse(room.undo_step(seq)[0])
+            self.assertTrue(new.exists())
+            added["confirmed_new"] = True
+            self.assertEqual(room.undo_step(seq), (True, ""))
+            self.assertFalse(new.exists())
+            self.assertEqual([item.read_bytes() for item in old], [b"modified"] * 2)
 
     def test_sha256_snapshot_restores_existing_files_and_rejects_old_misclassified_deletions(self):
         with tempfile.TemporaryDirectory(prefix="rt_sha256_", ignore_cleanup_errors=True) as d:

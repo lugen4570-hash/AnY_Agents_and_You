@@ -450,18 +450,13 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/devices":
             from . import cloud_account, cloud_host
             dispatch_map = R.rooms.device_dispatch_map()
-            device_rows = devices.listing(getattr(self, "_device_id", ""))
-            for item in device_rows:
-                item["dispatch_rooms"] = list(dispatch_map.get(item["id"], []))
             rooms = [
                 {"id": row["id"], "title": row["title"], "project": row.get("project", ""),
                  "standalone": bool(row.get("standalone")), "archived": bool(row.get("archived"))}
                 for row in R.rooms.listing()
             ]
-            for item in device_rows:
-                if item["personal"]:
-                    item["dispatch_rooms"] = [row["id"] for row in rooms
-                                              if devices.can_dispatch(item["id"], row["id"], False)]
+            device_rows = devices.listing(getattr(self, "_device_id", ""),
+                                          room_ids=[row["id"] for row in rooms], dispatch_map=dispatch_map)
             return self._json(200, {"account": devices.account(), "devices": device_rows, "rooms": rooms,
                                     "pending_requests": devices.pending_login_requests(),
                                     "network": self._network_snapshot(),
@@ -1128,6 +1123,8 @@ class Handler(BaseHTTPRequestHandler):
                 if ttl_val is not None and (type(ttl_val) is not int or ttl_val not in devices.DEVICE_LINK_TTLS):
                     return self._json(400, {"error": "请选择有效的连接有效期"})
                 ttl_kwargs["ttl_seconds"] = ttl_val
+            if data.get("restrict") is True and dispatch_rooms is None:
+                dispatch_rooms = []
             if dispatch_rooms is not None:
                 if not isinstance(dispatch_rooms, list) or any(not isinstance(rid, str) for rid in dispatch_rooms):
                     return self._json(400, {"error": "已授权会话列表格式无效"})
@@ -1145,20 +1142,18 @@ class Handler(BaseHTTPRequestHandler):
                 )
             except devices.DeviceError as error:
                 return self._json(error.code, {"error": str(error)})
-            if dispatch_rooms is not None:
+            if dispatch_rooms is not None and not updated["personal"]:
                 try:
-                    assigned = R.rooms.set_device_dispatch(device_id, () if updated["personal"] else dispatch_rooms)
-                    if updated["personal"]:
-                        assigned = [row["id"] for row in R.rooms.listing()
-                                    if devices.can_dispatch(device_id, row["id"], False)]
+                    R.rooms.set_device_dispatch(device_id, dispatch_rooms)
                 except OSError:
                     return self._json(500, {"error": "无法保存会话设备授权，请检查数据目录权限"})
-            else:
-                assigned = list(R.rooms.device_dispatch_map().get(device_id, []))
+            rows = devices.listing(room_ids=[row["id"] for row in R.rooms.listing()],
+                                   dispatch_map=R.rooms.device_dispatch_map())
+            updated = next((row for row in rows if row["id"] == device_id), updated)
             for room in R.rooms.all():
                 if not room.device_can_dispatch(device_id):
                     room.revoke_dispatch_device(device_id)
-            return self._json(200, {"ok": True, "device": {**updated, "dispatch_rooms": assigned}})
+            return self._json(200, {"ok": True, "device": updated})
         if path == "/api/devices/revoke":
             try:
                 device_id = str(data.get("id") or "")
@@ -1396,11 +1391,9 @@ class Handler(BaseHTTPRequestHandler):
             path = r.workdir()
             devices.set_remote_workspace(path, data["allow"])
             if not data["allow"]:
-                ids = [row["id"] for row in devices.listing() if row["personal"]]
                 for room in R.rooms.all():
-                    if not devices.remote_workspace_allowed(room.workdir()):
-                        for device_id in ids:
-                            room.revoke_dispatch_device(device_id)
+                    if os.path.normcase(os.path.realpath(room.workdir())) == os.path.normcase(os.path.realpath(path)):
+                        room.revoke_workspace_dispatch()
             return self._json(200, {"ok": True, "remote_workspace": data["allow"]})
         if device and (act == "undo" or (act == "turn/retry" and data.get("action") == "undo")
                        or (act == "turn/approval" and data.get("decision") == "allow")):
@@ -1410,14 +1403,10 @@ class Handler(BaseHTTPRequestHandler):
             R.set_last(r.id)
             return self._json(200, {"ok": True})
         if act == "send":
-            text = str(data.get("text", "")).strip()
-            atts = r.clean_attachments(data.get("attachments"))
-            if not text and not atts:
-                return self._json(400, {"error": "empty"})
-            reply = r.make_reply(data.get("reply_to"), data.get("reply_part")) if data.get("reply_to") is not None else None
-            R.set_last(r.id)
-            r.handle_message("你", text, atts, reply_to=reply, dispatch_device=device)
-            return self._json(200, {"ok": True})
+            status, response = r.send_once(data, device)
+            if status == 200:
+                R.set_last(r.id)
+            return self._json(status, response)
         if act == "recall":
             return self._recall(r, data.get("id"), "你")
         if act in ("rename", "session/reset"):

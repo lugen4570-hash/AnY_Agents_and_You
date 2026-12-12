@@ -782,6 +782,7 @@ def main(argv=None):
     send = commands.add_parser("send", help="向指定会话发言，输出 JSON")
     send.add_argument("--host", dest="sub_host", default="", help="指定远程主机别名")
     send.add_argument("room", help="会话 ID")
+    send.add_argument("--request-id", help="网络中断后重试同一条消息时复用的发送编号")
     send.add_argument("text", help="消息文本，使用 - 从标准输入读入")
     messages = commands.add_parser("messages", help="读取指定会话消息，输出 JSON")
     messages.add_argument("--host", dest="sub_host", default="", help="指定远程主机别名")
@@ -948,7 +949,7 @@ def main(argv=None):
             result = client.call(room_path(args.room, f"messages?since={args.since}"))
         elif args.command == "send":
             message = sys.stdin.read() if args.text == "-" else args.text
-            result = client.call(room_path(args.room, "send"), {"text": message})
+            result = client.call(room_path(args.room, "send"), {"text": message, "request_id": args.request_id or token_hex(16)})
         else:
             if not all(importlib.util.find_spec(name) for name in ("textual", "rich")):
                 raise CliError('请先在源码目录运行 python -m pip install -e ".[cli]"。')

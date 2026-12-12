@@ -760,7 +760,7 @@ def update_cloud_epoch(url, account_id, epoch):
             host.update(account=account_id, epoch=epoch, pending=False)
             host.pop("setup_approval", None)
             host.pop("setup_recovery", None)
-            changes = {"cloud_host": host}
+            changes: dict = {"cloud_host": host}
             revoked = []
             agents = set()
             if epoch > before:
@@ -839,10 +839,11 @@ def verify(token):
         return public(row)
 
 
-def listing(current=""):
+def listing(current="", *, room_ids=None, dispatch_map=None):
     with LOCK:
         rows = [row for row in _devices() if not row.get("revoked")]
         now = time.time()
+        enabled = room_ids is not None and not dispatch_frozen() and cloud_host_current()
         out = []
         for row in sorted(rows, key=lambda item: item.get("created") or 0, reverse=True):
             item = public(row)
@@ -850,6 +851,17 @@ def listing(current=""):
             item["expired"] = deadline is not None and deadline <= now
             item["online"] = not item["expired"] and now - float(row.get("last_seen") or 0) <= 90
             item["current"] = str(row.get("id")) == str(current or "")
+            if room_ids is not None:
+                if item["personal"]:
+                    scope = row.get("dispatch_scope")
+                    all_rooms = scope is None and item["default_dispatch"]
+                    item["default_dispatch"] = all_rooms
+                    selected = set(scope or ())
+                    configured = [rid for rid in room_ids if all_rooms or rid in selected]
+                else:
+                    configured = list((dispatch_map or {}).get(item["id"], ()))
+                item["configured_dispatch_rooms"] = configured
+                item["dispatch_rooms"] = configured if enabled and not item["read_only"] and not item["expired"] else []
             out.append(item)
         return out
 
@@ -911,8 +923,11 @@ def configure(device_id, *, label=None, default_dispatch=None, dispatch_rooms=No
                 row["personal"] = False
                 row["default_dispatch"] = False
                 row.pop("dispatch_scope", None)
+            elif default_dispatch is True:
+                row["dispatch_scope"] = None
             elif dispatch_rooms is not None:
-                row["dispatch_scope"] = None if row["default_dispatch"] else list(dispatch_rooms)
+                row["default_dispatch"] = False
+                row["dispatch_scope"] = list(dispatch_rooms)
         _save("devices.json", {"devices": rows})
         return public(row)
 

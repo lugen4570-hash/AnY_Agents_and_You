@@ -14,7 +14,7 @@ MAX_REPLY = 48 * 1024
 TIMEOUT = 120
 
 
-def configured(pid):
+def configured(pid: str) -> dict[str, str] | None:
     image = devices.discussion_image(pid)
     docker = shutil.which("docker") if image else None
     if docker and IMAGE_ID.fullmatch(image):
@@ -56,9 +56,11 @@ def discuss(runner, question, cancelled, *, work=False):
     output = bytearray()
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as process:
         def read_reply():
+            assert process.stdout is not None
             output.extend(process.stdout.read(MAX_REPLY + 1))
 
         def send_question():
+            assert process.stdin is not None
             try:
                 with process.stdin:
                     process.stdin.write(question.encode("utf-8")[:16 * 1024])

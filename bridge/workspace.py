@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """干活模式：存档点、改动清单、撤回要用到的 git 小工具。都按传进来的工作文件夹干活，不认"当前会议"。"""
-import difflib, hashlib, os, re, shutil, subprocess, threading, time
+import difflib, hashlib, os, re, shutil, subprocess, threading, time, unicodedata
 
 from .common import LOG_DIR, NO_WINDOW, get_logger, in_dir, norm
 
@@ -177,6 +177,33 @@ def _raw_snapshot_blobs(top, env):
         git(["update-index", "-z", "--index-info"], top, env, input_data=b"".join(updates))
 
 
+def _path_key(path):
+    normalized = unicodedata.normalize("NFC", path).casefold()
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+
+
+class SnapshotTree(str):
+    """Git tree ID plus a turn-local inventory of paths outside the private index."""
+    excluded: list[str] | None
+
+    def __new__(cls, tree, excluded=None):
+        value = super().__new__(cls, tree)
+        value.excluded = excluded
+        return value
+
+
+def _excluded_paths(top, env):
+    # No --exclude-standard here. Include ignored files but collapse untracked
+    # directories, so we never need to read their contents or store their names.
+    result = git(["ls-files", "--others", "--directory", "-z"], top, env, check=False)
+    if result.returncode or result.stderr:
+        return None
+    try:
+        return sorted({_path_key(p.rstrip("/")) for p in result.stdout.decode("utf-8").split("\0") if p})
+    except UnicodeDecodeError:
+        return None
+
+
 def snapshot_tree(cwd):
     """不碰用户的 index 和当前分支，把工作区现状（不含 .gitignore 忽略的、不含会议室自己的目录）拍成一棵 tree，返回 tree id。
     用一份私有 index 文件（首次从用户 index 复制，之后沿用，保住文件状态缓存，不用每次重算大文件）。"""
@@ -230,7 +257,8 @@ def snapshot_tree(cwd):
         else:
             raise RuntimeError("Git 存档在排除不可索引路径后仍未完成")
         _raw_snapshot_blobs(top, env)
-        return git(["write-tree"], top, env).decode().strip()
+        tree = git(["write-tree"], top, env).decode().strip()
+        return SnapshotTree(tree, _excluded_paths(top, env))
 
 
 def save_checkpoint(cwd, ref_name, seq, pre_tree, files=()):
@@ -305,7 +333,8 @@ def snap_excluded(full):
 
 
 def is_ignored(cwd, full):
-    return git(["check-ignore", "-q", "--", full], cwd, check=False).returncode == 0
+    # Only exit code 1 proves the file is not ignored.
+    return git(["check-ignore", "-q", "--", full], cwd, check=False).returncode != 1
 
 
 def split_edits(edits, top, wd):
@@ -329,9 +358,18 @@ def split_edits(edits, top, wd):
 
 def build_files(cwd, pre_tree, inside):
     """对 AI 记录里的每个文件：读"改前"（pre_tree 里的 blob）和"改后"（现在磁盘上的字节，存 sha256）。没变化的不算。"""
-    inside = [(rel, full) for rel, full in inside if not snap_excluded(full)
+    inside = [(rel, full) for rel, full in inside if ".git" not in rel.casefold().split("/") and not snap_excluded(full)
               and (not os.path.lexists(full) or os.path.isfile(full))]
     blobs = tree_blobs(cwd, pre_tree, [r for r, _ in inside])
+    excluded = getattr(pre_tree, "excluded", None)
+    protected = set(excluded or ())
+    if excluded is not None and any(oid is None for oid in blobs.values()):
+        # Also protect aliases on case-insensitive volumes and submodule paths.
+        names = git(["ls-tree", "-r", "--full-tree", "--name-only", "-z", pre_tree], cwd)
+        try:
+            protected.update(_path_key(p) for p in names.decode("utf-8").split("\0") if p)
+        except UnicodeDecodeError:
+            excluded = None
     files = []
     for rel, full in inside:
         pre = blobs.get(rel)
@@ -346,10 +384,14 @@ def build_files(cwd, pre_tree, inside):
         if data is not None and pre is not None and blob_sha(data, pre) == pre:
             continue   # 它碰了但内容没变
         nb = False
-        if pre is None:   # 改前快照里没有它：新建的，或者是被 git 忽略 / 会议室自己目录里的 -> 还原不了
-            nb = is_ignored(cwd, full)
+        if pre is None:
+            parts = rel.split("/")
+            nb = (excluded is None or is_ignored(cwd, full)
+                  or any(_path_key("/".join(parts[:i])) in protected for i in range(1, len(parts) + 1)))
         record = {"path": rel, "st": "A" if pre is None else ("D" if data is None else "M"), "pre": pre,
                   "post": None if data is None else sha256_of(data), "nb": nb}
+        if pre is None and not nb:
+            record["confirmed_new"] = True
         if not nb and data is not None and len(data) <= DIFF_MAX_BYTES and b"\0" not in data:
             try:
                 record["post_blob"] = git(["hash-object", "-w", "--stdin"], cwd, input_data=data).decode().strip()

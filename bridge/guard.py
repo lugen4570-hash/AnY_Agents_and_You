@@ -24,7 +24,7 @@ CLAIM_MAX = 240
 USER = "你"
 
 _PREFS_LOCK = threading.Lock()
-_PREFS_CACHE = (0.0, None)
+_PREFS_CACHE: tuple[float, tuple[int, int, int] | None] = (0.0, None)
 
 
 def configured_limits():

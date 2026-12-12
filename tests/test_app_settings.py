@@ -85,6 +85,12 @@ class AppSettingsTest(unittest.TestCase):
     def test_export_contains_meetings_and_config_but_not_credentials(self):
         os.makedirs(os.path.join(common.MEET_DIR, "room-a", "files"), exist_ok=True)
         os.makedirs(common.TRASH_DIR, exist_ok=True)
+        for root in (common.MEET_DIR, common.TRASH_DIR):
+            jobs = os.path.join(root, "room-a", "jobs")
+            os.makedirs(jobs, exist_ok=True)
+            for status in ("running", "done", "cancelled", "collected"):
+                with open(os.path.join(jobs, status + ".json"), "w", encoding="utf-8") as handle:
+                    json.dump({"status": status, "bridge_key": "private-marker"}, handle)
         with open(os.path.join(common.MEET_DIR, "room-a", "meeting.json"), "w", encoding="utf-8") as handle:
             handle.write('{"title":"导出测试"}')
         with open(os.path.join(common.MEET_DIR, "room-a", "files", "note.txt"), "w", encoding="utf-8") as handle:
@@ -100,6 +106,8 @@ class AppSettingsTest(unittest.TestCase):
         self.assertGreaterEqual(manifest["files"], 3)
         with zipfile.ZipFile(target) as zf:
             names = set(zf.namelist())
+            self.assertFalse(any("/jobs/" in name for name in names))
+            self.assertFalse(any(b"private-marker" in zf.read(name) for name in names))
             self.assertIn("meetings/room-a/meeting.json", names)
             self.assertIn("meetings/room-a/files/note.txt", names)
             self.assertIn("config/app_settings.json", names)

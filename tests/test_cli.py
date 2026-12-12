@@ -41,6 +41,14 @@ class CojamCliTest(unittest.TestCase):
                               cwd=ROOT, input=stdin, capture_output=True, text=True, encoding="utf-8",
                               env={**os.environ, "PYTHONIOENCODING": "utf-8"}, timeout=10)
 
+    def test_send_request_id_survives_command_retry(self):
+        meeting = room.rooms.create("CLI retry", wd=DATA.name, participants=[])
+        for _ in range(2):
+            result = self.command("send", meeting.id, "hello", "--request-id", "retry-01")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout)["id"], 0)
+        self.assertEqual(len(meeting.messages), 1)
+
     def test_external_contact_and_room_share_commands(self):
         def run(*args):
             result = self.command(*args)
@@ -489,11 +497,16 @@ class CojamCliTest(unittest.TestCase):
                         await wait_for(pilot, lambda: "一并公开" in str(app.query_one("#activity", Static).content))
                         await wait_for(pilot, lambda: app.query_one("#debate-bar").display)
                         self.assertFalse(app.query_one("#debate-bar").has_class("expanded"))
-                        await pilot.click("#debate-bar-toggle")
+                        toggle = app.query_one("#debate-bar-toggle")
+                        await wait_for(pilot, lambda: toggle.region.width > 0 and toggle.region.height > 0)
+                        await pilot.pause()
+                        self.assertTrue(await pilot.click(toggle, offset=(toggle.region.width // 2, 0)),
+                                        f"debate toggle was not hit at {toggle.region}")
                         await wait_for(pilot, lambda: app.query_one("#debate-bar").has_class("expanded"))
                         self.assertIn("终端验证议题", str(app.query_one("#debate-bar-body", Static).content))
-                        await pilot.pause(0.25)
-                        await pilot.click("#debate-bar-toggle")
+                        await wait_for(pilot, lambda: not toggle.has_class("-active"))
+                        self.assertTrue(await pilot.click(toggle, offset=(toggle.region.width // 2, 0)),
+                                        f"debate toggle was not hit at {toggle.region}")
                         await wait_for(pilot, lambda: not app.query_one("#debate-bar").has_class("expanded"))
                         self.assertFalse(any("开始论道：终端验证议题" in line.text for line in app.query_one(RichLog).lines))
                         app.composer.set_text("/debate-finish")

@@ -146,6 +146,20 @@ vm.runInContext(draft+'\nlet quote=null;\n'+send,context);
   const saved=JSON.parse(storage.getItem('any.draft.first'));
   assert.equal(saved.text,value);assert.deepEqual(saved.attachments,[{path:'next.png',kind:'image'}]);
   assert.equal(writes,0);
+  const ids=[];
+  context.alert=()=>{};
+  context.fetch=async(url,{body})=>{
+    ids.push(JSON.parse(body).request_id);
+    if(ids.length===1)throw Error('lost response');
+    return {ok:true};
+  };
+  await context.send();
+  vm.runInContext("drafts.clear();restoreDraft();",context);
+  await context.send();
+  assert.ok(ids[0]);assert.equal(ids[0],ids[1]);
+  value='正在输入第二条';
+  await context.send();
+  assert.notEqual(ids[2],ids[1]);
 })().catch(e=>{console.error(e);process.exitCode=1});
 '''
         result = subprocess.run(['node', '-e', script], cwd=root, capture_output=True, text=True, timeout=15)
@@ -833,6 +847,20 @@ vm.runInContext(fs.readFileSync('static/connections.js', 'utf8'), context);
   assert.deepEqual(JSON.parse(JSON.stringify(posted[0][1])), {
     id: 'dev_1', label: '工作平板', default_dispatch: true, dispatch_rooms: ['r1', 'r2'],
   });
+  context.openOwnerDeviceConfig({...dev, personal:true, default_dispatch:true,
+    configured_dispatch_rooms:['r1','r2'], dispatch_rooms:[], read_only:true}, rooms, {});
+  assert.equal(node('devCfgScope').hidden,true);
+  assert.ok(roomChecks.every(input=>input.disabled));
+  await node('devCfgSave').onclick();
+  assert.equal(posted[1][1].read_only,false);
+  assert.ok(!('dispatch_rooms' in posted[1][1]));
+  node('devCfgDefaultDispatch').checked=false;
+  node('devCfgDefaultDispatch').onchange();
+  assert.equal(node('devCfgScope').hidden,false);
+  assert.ok(roomChecks.every(input=>!input.disabled));
+  roomChecks[1].checked=false;
+  await node('devCfgSave').onclick();
+  assert.deepEqual(Array.from(posted[2][1].dispatch_rooms),['r1']);
 })().catch(e => { console.error(e); process.exitCode = 1; });
 '''
         result = subprocess.run(['node', '-e', script], cwd=root, capture_output=True, text=True, timeout=15)
@@ -1354,6 +1382,11 @@ async function load(failCount) {
   assert.equal(reloads, 0);
   unavailable.button.onclick();
   assert.equal(reloads, 1);
+  files[1]='/static/vendor/katex/katex.min.js?v=1';
+  files[2]='/static/app-chat.js';
+  const optional = await load(5);
+  assert.equal(optional.requests.at(-1),files[2]);
+  assert.equal(optional.feed.innerHTML,'');
 })().catch(error => { console.error(error); process.exitCode = 1; });
 '''
         result = subprocess.run(['node', '-e', script], cwd=root, capture_output=True, text=True, timeout=15)

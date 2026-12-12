@@ -7,7 +7,7 @@
 3. 增量在拿到锁之后才取快照，所以排着队的那段时间里新来的消息也会带上。
 
 本文件后半段是会议目录的增删（新建、列表、归档、回收站）和 Rooms（已经读进内存的会议）。"""
-import copy, json, math, os, queue, re, secrets, shutil, stat, subprocess, threading, time
+import copy, json, math, os, queue, re, secrets, shutil, stat, subprocess, tempfile, threading, time
 from contextlib import ExitStack
 from datetime import datetime
 from typing import Any, Sequence
@@ -41,6 +41,25 @@ CLOSING = "现在轮到你（%s）回复。只输出你要说的话，不要加�
 # 每场会议每个 AI 一把钥匙：会议室起 claude / codex 时带上，它们的钩子、MCP 调用拿这把钥匙证明"我是哪场会议的哪个 AI"
 KEYS: dict[str, tuple[str, str]] = {}            # 钥匙 -> (会议号, ai)
 keys_lock = threading.Lock()
+
+
+def _replace_undo_file(full, data, suffix):
+    """Write beside the target without overwriting an existing user temp file."""
+    directory = os.path.dirname(full)
+    os.makedirs(directory, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=directory, suffix=suffix)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        if os.path.isfile(full):
+            shutil.copymode(full, tmp)
+        os.replace(tmp, full)
+    finally:
+        if os.path.lexists(tmp):
+            try:
+                os.remove(tmp)
+            except OSError as error:
+                logger.debug("Undo temp file remove failed (%s): %s", tmp, error)
 
 
 def who_by_key(key: str | None) -> tuple[str, str] | None:
@@ -226,6 +245,8 @@ class Room:
     def __init__(self, rid, d, meta, messages):
         self.id, self.dir, self.meta, self.messages = rid, d, meta, messages
         self.lock = threading.RLock()
+        self.send_receipts = {m["send_key"]: (m["send_digest"], m["id"]) for m in messages
+                              if m.get("send_key") and m.get("send_digest")}
         self.recall_order = list(dict.fromkeys(read_json(os.path.join(d, "recalled.json")) or []))
         self.recalled = set(self.recall_order)
         if self.recalled:
@@ -371,7 +392,7 @@ class Room:
         elif message.get("origin") != "external":
             self.turn_failures.pop(message.get("retry_ai", message["speaker"]), None)
 
-    def add_message(self, speaker, text, attachments=None, to_user=False, quiet=False, step=None, not_for=None, origin=None, reply_to=None, progress=None, duration=None, source=None, failure=None, retry_ai=None, approval=None, dispatch_device="", shared_with=None):
+    def add_message(self, speaker, text, attachments=None, to_user=False, quiet=False, step=None, not_for=None, origin=None, reply_to=None, progress=None, duration=None, source=None, failure=None, retry_ai=None, approval=None, dispatch_device="", shared_with=None, receipt=None):
         now = datetime.now()
         with self.lock:
             m = {"id": len(self.messages), "speaker": speaker, "text": text, "time": now.strftime("%H:%M:%S")}
@@ -379,6 +400,8 @@ class Room:
                 m["source_message"] = source
             if dispatch_device:
                 m["dispatch_device"] = dispatch_device
+            if receipt:
+                m["send_key"], m["send_digest"] = receipt
             if shared_with:
                 m["shared_with"] = list(shared_with)
             if failure:
@@ -420,6 +443,8 @@ class Room:
                     f.write("\n")
                 with open(os.path.join(self.dir, "log.jsonl"), "a", encoding="utf-8") as f:
                     f.write(json.dumps(m, ensure_ascii=False) + "\n")
+                if receipt:
+                    self.send_receipts[receipt[0]] = (receipt[1], m["id"])
         return m
 
     def _apply_recalls(self):
@@ -1221,12 +1246,27 @@ class Room:
             return True
 
     def revoke_dispatch_device(self, device_id):
+        self._revoke_dispatch(lambda context: device_id in context.devices(), device_id)
+
+    def revoke_workspace_dispatch(self):
+        def denied(context):
+            return context.ceiling == "work" and not devices.dispatch_work_allowed(context.devices(), self.workdir())
+
+        self._revoke_dispatch(denied)
+
+    def _revoke_dispatch(self, denied, device_id=None):
         with self.turn_ready:
-            running = [ai for ai, context in self.turn_dispatch.items() if device_id in context.devices()]
-            self.pending[:] = [job for job in self.pending if device_id not in job[3].devices()]
-            self._retain_queued_replies(lambda job: device_id not in job[3].devices())
-            if self.state.get("debate_active") and self.meta.get("debate", {}).get("device") == device_id:
+            running = [ai for ai, context in self.turn_dispatch.items() if denied(context)]
+
+            def keep(job):
+                return not denied(job[3])
+
+            self.pending[:] = [job for job in self.pending if keep(job)]
+            self._retain_queued_replies(keep)
+            if device_id and self.state.get("debate_active") and self.meta.get("debate", {}).get("device") == device_id:
                 self.state["debate_cancelled"] = True
+            if not running:
+                return
             self.interrupting.update(running)
             self.state["stopped"].update(running)
         try:
@@ -1603,6 +1643,9 @@ class Room:
                 for path, oid in ws.tree_blobs(top, tree, deletions).items():
                     if oid is not None:
                         return False, "该文件在原始存档中已存在，不能按新增文件撤回：" + path, None
+                if any(f.get("confirmed_new") is not True for f in st["files"]
+                       if not f.get("nb") and f["pre"] is None):
+                    return False, "旧存档无法确认新增文件，不能自动删除，请手动核对。", None
             items, conflicts = [], []
             for f in st["files"]:
                 if f.get("nb"):
@@ -1664,27 +1707,22 @@ class Room:
                     backup = None
                     if existed:
                         if os.path.islink(full):
-                            backup = ("link", os.readlink(full))
-                        else:
-                            with open(full, "rb") as fh:
-                                backup = ("file", fh.read())
+                            raise ValueError("无法安全撤回符号链接：" + f["path"])
+                        with open(full, "rb") as fh:
+                            backup = fh.read()
+                    if backup is None:
+                        matches = f["post"] is None
+                    else:
+                        digest = ws.sha256_of(backup) if st.get("v") == 2 else ws.blob_sha(backup, f["post"])
+                        matches = digest == f["post"]
+                    if not matches:
+                        raise ValueError("文件已变更，请重新核对：" + f["path"])
                     if f["pre"] is None:
                         if existed:
                             os.remove(full)
                         ws.remove_empty_dirs(full, top)
                     else:
-                        os.makedirs(os.path.dirname(full), exist_ok=True)
-                        tmp = full + ".rt_undo.tmp"
-                        try:
-                            with open(tmp, "wb") as fh:
-                                fh.write(olds[f["path"]])
-                            os.replace(tmp, full)
-                        finally:
-                            if os.path.lexists(tmp):
-                                try:
-                                    os.remove(tmp)
-                                except OSError as cleanup_err:
-                                    logger.debug("Undo temp file remove failed (%s): %s", tmp, cleanup_err)
+                        _replace_undo_file(full, olds[f["path"]], ".rt_undo.tmp")
                     applied.append((full, backup))
             except Exception as e:
                 for full, backup in reversed(applied):
@@ -1693,24 +1731,8 @@ class Room:
                             if os.path.lexists(full):
                                 os.remove(full)
                             ws.remove_empty_dirs(full, top)
-                        elif backup[0] == "link":
-                            os.makedirs(os.path.dirname(full), exist_ok=True)
-                            if os.path.lexists(full):
-                                os.remove(full)
-                            os.symlink(backup[1], full)
                         else:
-                            os.makedirs(os.path.dirname(full), exist_ok=True)
-                            tmp = full + ".rt_undo_rb.tmp"
-                            try:
-                                with open(tmp, "wb") as fh:
-                                    fh.write(backup[1])
-                                os.replace(tmp, full)
-                            finally:
-                                if os.path.lexists(tmp):
-                                    try:
-                                        os.remove(tmp)
-                                    except OSError as cleanup_err:
-                                        logger.debug("Rollback temp file remove failed (%s): %s", tmp, cleanup_err)
+                            _replace_undo_file(full, backup, ".rt_undo_rb.tmp")
                     except Exception as rb_err:
                         logger.warning("Undo rollback failed for %s: %s", self.id, rb_err, exc_info=True)
                 return False, "撤回出错：%s" % e
@@ -1792,8 +1814,38 @@ class Room:
             t = "（附件）" if m.get("attachments") else ""
         return {"id": mid, "speaker": m["speaker"], "text": t[:QUOTE_LEN] + ("…" if len(t) > QUOTE_LEN else "")}
 
+    def send_once(self, data, device):
+        """Serialize a retry with its original send, including enqueue and the durable receipt."""
+        request_id = data.get("request_id")
+        receipt = None
+        if request_id is not None:
+            if not isinstance(request_id, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", request_id):
+                return 400, {"error": "无效的发送编号"}
+            key = ws.sha256_of(json.dumps([device or "", request_id]).encode())
+            payload = {field: data.get(field) for field in ("text", "attachments", "reply_to", "reply_part")}
+            digest = ws.sha256_of(json.dumps(payload, sort_keys=True).encode())
+            receipt = (key, digest)
+        with self.lock:
+            if receipt and receipt[0] in self.send_receipts:
+                previous, mid = self.send_receipts[receipt[0]]
+                if previous != receipt[1]:
+                    return 409, {"error": "该发送编号已用于另一条消息"}
+                return 200, {"ok": True, "id": mid}
+            text = str(data.get("text", "")).strip()
+            atts = self.clean_attachments(data.get("attachments"))
+            if not text and not atts:
+                return 400, {"error": "empty"}
+            reply = self.make_reply(data.get("reply_to"), data.get("reply_part")) if data.get("reply_to") is not None else None
+            if not self.handle_message("你", text, atts, reply_to=reply, dispatch_device=device, receipt=receipt):
+                return 409, {"error": "会话已关闭"}
+            if receipt:
+                # Slash commands may not create a message.
+                _, mid = self.send_receipts.setdefault(receipt[0], (receipt[1], None))
+                return 200, {"ok": True, "id": mid}
+            return 200, {"ok": True}
+
     def handle_message(self, speaker, text, attachments=None, origin="room", reply_to=None, source=None,
-                       dispatch_errors=None, dispatch_device="", dispatch=None):
+                       dispatch_errors=None, dispatch_device="", dispatch=None, receipt=None):
         """记录一条消息并按 @ 路由。origin：room = 用户或会议室自己叫起来的 AI；external = 会议室外的 claude/codex（/api/post、MCP）。"""
         external = origin == "external"
         with self.lock:
@@ -1842,7 +1894,7 @@ class Room:
                 progress = self.live.get(speaker, {}).get("details") if not external else None
                 message = self.add_message(speaker, text, attachments, to_user, origin="external" if external else None,
                                            reply_to=reply_to, progress=progress, duration=None if external else self.turn_secs(speaker),
-                                           source=source, dispatch_device=dispatch_device)
+                                           source=source, dispatch_device=dispatch_device, receipt=receipt)
                 if human:
                     source = message["id"]
             self.board_note(speaker, changes, not_for=None if external else speaker)
@@ -1987,7 +2039,7 @@ class Room:
     def decide_guest_work(self, request_id, allow, device, reference):
         with self.lock:
             request = self.guest_work_requests.get(request_id)
-            if not self._guest_work_active(request, "pending"):
+            if request is None or not self._guest_work_active(request, "pending"):
                 raise ValueError("请求已失效、撤回或执行权限已变更")
             if allow and device and not self.device_can_dispatch(device):
                 raise ValueError("此审批设备没有本会话的派活权限")
@@ -2012,7 +2064,7 @@ class Room:
 
         with self.lock:
             request = self.guest_work_requests.get(context.guest_work)
-            if not self._guest_work_active(request, "queued") or request["agent"] != ai or request["user"] != context.root:
+            if request is None or not self._guest_work_active(request, "queued") or request["agent"] != ai or request["user"] != context.root:
                 return
             request["state"] = "running"
             payload = "隔离工作请求：\n" + request["task"] + "\n\n所有者批准提供的资料：\n" + request["reference"]
