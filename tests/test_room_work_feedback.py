@@ -18,7 +18,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from unittest.mock import patch
 
-from bridge import acp, registry, room as R, web, workspace as ws
+from bridge import acp, app_settings, registry, room as R, web, workspace as ws
 from bridge.guard import guard
 
 wd = Path(sys.argv[1])
@@ -135,7 +135,7 @@ with patch.object(R, 'ai_caller', approval_fake):
     assert client.active_edits == [{'op': 'command'}]
 
 # Timeout emits an explicit system notification and auto-denies.
-with patch.object(R, 'APPROVAL_TIMEOUT', 0.25), patch.object(R, 'ai_caller', approval_fake):
+with patch.object(app_settings, 'get', lambda key: 0.25 if key == 'approval_timeout_seconds' else app_settings.DEFAULTS.get(key)), patch.object(R, 'ai_caller', approval_fake):
     assert post('send', {'text': 'request permission timeout'})[0] == 200
     idle()
     assert choices[-1] == 'reject'

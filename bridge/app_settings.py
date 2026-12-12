@@ -144,7 +144,7 @@ def load() -> dict:
                 try:
                     data[key] = max(minimum, min(maximum, int(value)))
                 except (TypeError, ValueError):
-                    pass
+                    pass  # Expected: ignore corrupt numeric values and use safe defaults
     if data["file_claim_default_minutes"] > data["file_claim_max_minutes"]:
         data["file_claim_default_minutes"] = data["file_claim_max_minutes"]
     return data

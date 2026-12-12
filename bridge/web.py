@@ -1031,7 +1031,7 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     os.remove(tmp)
                 except OSError:
-                    pass
+                    pass  # Expected: always remove the temporary export file
         if path == "/api/settings/app":
             try:
                 saved = app_settings.save(data)
