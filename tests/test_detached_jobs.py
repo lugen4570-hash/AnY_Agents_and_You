@@ -27,10 +27,11 @@ class DetachedJobsTests(unittest.TestCase):
         self._run_isolated(r'''
 import threading
 from unittest.mock import patch
-from bridge import access, detached_jobs as jobs, room as R
-r = R.rooms.create("reattach", participants=["codex"])
+from bridge import access, detached_jobs as jobs, registry, room as R
+assert registry.save_agent({"id": "resume-fixture", "driver": "external", "enabled": True})[0]
+r = R.rooms.create("reattach", participants=["resume-fixture"])
 context = access.DispatchContext("你", "你", "phone", "work", retry_device="tablet")
-data = {"ai": "codex", "mode": "work", "dispatch": context.stored()}
+data = {"ai": "resume-fixture", "mode": "work", "dispatch": context.stored()}
 started, finish = threading.Event(), threading.Event()
 def wait(*args, **kwargs):
     started.set()
@@ -40,19 +41,19 @@ with patch.object(r, "device_can_dispatch", return_value=True), patch.object(job
      patch.object(jobs, "cancel_jobs") as cancel, patch.object(r, "_interrupt_turns"):
     jobs._reattach_watcher(r, "restored", data)
     assert started.wait(5)
-    assert r.turn_dispatch["codex"] == context
+    assert r.turn_dispatch["resume-fixture"] == context
     r.revoke_dispatch_device("tablet")
-    cancel.assert_called_once_with(r, ["codex"])
-    assert "codex" in r.state["stopped"]
+    cancel.assert_called_once_with(r, ["resume-fixture"])
+    assert "resume-fixture" in r.state["stopped"]
     finish.set()
     with r.turn_ready:
-        assert r.turn_ready.wait_for(lambda: "codex" not in r.turn_dispatch, timeout=5)
+        assert r.turn_ready.wait_for(lambda: "resume-fixture" not in r.turn_dispatch, timeout=5)
 denied = threading.Event()
 with patch.object(r, "device_can_dispatch", return_value=False), \
      patch.object(jobs, "cancel_jobs", side_effect=lambda *a, **kw: denied.set()):
     jobs._reattach_watcher(r, "denied", data)
     assert denied.wait(5)
-    assert "codex" not in r.state["running"]
+    assert "resume-fixture" not in r.state["running"]
 ''')
 
     def test_cli_job_survives_cojam_shutdown_and_collects_on_reopen(self):

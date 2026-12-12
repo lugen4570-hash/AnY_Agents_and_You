@@ -54,6 +54,11 @@ jobs:
       - name: Verify undo, export, device revocation and retry on every CLI platform
         working-directory: tests
         shell: bash
+        env:
+          TEMP: ${{ github.workspace }}/.test-tmp
+          TMP: ${{ github.workspace }}/.test-tmp
+          TMPDIR: ${{ github.workspace }}/.test-tmp
+          GIT_CEILING_DIRECTORIES: ${{ github.workspace }}/.test-tmp
         run: |
           set -e
           python -m unittest test_workdir.T.test_undo_protects_previously_ignored_paths_and_unverified_legacy_additions

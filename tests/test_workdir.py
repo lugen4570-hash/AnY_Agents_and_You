@@ -180,6 +180,8 @@ class T(unittest.TestCase):
     def test_undo_protects_previously_ignored_paths_and_unverified_legacy_additions(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
             ws.git(["init", "-q"], d)
+            # macOS /var and Windows short temp paths may be aliases of Git's root.
+            d, _ = ws.git_dirs(d)
             room = R.rooms.create("ignore changes", "", d)
             rules = Path(d, ".gitignore")
             rules.write_bytes(b"settings.txt\nprivate/\n")
@@ -193,6 +195,7 @@ class T(unittest.TestCase):
             for item in [*old, new]:
                 item.write_bytes(b"modified")
             seq = room.record_step("claude", before, list(map(str, [rules, *old, new])), 1, 2)
+            self.assertIsNotNone(seq, room.messages)
             step = room.meta["steps"][str(seq)]
             for entry in step["files"][1:3]:
                 self.assertTrue(entry["nb"])
