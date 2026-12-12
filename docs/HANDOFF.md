@@ -1,5 +1,40 @@
 # AnY 交接摘要
 
+## AnY 2.8.71（Windows / macOS / 热更业务包 / MCP）/ CLI 2.8.61 · 空白工作台与 AnY 安全协作设置（2026-12-12）
+
+- **范围与源码提交**：
+  - `3c2bb74`：空项目/删除最后会话后落到干净的空白工作台，不再插入「创建一个会话」式引导；扩展设置面板基础能力。
+  - `422b120`：设置信息架构改为围绕 AnY 的工作台、协作、安全、本地数据与远程协同，而非照搬 Claude。
+  - `f3b7e08`：让 AnY 特有设置真实生效：文件护栏时长、非 Git 目录执行策略、邀请默认有效期/权限（Web / API / CLI）、本地数据导出（凭据字段脱敏）、回收站保留策略与主机协作/执行设置重置。
+  - `e5b650c`：递增发布版本至 `AnY 2.8.71` / `CLI 2.8.61`（`RUNTIME_ABI = 1`、`API_REVISION = 3`），同步 `bridge/version.py`、`pyproject.toml`、Tauri / Electron 配置、Inno 安装脚本与 `website/cli-release.json`；修复版本同步、静默异常约束与审批超时测试。发布标签 `v2.8.71`、`cli-v2.8.61`、`v2.8.71-bundle`、`v2.8.71-macos-electron` 均指向该提交。
+  - `5d113af`：修复 `publish-macos-electron.yml` 对 macOS 双架构 job 名称排序的校验（实际 `sort` 顺序为 `macos-15, arm64` 在前），只影响发布流水线，不改变产品代码。
+  - `26ea156`：同步官网 `update.json`、CLI 元数据、下载页/首页/support/macOS/CLI 页面及静态资源缓存版本。
+- **发布前验证**：本地按文件独立运行并通过 `test_app_settings`（5）、`test_guard_mcp`（19）、`test_workdir`（14）、`test_multiroom`（20）、`test_harness_ui`（9）、`test_frontend_runtime`（41）、`test_invites`（18）、`test_connections`（16）及 CLI 分享命令定向测试；相关 Python `py_compile`、JS `node --check` 与 `git diff --check` 通过。Windows CI 中还通过静态检查、`tests/run_all.py` 全量回归、CLI 独立托管 Python 烟测、Electron 窗口/恢复/安装保留数据与 MSIX 构建校验。
+- **已验证并发布的跨平台渠道与 GitHub Release**：
+  - **Windows（未签名，完整通过并发布 [v2.8.71-unsigned-windows](https://github.com/lugen4570-hash/AnY_Agents_and_You/releases/tag/v2.8.71-unsigned-windows)）**：[Windows 构建 `48923213472`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48923213472) 成功；[Windows 发布 `48923922185`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48923922185) 通过从 `v2.8.69-unsigned-windows` 到 `2.8.71` 的真实覆盖安装/数据保留升级测试。构建报告显示 `signed=false`、安装/便携/桌面 exe 均 `NotSigned`，`python_regression`、`electron_window_smoke`、`installer_data_retention`、`unsigned_installer_smoke`、`unsigned_installer_previous_upgrade` 均为 true：
+    - `AnY-Setup-2.8.71.exe`：`156962614` 字节，SHA-256 `9509426b6c494bc43f50a141067a3513212a350f8eee629cb77aeef5ad11030b`
+    - `AnY-Desktop-2.8.71-win64.zip`：`175111286` 字节，SHA-256 `d4336d86285ec1b72e21b2b65822200a9641dcad12d49ef7b6e9e99b374e5f3f`
+    - `AnY-Portable-2.8.71.exe`：`15751417` 字节，SHA-256 `31e83daa9c70f598150844d4fd0cc90f49be1a3ef3035dae8fcde6040aeef701`
+    - `AnY-2.8.71-win64.zip`：`15501365` 字节，SHA-256 `318466b4e50b88b69e80eb67dc000c0cf8ed263866bb04193f9eef02084cdf18`
+    - `AnY-App-2.8.71.zip`：`1176697` 字节，SHA-256 `a6855fee471806262dd94dd1c12e3a759074c2bf662eb1d40d3088707a9cadcf`
+    - `AnY-Member-2.8.71.zip`：`411867` 字节，SHA-256 `11a528ca73f0dfef9931d2dd53eb28e886e322c848fed62b6c488d3c338d33ed`
+  - **macOS Apple Silicon 与 Intel（[v2.8.71-macos-electron](https://github.com/lugen4570-hash/AnY_Agents_and_You/releases/tag/v2.8.71-macos-electron)）**：[macOS 构建 `48923222603`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48923222603) 双架构成功；首次发布 `48924041285` 被 job 名称排序校验挡住，修复后 [macOS 发布 `48924209023`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48924209023) 成功。安装包为 ad-hoc 签名、尚未 Apple 公证：
+    - `AnY-2.8.71-macOS-arm64.dmg`：`137373923` 字节，SHA-256 `e4a8417dfcfe4cc1779950d107962f7b083e023e4835132dfcf3c0d1b92fd828`
+    - `AnY-2.8.71-macOS-arm64.zip`：`132617366` 字节，SHA-256 `93339683c7047d53b0cd5f66c7a4f4e16cafd8df1ec8450b63b2e8b88236f5a9`
+    - `AnY-2.8.71-macOS-x86_64.dmg`：`144078923` 字节，SHA-256 `8b1b2a683c8f95df3ea25c10bec4a7739a63e8e074335ddf620936de460d928d`
+    - `AnY-2.8.71-macOS-x86_64.zip`：`139384043` 字节，SHA-256 `eef752679517288c6c0353c1c78d1ce2e4d906380a9e48ee55171d86c188b8b0`
+    - `AnY-2.8.71-macOS-Python.zip`：`2377697` 字节，SHA-256 `1e02cba488b301013345c0026d93b608f67931d3937c96c392e08566fc483cc4`
+  - **轻量热更业务包（[v2.8.71-bundle](https://github.com/lugen4570-hash/AnY_Agents_and_You/releases/tag/v2.8.71-bundle)）**：[Bundle 发布 `48923250393`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48923250393) 成功，`AnY-App-2.8.71.zip` 为 `1176697` 字节，SHA-256 `a6855fee471806262dd94dd1c12e3a759074c2bf662eb1d40d3088707a9cadcf`，`api_revision=3`、`runtime_abi=1`。
+  - **CLI（`cli-v2.8.61`，四端通过）**：[CLI CI `48922458709`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48922458709) 中 Ubuntu（含 Docker 隔离测试）、Windows、macOS Apple Silicon、macOS Intel 全部成功。官网 `cli/current.json` 指向 commit `e5b650ccff90cfb476a15fd4b4ff21d459c8401a`，线上 `any-cli-e5b650ccff90cfb476a15fd4b4ff21d459c8401a.tar.gz` 为 `732053` 字节，SHA-256 `e7bef23fd2228599944d4152bd3bb1001f147c4c3a5329d08aabfb6c0c2659fd`。
+  - **MCP / companion（[v2.8.71](https://github.com/lugen4570-hash/AnY_Agents_and_You/releases/tag/v2.8.71)）**：因统一签名 Release 通道缺少签名配置，本轮用 `v2.8.71` companion Release 携带当前 MCP 包；官网实际消费 `AnY-MCP-2.8.71.zip`（`27794` 字节，SHA-256 `c910dde8f7ddde584f20077fe9cb621d34874547bf9c3dc926b6fb174e95a021`）。macOS Python 源码包的官网下载来自 `v2.8.71-macos-electron` 中经 CI 校验的同名产物。
+- **签名与失败标签说明**：`v2.8.70` 首次正式发布尝试因安装器版本残留、异常卫生测试和审批超时测试失败而未发布，未覆盖该标签。`v2.8.71` 的统一签名 Release run `48922416351` 中 Windows 构建和测试已通过，但 `ANY_SIGN_ENDPOINT`、`ANY_SIGN_ACCOUNT`、`ANY_SIGN_PROFILE`、`ANY_SIGN_CLIENT`、`ANY_SIGN_TENANT`、`ANY_SIGN_SUBSCRIPTION` 均为空，签名门禁按预期失败；本轮沿用项目既有、已验证的 `*-unsigned-windows` 正式下载通道，没有绕过或伪造签名。Windows 安装包未签名、macOS 安装包未公证，官网文案已明确提示。
+- **官网同步与线上复核**：[Pages 部署与校验 `48924606626`](https://github.com/lugen4570-hash/AnY_Agents_and_You/actions/runs/48924606626) 通过 `build`、`deploy`、`Verify the live macOS manifests and downloads` 与 `Verify the live Windows packages and CLI archive`。本机直连 `https://lugen4570-hash.github.io/AnY_Agents_and_You/` 实测：
+  - `update.json`：`version = 2.8.71`，Windows 安装包大小/哈希与 Release 一致；`portable = 2.8.71`、`bundle = 2.8.71`（`1176697` 字节，SHA-256 `a6855fee471806262dd94dd1c12e3a759074c2bf662eb1d40d3088707a9cadcf`）。
+  - `macos-update-arm64.json` / `macos-update-x86_64.json`：均为 `version = 2.8.71`、`bundle = 2.8.71`，DMG 哈希与 Release 一致。
+  - 下载线上 `downloads/AnY-App-2.8.71.zip` 校验大小、SHA-256、zip 完整性及内部 `VERSION = "2.8.71"` / `CLI_VERSION = "2.8.61"` 通过；下载线上 CLI tar.gz 校验大小、SHA-256 和内部 CLI 版本通过；下载线上 `AnY-MCP.zip` 校验 SHA-256 与 zip 完整性通过。
+  - `HEAD` 确认 `downloads/AnY-Setup-2.8.71.exe`（`156962614`）、`downloads/AnY-Portable-2.8.71.exe`（`15751417`）、`downloads/AnY-macOS-arm64.dmg`（`137373923`）、`downloads/AnY-macOS-x86_64.dmg`（`144078923`）、`downloads/AnY-macOS-Python.zip`（`2377697`）均为 200 且大小一致；`/index.html`、`/download.html`、`/support.html`、`/cli.html` 均为 200 并展示 2.8.71 / CLI 2.8.61。
+
+
 ## AnY 2.8.69（Windows + 热更业务包）/ CLI 2.8.60 · 全 Harness 退出保活与独立进程修复（2026-12-11）
 
 - **范围与源码提交**：
