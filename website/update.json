@@ -1,28 +1,28 @@
 {
   "app": "AnY",
-  "version": "2.8.69",
-  "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-Setup-2.8.69.exe",
-  "sha256": "2016d4be3b0a7ac9f050c8ecf8076b1956545b452d2945a4c332dd3e6714b463",
-  "size": 156921688,
-  "notes": "所有 Harness（含 CLI / Codex / Claude / ACP / HTTP / Bridge）支持关闭 AnY 后继续后台运行，撤回与主动停止仍保留打断；修复独立进程流式预览、生图白名单、重连放锁、@ 代码块/邮箱误触与 Cursor 双重历史问题；同步更新 Windows、热更业务包与 CLI（2.8.60），macOS 2.8.68 桌面端可通过 2.8.69 热更包同步全部后端修复。Windows 安装包未签名。",
-  "windows_release": "v2.8.69-unsigned-windows",
-  "companion_version": "2.8.50",
-  "macos_version": "2.8.68",
-  "macos_release": "v2.8.68-macos-electron",
+  "version": "2.8.71",
+  "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-Setup-2.8.71.exe",
+  "sha256": "9509426b6c494bc43f50a141067a3513212a350f8eee629cb77aeef5ad11030b",
+  "size": 156962614,
+  "notes": "新增 AnY 设置的真实控制能力：文件护栏时长、非 Git 目录执行策略、邀请默认有效期与权限、本地数据导出（凭据脱敏）、回收站保留策略和主机设置重置；邀请默认值同步 Web 与 CLI。Windows / macOS / MCP 为 2.8.71，CLI 为 2.8.61。Windows 安装包未签名。",
+  "windows_release": "v2.8.71-unsigned-windows",
+  "companion_version": "2.8.71",
+  "macos_version": "2.8.71",
+  "macos_release": "v2.8.71-macos-electron",
   "runtime_abi": 1,
   "portable": {
-    "version": "2.8.69",
-    "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-Portable-2.8.69.exe",
-    "sha256": "1e27daaa21fc5a32113cda49f4dde6fa22f3c1eeb1b759ed748602909120b3a5",
-    "size": 15725116
+    "version": "2.8.71",
+    "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-Portable-2.8.71.exe",
+    "sha256": "31e83daa9c70f598150844d4fd0cc90f49be1a3ef3035dae8fcde6040aeef701",
+    "size": 15751417
   },
   "bundle": {
-    "version": "2.8.69",
+    "version": "2.8.71",
     "api_revision": 3,
     "runtime_abi": 1,
-    "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-App-2.8.69.zip",
-    "sha256": "2c0952749bc39977a390fddafe48a1ba7c5274c3d58b64ecfe3000c5e0501bf8",
-    "size": 1157466,
-    "notes": "全 Harness 关闭 AnY 后保持后台继续工作（含 ACP / HTTP / Bridge），撤回与主动停止仍保留打断；修复独立进程实时流式、生图白名单、重连放锁、@ 提及误触与 Cursor 双重历史问题；同步更新 Windows、macOS 热更通道与 CLI（2.8.60）。"
+    "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/downloads/AnY-App-2.8.71.zip",
+    "sha256": "a6855fee471806262dd94dd1c12e3a759074c2bf662eb1d40d3088707a9cadcf",
+    "size": 1176697,
+    "notes": "新增文件护栏时长、非 Git 目录执行策略、邀请默认有效期与权限、本地数据导出（凭据脱敏）、回收站保留策略和主机设置重置；邀请默认值同步 Web 与 CLI。"
   }
 }

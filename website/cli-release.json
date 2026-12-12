@@ -1,5 +1,5 @@
 {
   "app": "AnY-CLI",
-  "version": "2.8.60",
-  "notes": "全 Harness 退出 AnY 后保持后台继续工作（含 ACP / HTTP / Bridge），修复独立进程实时流式、生图白名单、重连放锁、@ 代码块/邮箱误触与 Cursor 双重上下文问题；同步桌面端全平台发行版。"
+  "version": "2.8.61",
+  "notes": "邀请创建在未显式指定有效期和权限时跟随主机默认值；与 AnY 2.8.71 的协作约定、执行安全和本地数据设置保持兼容；macOS / Linux / Windows 验证通过。"
 }
