@@ -1,0 +1,9 @@
+{
+  "notes": "CLI 终端视觉焕新（暖糖轻盈圆角风格与默认透明背景）、新增带实时预览的详细外观配置中心（/appearance、/theme），并修复 Linux ANSI 选中对比度及设置页首屏加载竞态。",
+  "commit": "9d0fbf4dbae2dda0b05e804b9edcf92ef834c2ec",
+  "sha256": "6bf41a52b3c295017ee4f279490ed2d17861cdc49aa30f4dee672fb4942a86fe",
+  "app": "AnY-CLI",
+  "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/cli/any-cli-9d0fbf4dbae2dda0b05e804b9edcf92ef834c2ec.tar.gz",
+  "size": 1315954,
+  "version": "2.8.94"
+}

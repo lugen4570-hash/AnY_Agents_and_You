@@ -1,0 +1,88 @@
+name: Sync legacy Pages mirror
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Mirror manifests and CLI archive from JUN-Genyan
+        run: |
+          python - <<'PY'
+          import hashlib, json, urllib.request
+          from pathlib import Path
+
+          BASE = "https://jun-genyan.github.io/AnY_Agents_and_You/"
+          OLD_BASE = "https://lugen4570-hash.github.io/AnY_Agents_and_You/"
+          REL_BASE = "https://github.com/JUN-Genyan/AnY_Agents_and_You/releases/download/"
+
+          def fetch(rel):
+              req = urllib.request.Request(BASE + rel, headers={"Cache-Control": "no-cache"})
+              with urllib.request.urlopen(req, timeout=60) as r:
+                  return r.read()
+
+          upd = json.loads(fetch("update.json").decode("utf-8"))
+          mac = json.loads(fetch("macos-update.json").decode("utf-8"))
+          cli_rel = json.loads(fetch("cli-release.json").decode("utf-8"))
+          cli_cur = json.loads(fetch("cli/current.json").decode("utf-8"))
+
+          v = upd["version"]
+          win_tag = upd["windows_release"]
+          upd["url"] = f"{REL_BASE}{win_tag}/AnY-Setup-{v}.exe"
+          if isinstance(upd.get("portable"), dict):
+              upd["portable"]["url"] = f"{REL_BASE}{win_tag}/AnY-Portable-{v}.exe"
+          if isinstance(upd.get("bundle"), dict):
+              bv = upd["bundle"]["version"]
+              upd["bundle"]["url"] = f"{REL_BASE}v{bv}-bundle/AnY-App-{bv}.zip"
+          Path("update.json").write_text(json.dumps(upd, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+          Path("cli-release.json").write_text(json.dumps(cli_rel, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+          mv = mac.get("version") or v
+          mac_tag = mac.get("release") or f"v{mv}-macos-electron"
+          for arch_key in ("arm64", "x86_64"):
+              entry = mac.get(arch_key)
+              if isinstance(entry, dict) and isinstance(entry.get("url"), str) and "/downloads/" in entry["url"]:
+                  entry["url"] = f"{REL_BASE}{mac_tag}/AnY-{mv}-macOS-{arch_key}.dmg"
+          if isinstance(mac.get("url"), str) and "/downloads/" in mac["url"]:
+              fname = mac["url"].rsplit("/", 1)[-1]
+              if fname.endswith("-macOS-Python.zip") or fname == "AnY-macOS-Python.zip":
+                  mac["url"] = f"{REL_BASE}v{mv}/AnY-{mv}-macOS-Python.zip"
+          Path("macos-update.json").write_text(json.dumps(mac, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+          arc_name = cli_cur["url"].rsplit("/", 1)[-1]
+          cli_dir = Path("cli")
+          cli_dir.mkdir(exist_ok=True)
+          arc_path = cli_dir / arc_name
+          if not arc_path.is_file() or hashlib.sha256(arc_path.read_bytes()).hexdigest() != cli_cur["sha256"]:
+              data = fetch("cli/" + arc_name)
+              assert len(data) == int(cli_cur["size"])
+              assert hashlib.sha256(data).hexdigest() == cli_cur["sha256"]
+              arc_path.write_bytes(data)
+              for old in cli_dir.glob("any-cli-*.tar.gz"):
+                  if old.name != arc_name:
+                      old.unlink()
+          cli_cur["url"] = f"{OLD_BASE}cli/{arc_name}"
+          (cli_dir / "current.json").write_text(json.dumps(cli_cur, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+          for name in ("install-cli.sh", "install-cli.ps1", "install-cli.py"):
+              Path(name).write_bytes(fetch(name))
+          PY
+      - name: Commit updated mirror files
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add update.json macos-update.json cli-release.json cli/ install-cli.sh install-cli.ps1 install-cli.py
+            git commit -m "Sync legacy mirror from JUN-Genyan"
+            git push
+          fi
