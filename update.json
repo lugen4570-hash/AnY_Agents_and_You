@@ -11,18 +11,18 @@
   "macos_release": "v2.10.2-macos-electron",
   "runtime_abi": 7,
   "portable": {
-    "version": "2.10.2",
+    "sha256": "36ed1388afcd3cd1eb4a0804e3158aaf0e00c3e7e44a02eeaf54be79bb0e6498",
     "url": "https://github.com/JUN-Genyan/AnY_Agents_and_You/releases/download/v2.10.2-unsigned-windows/AnY-Portable-2.10.2.exe",
     "size": 16826100,
-    "sha256": "36ed1388afcd3cd1eb4a0804e3158aaf0e00c3e7e44a02eeaf54be79bb0e6498"
+    "version": "2.10.2"
   },
   "bundle": {
-    "api_revision": 3,
-    "version": "2.10.2",
-    "url": "https://github.com/JUN-Genyan/AnY_Agents_and_You/releases/download/v2.10.2-bundle/AnY-App-2.10.2.zip",
-    "notes": "适用于 ABI 7。终端可通过 any update 更新到 CLI 2.10.2。",
     "sha256": "17d341a4ae7c6a161c33fdacffaa7e53904df279a192501ed3a5de329532d4ea",
     "size": 2190851,
-    "runtime_abi": 7
+    "url": "https://github.com/JUN-Genyan/AnY_Agents_and_You/releases/download/v2.10.2-bundle/AnY-App-2.10.2.zip",
+    "runtime_abi": 7,
+    "version": "2.10.2",
+    "api_revision": 3,
+    "notes": "适用于 ABI 7。终端可通过 any update 更新到 CLI 2.10.2。"
   }
 }
