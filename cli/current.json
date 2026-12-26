@@ -1,9 +1,9 @@
 {
-  "commit": "ac315b8799ce43cd79698c31dfe2f1f7e87f05d2",
-  "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/cli/any-cli-ac315b8799ce43cd79698c31dfe2f1f7e87f05d2.tar.gz",
+  "commit": "916859c1f183308d0cadbb38e571c3da433a7bd2",
+  "sha256": "856a54e7c4ccfb579a10f43f735b468caa9cef263052cd0b0bcaec6df4fb99b6",
+  "version": "2.10.2",
+  "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/cli/any-cli-916859c1f183308d0cadbb38e571c3da433a7bd2.tar.gz",
+  "notes": "Full English CLI & TUI (--lang / any lang / live Settings switch), public-beta cloud hardening, and bilingual docs.",
   "app": "AnY-CLI",
-  "size": 1347560,
-  "version": "2.9.0",
-  "notes": "CLI/TUI 新增 /share-agent、/approvals、/perm preset 与 any share 跨账号共享子命令，修复 /device worker-revoke 与 any member 参数兼容。",
-  "sha256": "3ba5c756cfecc3d19d9e95c0a2539107d808d622fa1d71f55bb4fe80762084c0"
+  "size": 1437538
 }
