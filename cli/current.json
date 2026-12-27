@@ -1,9 +1,9 @@
 {
-  "sha256": "856a54e7c4ccfb579a10f43f735b468caa9cef263052cd0b0bcaec6df4fb99b6",
+  "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/cli/any-cli-8d34f7a3b92e04adcc9e084c5e8dbe41a08115f2.tar.gz",
   "app": "AnY-CLI",
-  "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/cli/any-cli-916859c1f183308d0cadbb38e571c3da433a7bd2.tar.gz",
-  "size": 1437538,
-  "version": "2.10.2",
-  "commit": "916859c1f183308d0cadbb38e571c3da433a7bd2",
-  "notes": "Full English CLI & TUI (--lang / any lang / live Settings switch), public-beta cloud hardening, and bilingual docs."
+  "commit": "8d34f7a3b92e04adcc9e084c5e8dbe41a08115f2",
+  "version": "2.10.3",
+  "sha256": "bd1606d47371e4a744221fcc05c3b26aeec301e2b33827c103ad401601e66fed",
+  "size": 1440998,
+  "notes": "同步修复权限角色变更/撤销、存储元数据一致性、成员连接端回调、更新取消隔离与打包保护。"
 }
