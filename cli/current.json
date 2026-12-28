@@ -1,9 +1,9 @@
 {
-  "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/cli/any-cli-7316f4c7f08994b2337f219b4d834c1f2999fc41.tar.gz",
-  "version": "2.10.4",
-  "sha256": "6d47e1fb05ad677d3267ff2c16072f05d6f5f4593523d5959a04964d4009ded7",
-  "commit": "7316f4c7f08994b2337f219b4d834c1f2999fc41",
-  "notes": "精简 CLI 界面与命令文案，修复终端未使用导入与变量。",
+  "notes": "同步 RUNTIME_ABI 10：优化跨设备会话恢复、房间创建回执与中继隐私保护。",
+  "sha256": "53eec8df626bdf701ebf988b01788ccd0bffea82a544f0e0b7705a1ba9460b2d",
+  "size": 1453099,
   "app": "AnY-CLI",
-  "size": 1424317
+  "commit": "ff8ba447b579d5c0116b0f82645a5c4e8d64cb68",
+  "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/cli/any-cli-ff8ba447b579d5c0116b0f82645a5c4e8d64cb68.tar.gz",
+  "version": "2.10.6"
 }
