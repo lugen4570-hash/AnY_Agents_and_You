@@ -1,9 +1,9 @@
 {
-  "notes": "同步 RUNTIME_ABI 10：优化跨设备会话恢复、房间创建回执与中继隐私保护。",
-  "sha256": "53eec8df626bdf701ebf988b01788ccd0bffea82a544f0e0b7705a1ba9460b2d",
-  "size": 1453099,
+  "version": "2.10.8",
+  "commit": "c28ac05b78f94be2d9c3a4020cc299de2e6db3bb",
+  "size": 1459129,
   "app": "AnY-CLI",
-  "commit": "ff8ba447b579d5c0116b0f82645a5c4e8d64cb68",
-  "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/cli/any-cli-ff8ba447b579d5c0116b0f82645a5c4e8d64cb68.tar.gz",
-  "version": "2.10.6"
+  "notes": "同步 Codex 会话释放与桌面关窗修复（CLI 2.10.8）。",
+  "sha256": "f7024a52f97b02f6ef7f219047fabe4f961948387ae467d8c9d94cbfabf8fe45",
+  "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/cli/any-cli-c28ac05b78f94be2d9c3a4020cc299de2e6db3bb.tar.gz"
 }
