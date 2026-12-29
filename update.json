@@ -11,24 +11,24 @@
   "macos_release": "v2.10.8-macos-electron",
   "runtime_abi": 11,
   "portable": {
-    "url": "https://github.com/JUN-Genyan/AnY_Agents_and_You/releases/download/v2.10.8-unsigned-windows/AnY-Portable-2.10.8.exe",
     "size": 16892681,
     "version": "2.10.8",
+    "url": "https://github.com/JUN-Genyan/AnY_Agents_and_You/releases/download/v2.10.8-unsigned-windows/AnY-Portable-2.10.8.exe",
     "sha256": "40a892610a34f86207213010e0c2da6b9f7b422a2c2ebe05427c70d13073c352"
   },
   "bundle": {
     "version": "2.10.8",
-    "api_revision": 3,
-    "url": "https://github.com/JUN-Genyan/AnY_Agents_and_You/releases/download/v2.10.8-bundle/AnY-App-2.10.8.zip",
-    "runtime_abi": 11,
-    "notes": "适用于 ABI 11。终端可通过 any update 更新到 CLI 2.10.8。",
     "sha256": "7a5d8290d55d6861ad1cee66d42d023b40ea1547a6d09d780f6fe7214046ef43",
-    "size": 2219870
+    "url": "https://github.com/JUN-Genyan/AnY_Agents_and_You/releases/download/v2.10.8-bundle/AnY-App-2.10.8.zip",
+    "notes": "适用于 ABI 11。终端可通过 any update 更新到 CLI 2.10.8。",
+    "size": 2219870,
+    "api_revision": 3,
+    "runtime_abi": 11
   },
   "blockmap": {
-    "url": "https://jun-genyan.github.io/AnY_Agents_and_You/downloads/AnY-Setup-2.10.8.exe.blockmap",
     "size": 149224,
     "version": "2.10.8",
+    "url": "https://jun-genyan.github.io/AnY_Agents_and_You/downloads/AnY-Setup-2.10.8.exe.blockmap",
     "sha256": "3a6c027c756319e784a8c17b0fa22ecf56e2726d2169fda4692c5dc851da5957"
   }
 }

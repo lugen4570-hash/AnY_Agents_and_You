@@ -1,9 +1,9 @@
 {
   "version": "2.10.8",
-  "commit": "c28ac05b78f94be2d9c3a4020cc299de2e6db3bb",
-  "size": 1459129,
-  "app": "AnY-CLI",
-  "notes": "同步 Codex 会话释放与桌面关窗修复（CLI 2.10.8）。",
   "sha256": "f7024a52f97b02f6ef7f219047fabe4f961948387ae467d8c9d94cbfabf8fe45",
+  "notes": "同步 Codex 会话释放与桌面关窗修复（CLI 2.10.8）。",
+  "size": 1459129,
+  "commit": "c28ac05b78f94be2d9c3a4020cc299de2e6db3bb",
+  "app": "AnY-CLI",
   "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/cli/any-cli-c28ac05b78f94be2d9c3a4020cc299de2e6db3bb.tar.gz"
 }
