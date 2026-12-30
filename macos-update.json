@@ -1,7 +1,7 @@
 {
-  "size": 3414769,
-  "version": "2.10.8",
-  "url": "https://github.com/JUN-Genyan/AnY_Agents_and_You/releases/download/v2.10.8/AnY-2.10.8-macOS-Python.zip",
-  "app": "AnY",
-  "sha256": "b8753030313c343c63e0d81a604cee4e75c08dc8c1f67b7841748a090bf6da78"
+  "url": "https://github.com/JUN-Genyan/AnY_Agents_and_You/releases/download/v2.11.0/AnY-2.11.0-macOS-Python.zip",
+  "size": 3471288,
+  "sha256": "5e5c116441661799ddb87712ca7a2c5444b136777c7349d7927dced394615b2d",
+  "version": "2.11.0",
+  "app": "AnY"
 }

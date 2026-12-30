@@ -1,9 +1,9 @@
 {
-  "version": "2.10.8",
-  "sha256": "f7024a52f97b02f6ef7f219047fabe4f961948387ae467d8c9d94cbfabf8fe45",
-  "notes": "同步 Codex 会话释放与桌面关窗修复（CLI 2.10.8）。",
-  "size": 1459129,
-  "commit": "c28ac05b78f94be2d9c3a4020cc299de2e6db3bb",
+  "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/cli/any-cli-d54c17e7ca3d99aa53d9f1226a5cf0e13628a83e.tar.gz",
+  "version": "2.11.0",
+  "sha256": "d64c34f3f98186595e640388dd585ef296d1547a40c2ef901ca5f47dc0c2b869",
+  "notes": "新增续接会话（父子独立分支 + 上下文提醒）、导入本机 Harness 原生会话（直接迁移与复制 Fork 联删 + 二三梯队适配与 MCP 推入）及聊天 @agent 触发论道提案卡与截至人控制。",
+  "size": 1490478,
   "app": "AnY-CLI",
-  "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/cli/any-cli-c28ac05b78f94be2d9c3a4020cc299de2e6db3bb.tar.gz"
+  "commit": "d54c17e7ca3d99aa53d9f1226a5cf0e13628a83e"
 }
