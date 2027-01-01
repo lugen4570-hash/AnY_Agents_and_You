@@ -1,9 +1,9 @@
 {
-  "size": 1528052,
-  "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/cli/any-cli-b5d71e1f79a3aac4a6c5c5472cebd7df450ac6d1.tar.gz",
-  "notes": "CLI/TUI 新增桌面 Harness（MCP/Bridge）扫描接入、非 UTF-8 控制台编码与 CJK 宽度对齐适配、持久化 /lang 语言切换，以及 WorkBuddy 独立发现与 MCP 路径。",
-  "version": "2.12.2",
-  "sha256": "4b67ca6cf4c09fc743c76006bf8c2723222cfd764a8be3cf788171a92ab19d94",
-  "commit": "b5d71e1f79a3aac4a6c5c5472cebd7df450ac6d1",
-  "app": "AnY-CLI"
+  "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/cli/any-cli-95a2b0c9da1cabe29e67cedb8797e9c6bad84ffb.tar.gz",
+  "size": 1561487,
+  "commit": "95a2b0c9da1cabe29e67cedb8797e9c6bad84ffb",
+  "notes": "会话与弹窗账号隔离、GitHub 账号选择页、跨主机定向邀请凭证与安全远端房间代理、WorkBuddy AI 首次配置流程与统一 6 级连接状态、登录名额与主机排查清单及教学入口更新。",
+  "app": "AnY-CLI",
+  "version": "2.12.3",
+  "sha256": "49ceacab2be7a35e8dab36a033bfd0a8117f9e1adb9189278d4c5f08d7ff8678"
 }
