@@ -1,9 +1,9 @@
 {
-  "version": "2.11.2",
-  "sha256": "37b6199540ad19eb9c4968acc038b14a7867e9c174046ff01754da69ce8c861e",
-  "app": "AnY-CLI",
-  "notes": "Network-mode-first device pairing (auto cloud pairing QR when gateway is unset, custom domain & LAN priority), LAN auto-detection fallback, and desktop standby improvements.",
-  "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/cli/any-cli-cda1342531c174b8a53c26289c19ca04b937f4e2.tar.gz",
-  "commit": "cda1342531c174b8a53c26289c19ca04b937f4e2",
-  "size": 1501836
+  "size": 1528052,
+  "url": "https://lugen4570-hash.github.io/AnY_Agents_and_You/cli/any-cli-b5d71e1f79a3aac4a6c5c5472cebd7df450ac6d1.tar.gz",
+  "notes": "CLI/TUI 新增桌面 Harness（MCP/Bridge）扫描接入、非 UTF-8 控制台编码与 CJK 宽度对齐适配、持久化 /lang 语言切换，以及 WorkBuddy 独立发现与 MCP 路径。",
+  "version": "2.12.2",
+  "sha256": "4b67ca6cf4c09fc743c76006bf8c2723222cfd764a8be3cf788171a92ab19d94",
+  "commit": "b5d71e1f79a3aac4a6c5c5472cebd7df450ac6d1",
+  "app": "AnY-CLI"
 }

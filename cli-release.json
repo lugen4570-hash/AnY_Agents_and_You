@@ -1,5 +1,5 @@
 {
   "app": "AnY-CLI",
-  "version": "2.11.2",
-  "notes": "Network-mode-first device pairing (auto cloud pairing QR when gateway is unset, custom domain & LAN priority), LAN auto-detection fallback, and desktop standby improvements."
+  "version": "2.12.2",
+  "notes": "CLI/TUI 新增桌面 Harness（MCP/Bridge）扫描接入、非 UTF-8 控制台编码与 CJK 宽度对齐适配、持久化 /lang 语言切换，以及 WorkBuddy 独立发现与 MCP 路径。"
 }
